@@ -66,6 +66,12 @@ At startup FCR detects the OS and CPU architecture, extracts only the matching l
 JAR to `config/fcr/native/abi1/<platform>/`, loads it and checks the ABI version. Unsupported
 platforms or a failed load fall back to the Java engine.
 
+All five libraries in `src/main/resources/native/` are built and unit-tested by the GitHub
+Actions workflow `Build native engine` (run 52142795390). The macOS ARM64 library is
+cross-compiled with Rust on GitHub's Intel macOS runner, because the ARM64 macOS runner label
+stayed in the queue without starting. The `package` job merges all libraries, then runs the mod
+tests and JAR build in CI; that job passed.
+
 ## In-game GUI
 
 Open **FCR Settings** from the pause menu button or the configurable key (default `F8`).
