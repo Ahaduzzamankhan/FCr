@@ -12,6 +12,10 @@ base {
 
 repositories {
     mavenCentral()
+    maven {
+        name = 'CaffeineMC'
+        url = 'https://maven.caffeinemc.net/releases'
+    }
 }
 
 dependencies {
@@ -21,6 +25,8 @@ dependencies {
     // compile/runtime dependencies in this mode.
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    // Compile-only: Sodium integration mixin is gated at runtime and never requires Sodium.
+    compileOnly "net.caffeinemc:sodium-fabric:${project.sodium_version}"
 
     testImplementation platform("org.junit:junit-bom:${project.junit_version}")
     testImplementation 'org.junit.jupiter:junit-jupiter'

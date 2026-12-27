@@ -28,6 +28,7 @@ public final class NativeEngine {
     private static NativeBindings bindings;
     private static MemorySegment engine = MemorySegment.NULL;
     private static boolean available;
+    private static int abiVersion;
     private static int configuredThreads = 1;
     private static int configuredProfile;
     private static int configuredBatch = 16;
@@ -56,11 +57,12 @@ public final class NativeEngine {
                 }
                 NativeBindings createdBindings = new NativeBindings();
                 int abi = createdBindings.abiVersion();
-                if (abi != NativeBindings.SUPPORTED_ABI) {
+                if (abi < NativeBindings.MIN_ABI || abi > NativeBindings.SUPPORTED_ABI) {
                     createdBindings.close();
-                    unavailable("native ABI " + abi + " does not match expected ABI " + NativeBindings.SUPPORTED_ABI);
+                    unavailable("native ABI " + abi + " is outside supported range " + NativeBindings.MIN_ABI + ".." + NativeBindings.SUPPORTED_ABI);
                     return;
                 }
+                abiVersion = abi;
                 MemorySegment handle = createdBindings.engineCreate(configuredThreads, configuredProfile);
                 if (handle == null || handle.address() == 0L) {
                     createdBindings.close();
@@ -71,7 +73,7 @@ public final class NativeEngine {
                 engine = handle;
                 available = true;
                 status = Status.LOADED;
-                detail = "loaded " + platformId + " from " + result.detail();
+                detail = "loaded " + platformId + " (ABI " + abi + (createdBindings.supportsMathExtensions() ? ", math" : "") + ") from " + result.detail();
             } catch (Throwable error) {
                 unavailable("native init failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
             }
@@ -80,6 +82,7 @@ public final class NativeEngine {
 
     private static void unavailable(String why) {
         available = false;
+        abiVersion = 0;
         status = Status.FALLBACK_JAVA;
         detail = why;
         engine = MemorySegment.NULL;
@@ -100,6 +103,55 @@ public final class NativeEngine {
 
     public static boolean loaded() {
         return available;
+    }
+
+    /** Loaded native library ABI version, or 0 when no native library is active. */
+    public static int abiVersion() {
+        synchronized (LOCK) {
+            return abiVersion;
+        }
+    }
+
+    private static boolean supportsMathLocked() {
+        return available && abiVersion >= 2 && bindings != null && bindings.supportsMathExtensions();
+    }
+
+    /**
+     * Native frustum AABB test. Returns -2 inside, -1 intersect, 0 outside, or
+     * {@link Integer#MIN_VALUE} when native math is not available (caller uses the Java path).
+     */
+    public static int frustumTestAabb(float[] matrix, double minX, double minY, double minZ,
+                                      double maxX, double maxY, double maxZ,
+                                      double camX, double camY, double camZ) {
+        synchronized (LOCK) {
+            if (!supportsMathLocked()) {
+                return Integer.MIN_VALUE;
+            }
+            try {
+                return bindings.frustumTestAabb(engine, matrix, minX, minY, minZ, maxX, maxY, maxZ, camX, camY, camZ);
+            } catch (Throwable error) {
+                markFailedLocked("native frustum call failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return Integer.MIN_VALUE;
+            }
+        }
+    }
+
+    /**
+     * Native batch task distance keys. Returns the number of keys written, or -1 when native
+     * math is not available (caller uses the Java path).
+     */
+    public static int taskDistances(int[] origins, int count, double camX, double camY, double camZ, double[] out) {
+        synchronized (LOCK) {
+            if (!supportsMathLocked()) {
+                return -1;
+            }
+            try {
+                return bindings.taskDistances(engine, origins, count, camX, camY, camZ, out);
+            } catch (Throwable error) {
+                markFailedLocked("native task distance call failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return -1;
+            }
+        }
     }
 
     public static Status status() {

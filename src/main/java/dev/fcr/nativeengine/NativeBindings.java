@@ -19,7 +19,10 @@ import java.nio.charset.StandardCharsets;
  * arena that is closed when the call returns. {@link #close()} releases all of it.</p>
  */
 public final class NativeBindings implements AutoCloseable {
-    public static final int SUPPORTED_ABI = 1;
+    /** Oldest library ABI that still works (without the optional math functions). */
+    public static final int MIN_ABI = 1;
+    /** Current library ABI (adds native frustum and task-priority math). */
+    public static final int SUPPORTED_ABI = 2;
     private static final int OPAQUE_BYTES = 64 * 8;
     private static final int OPAQUE_WORDS = 64;
 
@@ -56,14 +59,42 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle completedBatches;
     private final MethodHandle nativeBytes;
     private final MethodHandle lastError;
+    private final MethodHandle frustumTestAabb;
+    private final MethodHandle taskDistances;
+    private final int abi;
+    private final ThreadLocal<MemorySegment> matrixInput;
 
     public NativeBindings() {
         Linker linker = Linker.nativeLinker();
         SymbolLookup lookup = SymbolLookup.loaderLookup();
         this.arena = Arena.ofShared();
         this.singleInput = ThreadLocal.withInitial(() -> this.arena.allocate(OPAQUE_BYTES, 8));
+        this.matrixInput = ThreadLocal.withInitial(() -> this.arena.allocate(64, 4));
         this.abiVersion = linker.downcallHandle(symbol(lookup, "fcr_native_abi_version"),
                 FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        try {
+            this.abi = (int) this.abiVersion.invokeExact();
+        } catch (Throwable t) {
+            throw new NativeCallException("abi version call failed", t);
+        }
+        if (this.abi < MIN_ABI || this.abi > SUPPORTED_ABI) {
+            throw new UnsatisfiedLinkError("unsupported native ABI " + this.abi + " (supported " + MIN_ABI + ".." + SUPPORTED_ABI + ")");
+        }
+        MethodHandle frustum = null;
+        MethodHandle tasks = null;
+        if (this.abi >= 2) {
+            frustum = optionalHandle(linker, lookup, "fcr_frustum_test_aabb",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE,
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE,
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE));
+            tasks = optionalHandle(linker, lookup, "fcr_tasks_distances",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                            ValueLayout.JAVA_INT, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE,
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.ADDRESS));
+        }
+        this.frustumTestAabb = frustum;
+        this.taskDistances = tasks;
         this.engineCreate = linker.downcallHandle(symbol(lookup, "fcr_engine_create"),
                 FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
         this.engineDestroy = linker.downcallHandle(symbol(lookup, "fcr_engine_destroy"),
@@ -95,11 +126,61 @@ public final class NativeBindings implements AutoCloseable {
         return lookup.find(name).orElseThrow(() -> new UnsatisfiedLinkError("native symbol missing: " + name));
     }
 
+    private static MethodHandle optionalHandle(Linker linker, SymbolLookup lookup, String name, FunctionDescriptor descriptor) {
+        return lookup.find(name).map(symbol -> linker.downcallHandle(symbol, descriptor)).orElse(null);
+    }
+
     public int abiVersion() {
+        return this.abi;
+    }
+
+    /** True when the loaded library exports the optional frustum and task math functions. */
+    public boolean supportsMathExtensions() {
+        return this.frustumTestAabb != null && this.taskDistances != null;
+    }
+
+    /**
+     * Tests an AABB against a column-major 4x4 view-projection matrix. Returns -2 inside, -1
+     * intersect, 0 outside. All bounds and camera coordinates are world-space doubles.
+     */
+    public int frustumTestAabb(MemorySegment engine, float[] matrix, double minX, double minY, double minZ,
+                               double maxX, double maxY, double maxZ, double camX, double camY, double camZ) {
         try {
-            return (int) this.abiVersion.invokeExact();
+            if (matrix == null || matrix.length < 16) {
+                throw new IllegalArgumentException("matrix needs 16 floats");
+            }
+            if (this.frustumTestAabb == null) {
+                throw new NativeCallException("frustum math is not exported by this native library", null);
+            }
+            MemorySegment input = this.matrixInput.get();
+            MemorySegment.copy(matrix, 0, input, ValueLayout.JAVA_FLOAT, 0, 16);
+            return (int) this.frustumTestAabb.invokeExact(engine, input, minX, minY, minZ, maxX, maxY, maxZ, camX, camY, camZ);
         } catch (Throwable t) {
-            throw new NativeCallException("abi version call failed", t);
+            throw new NativeCallException("frustum call failed", t);
+        }
+    }
+
+    /** Computes squared task distance keys in one native call. Returns the count processed. */
+    public int taskDistances(MemorySegment engine, int[] origins, int count, double camX, double camY, double camZ, double[] out) {
+        try {
+            if (this.taskDistances == null) {
+                throw new NativeCallException("task prioritization is not exported by this native library", null);
+            }
+            if (count <= 0 || origins.length < count * 3 || out.length < count) {
+                throw new IllegalArgumentException("task buffers are smaller than the task count");
+            }
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment input = scoped.allocate(12L * count, 4);
+                MemorySegment output = scoped.allocate(8L * count, 8);
+                MemorySegment.copy(origins, 0, input, ValueLayout.JAVA_INT, 0, count * 3);
+                int processed = (int) this.taskDistances.invokeExact(engine, input, count, camX, camY, camZ, output);
+                if (processed > 0) {
+                    MemorySegment.copy(output, ValueLayout.JAVA_DOUBLE, 0, out, 0, Math.min(processed, count));
+                }
+                return processed;
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("task distance call failed", t);
         }
     }
 

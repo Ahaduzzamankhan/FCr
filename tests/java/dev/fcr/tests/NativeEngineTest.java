@@ -62,6 +62,8 @@ class NativeEngineTest {
         assertEquals(-1L, NativeEngine.resolveNativeOnly(words, open[0]));
         assertEquals(-1, NativeEngine.resolveVisibilityBatch(new long[CELLS / 64], new int[]{0}, new long[1], 1));
         assertEquals(0L, NativeEngine.nativeBytes());
+        assertEquals(Integer.MIN_VALUE, NativeEngine.frustumTestAabb(new float[16], 0, 0, 0, 1, 1, 1, 0, 0, 0));
+        assertEquals(-1, NativeEngine.taskDistances(new int[]{0, 0, 0}, 1, 0, 0, 0, new double[1]));
     }
 
     @Test
@@ -103,10 +105,39 @@ class NativeEngineTest {
         assertTrue(NativeEngine.completedBatches() >= 1);
         assertTrue(NativeEngine.activeWorkers() >= 1);
 
+        if (NativeEngine.abiVersion() >= 2) {
+            float[] identity = {
+                    1, 0, 0, 0,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1
+            };
+            assertEquals(-2, NativeEngine.frustumTestAabb(identity, -0.5, -0.5, -0.5, 0.5, 0.5, 0.5, 0, 0, 0));
+            assertEquals(-1, NativeEngine.frustumTestAabb(identity, 0.5, -0.5, -0.5, 1.5, 0.5, 0.5, 0, 0, 0));
+            assertEquals(0, NativeEngine.frustumTestAabb(identity, 2, 2, 2, 3, 3, 3, 0, 0, 0));
+            assertEquals(-2, NativeEngine.frustumTestAabb(identity, 9.5, -0.5, -0.5, 10.5, 0.5, 0.5, 10, 0, 0));
+
+            int[] origins = {0, 0, 0, 16, 32, -16, -5, 100, 7};
+            double[] keys = new double[3];
+            assertEquals(3, NativeEngine.taskDistances(origins, 3, 1.5, 2.5, 3.5, keys));
+            double[] expectedKeys = {
+                    sq(0.5 - 1.5) + sq(0.5 - 2.5) + sq(0.5 - 3.5),
+                    sq(16.5 - 1.5) + sq(32.5 - 2.5) + sq(-15.5 - 3.5),
+                    sq(-4.5 - 1.5) + sq(100.5 - 2.5) + sq(7.5 - 3.5)
+            };
+            for (int i = 0; i < expectedKeys.length; i++) {
+                assertEquals(expectedKeys[i], keys[i], 1e-9, "task key " + i);
+            }
+        }
+
         NativeEngine.setProfile(2);
         assertEquals(2, NativeEngine.profile());
         NativeEngine.onWorldChanged(dir, true, 2, 0, 8);
         assertTrue(NativeEngine.loaded(), "engine reloads on world change");
+    }
+
+    private static double sq(double value) {
+        return value * value;
     }
 
     @Test

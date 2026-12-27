@@ -178,6 +178,28 @@ public final class FcrBridge {
         FcrRuntime.recorder().onFrame(delta, FcrRuntime.frameStats(), FcrRuntime.gcStats(), FcrRuntime.counters(), extras);
     }
 
+    /**
+     * Native frustum test for section AABBs. Returns {@link Integer#MIN_VALUE} when the native
+     * math path is unavailable, so the caller keeps the vanilla frustum math.
+     */
+    public static int frustumTestAabb(float[] matrix, double minX, double minY, double minZ,
+                                      double maxX, double maxY, double maxZ,
+                                      double camX, double camY, double camZ) {
+        if (!FcrRuntime.active(OptimizationModule.FRUSTUM_REUSE)) {
+            return Integer.MIN_VALUE;
+        }
+        try {
+            int result = NativeEngine.frustumTestAabb(matrix, minX, minY, minZ, maxX, maxY, maxZ, camX, camY, camZ);
+            if (result != Integer.MIN_VALUE) {
+                FcrRuntime.counters().increment(Counter.NATIVE_FRUSTUM);
+            }
+            return result;
+        } catch (Throwable error) {
+            FcrRuntime.onError(OptimizationModule.FRUSTUM_REUSE, error);
+            return Integer.MIN_VALUE;
+        }
+    }
+
     /** Compile duration for /fcr stats. */
     public static void recordCompile(long startNanos) {
         long elapsed = System.nanoTime() - startNanos;

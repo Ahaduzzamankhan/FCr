@@ -1,6 +1,8 @@
 package dev.fcr.integration.mixin;
 
+import dev.fcr.compatibility.detection.RendererCapabilities;
 import dev.fcr.compatibility.fallback.FcrRuntime;
+import dev.fcr.compatibility.ownership.OwnershipDecision;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.integration.fabric.FabricBootstrap;
 import org.objectweb.asm.tree.ClassNode;
@@ -41,6 +43,12 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         // UI mixins (pause menu button) are not tied to an optimization module and always apply.
         if (MixinBindings.isAlwaysApplied(simple)) {
             return true;
+        }
+        if (MixinBindings.isSodiumCompat(simple)) {
+            OwnershipDecision ownership = FcrRuntime.ownership();
+            RendererCapabilities capabilities = FcrRuntime.capabilities();
+            return ownership != null && ownership.fcrActive()
+                    && capabilities != null && capabilities.hasMod("sodium");
         }
         OptimizationModule module = MixinBindings.moduleFor(simple);
         return module == null || FcrRuntime.active(module);

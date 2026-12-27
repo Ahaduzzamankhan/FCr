@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 pub const GRID: usize = 16;
 pub const CELLS: usize = GRID * GRID * GRID;
 pub const FACINGS: usize = 6;
@@ -621,6 +621,136 @@ pub extern "C" fn fcr_engine_native_bytes(engine: *mut Engine) -> u64 {
     engine_from_ptr(engine).map(|e| e.native_bytes()).unwrap_or(0)
 }
 
+/// Tests an axis-aligned box against a view-projection matrix (16 column-major f32 values).
+///
+/// The six frustum planes are extracted and normalised exactly like JOML's
+/// `FrustumIntersection`, and every bound is made camera-relative in f32 like Minecraft's
+/// `Frustum.cubeInFrustum`. Returns `-2` when the box is fully inside, `-1` when it intersects,
+/// `0` when it is outside, and `-3` on invalid input.
+#[no_mangle]
+pub extern "C" fn fcr_frustum_test_aabb(
+    _engine: *mut Engine,
+    matrix: *const f32,
+    min_x: f64,
+    min_y: f64,
+    min_z: f64,
+    max_x: f64,
+    max_y: f64,
+    max_z: f64,
+    cam_x: f64,
+    cam_y: f64,
+    cam_z: f64,
+) -> i32 {
+    if matrix.is_null() {
+        return -3;
+    }
+    let values = unsafe { std::slice::from_raw_parts(matrix, 16) };
+    let mut m = [0f32; 16];
+    m.copy_from_slice(values);
+    let all_finite = m.iter().all(|v| v.is_finite())
+        && [min_x, min_y, min_z, max_x, max_y, max_z, cam_x, cam_y, cam_z]
+            .iter()
+            .all(|v| v.is_finite());
+    if !all_finite {
+        return -3;
+    }
+    let x0 = (min_x - cam_x) as f32;
+    let y0 = (min_y - cam_y) as f32;
+    let z0 = (min_z - cam_z) as f32;
+    let x1 = (max_x - cam_x) as f32;
+    let y1 = (max_y - cam_y) as f32;
+    let z1 = (max_z - cam_z) as f32;
+    if x0 > x1 || y0 > y1 || z0 > z1 {
+        return -3;
+    }
+    // Rows of the column-major matrix: r0 = (m00,m10,m20,m30), r1 = (m01,m11,m21,m31),
+    // r2 = (m02,m12,m22,m32), r3 = (m03,m13,m23,m33).
+    let r0 = [m[0], m[4], m[8], m[12]];
+    let r1 = [m[1], m[5], m[9], m[13]];
+    let r2 = [m[2], m[6], m[10], m[14]];
+    let r3 = [m[3], m[7], m[11], m[15]];
+    let mut planes = [[0f32; 4]; 6];
+    for index in 0..3 {
+        let row = if index == 0 { r0 } else if index == 1 { r1 } else { r2 };
+        let negative = [r3[0] + row[0], r3[1] + row[1], r3[2] + row[2], r3[3] + row[3]];
+        let positive = [r3[0] - row[0], r3[1] - row[1], r3[2] - row[2], r3[3] - row[3]];
+        planes[index * 2] = normalize_plane(negative);
+        planes[index * 2 + 1] = normalize_plane(positive);
+    }
+    let mut fully_inside = true;
+    for plane in planes.iter() {
+        let nx = plane[0];
+        let ny = plane[1];
+        let nz = plane[2];
+        let w = plane[3];
+        let px = if nx >= 0.0 { x1 } else { x0 };
+        let py = if ny >= 0.0 { y1 } else { y0 };
+        let pz = if nz >= 0.0 { z1 } else { z0 };
+        if nx * px + ny * py + nz * pz + w < 0.0 {
+            return 0;
+        }
+        let qx = if nx >= 0.0 { x0 } else { x1 };
+        let qy = if ny >= 0.0 { y0 } else { y1 };
+        let qz = if nz >= 0.0 { z0 } else { z1 };
+        if nx * qx + ny * qy + nz * qz + w < 0.0 {
+            fully_inside = false;
+        }
+    }
+    if fully_inside {
+        -2
+    } else {
+        -1
+    }
+}
+
+#[inline]
+fn normalize_plane(plane: [f32; 4]) -> [f32; 4] {
+    let length_sq = plane[0] * plane[0] + plane[1] * plane[1] + plane[2] * plane[2];
+    if length_sq <= 0.0 || !length_sq.is_finite() {
+        return plane;
+    }
+    let inv = 1.0 / length_sq.sqrt();
+    [plane[0] * inv, plane[1] * inv, plane[2] * inv, plane[3] * inv]
+}
+
+/// Computes squared distance keys for a batch of chunk task origins in one call.
+///
+/// `origins` holds `count * 3` integers (x, y, z). Each key is
+/// `(x + 0.5 - cam_x)^2 + (y + 0.5 - cam_y)^2 + (z + 0.5 - cam_z)^2`, the same priority key as
+/// the Java scheduler. Returns `count`, or `0` on invalid input.
+#[no_mangle]
+pub extern "C" fn fcr_tasks_distances(
+    _engine: *mut Engine,
+    origins: *const i32,
+    count: u32,
+    cam_x: f64,
+    cam_y: f64,
+    cam_z: f64,
+    out: *mut f64,
+) -> u32 {
+    if origins.is_null() || out.is_null() || count == 0 || count > 1_000_000 {
+        return 0;
+    }
+    if !cam_x.is_finite() || !cam_y.is_finite() || !cam_z.is_finite() {
+        return 0;
+    }
+    let total = count as usize;
+    match catch_unwind(AssertUnwindSafe(|| {
+        let input = unsafe { std::slice::from_raw_parts(origins, total * 3) };
+        let output = unsafe { std::slice::from_raw_parts_mut(out, total) };
+        for index in 0..total {
+            let x = input[index * 3] as f64 + 0.5 - cam_x;
+            let y = input[index * 3 + 1] as f64 + 0.5 - cam_y;
+            let z = input[index * 3 + 2] as f64 + 0.5 - cam_z;
+            output[index] = x * x + y * y + z * z;
+        }
+        count
+    })) {
+        Ok(value) => value,
+        Err(_) => 0,
+    }
+}
+
 /// Writes the last error message into `buf` (UTF-8, not NUL terminated). Returns bytes written.
 #[no_mangle]
 pub extern "C" fn fcr_engine_last_error(engine: *mut Engine, buf: *mut u8, len: u32) -> u32 {
@@ -859,6 +989,47 @@ mod tests {
         fcr_engine_destroy(engine);
         fcr_engine_destroy(std::ptr::null_mut());
         assert_eq!(fcr_engine_visibility_one(std::ptr::null_mut(), input.as_ptr(), 4096), 0);
+    }
+
+    #[test]
+    fn frustum_aabb_test_matches_identity_frustum() {
+        let identity: [f32; 16] = [
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ];
+        let inside = fcr_frustum_test_aabb(std::ptr::null_mut(), identity.as_ptr(), -0.5, -0.5, -0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0);
+        assert_eq!(inside, -2);
+        let crossing = fcr_frustum_test_aabb(std::ptr::null_mut(), identity.as_ptr(), 0.5, -0.5, -0.5, 1.5, 0.5, 0.5, 0.0, 0.0, 0.0);
+        assert_eq!(crossing, -1);
+        let outside = fcr_frustum_test_aabb(std::ptr::null_mut(), identity.as_ptr(), 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 0.0, 0.0, 0.0);
+        assert_eq!(outside, 0);
+        // Camera-relative bounds: box at x 9.5..10.5 with camera at x=10 is inside.
+        let offset = fcr_frustum_test_aabb(std::ptr::null_mut(), identity.as_ptr(), 9.5, -0.5, -0.5, 10.5, 0.5, 0.5, 10.0, 0.0, 0.0);
+        assert_eq!(offset, -2);
+        assert_eq!(fcr_frustum_test_aabb(std::ptr::null_mut(), std::ptr::null(), 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0), -3);
+        assert_eq!(fcr_frustum_test_aabb(std::ptr::null_mut(), identity.as_ptr(), 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0), -3);
+    }
+
+    #[test]
+    fn task_distance_batch_matches_formula() {
+        let origins: [i32; 9] = [0, 0, 0, 16, 32, -16, -5, 100, 7];
+        let mut out = [0.0f64; 3];
+        let processed = fcr_tasks_distances(std::ptr::null_mut(), origins.as_ptr(), 3, 1.5, 2.5, 3.5, out.as_mut_ptr());
+        assert_eq!(processed, 3);
+        let sq = |value: f64| value * value;
+        let expected = [
+            sq(0.5 - 1.5) + sq(0.5 - 2.5) + sq(0.5 - 3.5),
+            sq(16.5 - 1.5) + sq(32.5 - 2.5) + sq(-15.5 - 3.5),
+            sq(-4.5 - 1.5) + sq(100.5 - 2.5) + sq(7.5 - 3.5),
+        ];
+        for i in 0..3 {
+            assert!((out[i] - expected[i]).abs() < 1e-9, "index {i}: {} vs {}", out[i], expected[i]);
+        }
+        assert_eq!(fcr_tasks_distances(std::ptr::null_mut(), std::ptr::null(), 1, 0.0, 0.0, 0.0, out.as_mut_ptr()), 0);
+        assert_eq!(fcr_tasks_distances(std::ptr::null_mut(), origins.as_ptr(), 0, 0.0, 0.0, 0.0, out.as_mut_ptr()), 0);
+        assert_eq!(fcr_tasks_distances(std::ptr::null_mut(), origins.as_ptr(), 1, f64::NAN, 0.0, 0.0, out.as_mut_ptr()), 0);
     }
 
     #[test]

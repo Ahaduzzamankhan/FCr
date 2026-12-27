@@ -14,6 +14,7 @@ public final class MixinBindings {
             Map.entry("ResortTaskSpinMixin", OptimizationModule.SPIN_BACKOFF),
             Map.entry("SectionOcclusionGraphFrustumMixin", OptimizationModule.FRUSTUM_REUSE),
             Map.entry("LevelExtractorFrustumMixin", OptimizationModule.FRUSTUM_REUSE),
+            Map.entry("FrustumVisibilityMixin", OptimizationModule.FRUSTUM_REUSE),
             Map.entry("VisGraphMixin", OptimizationModule.VISGRAPH_FAST),
             Map.entry("VisibilitySetMixin", OptimizationModule.VISGRAPH_FAST),
             Map.entry("CompiledSectionMeshMixin", OptimizationModule.MESH_FAST_LOOKUP),
@@ -26,11 +27,18 @@ public final class MixinBindings {
     /** Mixins that are part of the UI and stay active for engine operation independence. */
     private static final Set<String> ALWAYS_APPLIED = Set.of("PauseScreenMixin");
 
+    /** Sodium compatibility mixins, applied only while FCR owns rendering and Sodium is bypassed. */
+    private static final Set<String> SODIUM_COMPAT = Set.of("SodiumTextureAtlasCompatMixin");
+
     private MixinBindings() {
     }
 
     public static boolean isAlwaysApplied(String mixinSimpleName) {
         return ALWAYS_APPLIED.contains(mixinSimpleName);
+    }
+
+    public static boolean isSodiumCompat(String mixinSimpleName) {
+        return SODIUM_COMPAT.contains(mixinSimpleName);
     }
 
     public static OptimizationModule moduleFor(String mixinSimpleName) {

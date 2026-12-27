@@ -25,7 +25,9 @@ class RendererOverrideJarTest {
         }
         assertTrue(entries.containsKey("fabric.mod.json"));
         String json = entries.get("fabric.mod.json");
-        assertTrue(json.contains("\"id\": \"" + RendererOverrideJar.MOD_ID + "\""));
+        assertTrue(RendererOverrideJar.modId().startsWith(RendererOverrideJar.MOD_ID + "-"));
+        assertTrue(RendererOverrideJar.fileName().equals(RendererOverrideJar.modId() + ".jar"));
+        assertTrue(json.contains("\"id\": \"" + RendererOverrideJar.modId() + "\""));
         assertTrue(json.contains("\"sodium:options\""));
         assertTrue(json.contains("\"embeddium:options\""));
         for (String option : RendererOverrideJar.OPTIONS.keySet()) {

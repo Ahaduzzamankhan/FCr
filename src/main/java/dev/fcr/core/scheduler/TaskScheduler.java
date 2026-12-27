@@ -1,5 +1,7 @@
 package dev.fcr.core.scheduler;
 
+import dev.fcr.compatibility.nativebridge.NativeEngine;
+
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
@@ -224,20 +226,56 @@ public final class TaskScheduler<T> {
     }
 
     private void rekeyAll() {
-        if (this.initialQueue.isEmpty() && this.recompileQueue.isEmpty()) {
+        int initialCount = this.initialQueue.size();
+        int recompileCount = this.recompileQueue.size();
+        int total = initialCount + recompileCount;
+        if (total == 0) {
             return;
         }
+        // Batch priority keys: one native call computes the squared distances for all queued
+        // tasks when the Rust engine is loaded. Small queues and the no-native fallback use the
+        // Java formula, which gives the same value.
+        double[] distances = total >= 8 ? this.nativeDistances(initialCount, recompileCount, total) : null;
         PriorityQueue<Entry<T>> newInitial = new PriorityQueue<>(ORDER);
         PriorityQueue<Entry<T>> newRecompile = new PriorityQueue<>(ORDER);
+        int index = 0;
         for (Entry<T> entry : this.initialQueue) {
-            newInitial.add(new Entry<>(entry.task, this.distanceTo(entry.task), entry.sequence, entry.enqueuedNanos));
+            double distance = distances != null ? distances[index++] : this.distanceTo(entry.task);
+            newInitial.add(new Entry<>(entry.task, distance, entry.sequence, entry.enqueuedNanos));
         }
         for (Entry<T> entry : this.recompileQueue) {
-            newRecompile.add(new Entry<>(entry.task, this.distanceTo(entry.task), entry.sequence, entry.enqueuedNanos));
+            double distance = distances != null ? distances[index++] : this.distanceTo(entry.task);
+            newRecompile.add(new Entry<>(entry.task, distance, entry.sequence, entry.enqueuedNanos));
         }
         this.initialQueue.clear();
         this.recompileQueue.clear();
         this.initialQueue.addAll(newInitial);
         this.recompileQueue.addAll(newRecompile);
+    }
+
+    /** Returns native distance keys for every queued task, or null to use the Java formula. */
+    private double[] nativeDistances(int initialCount, int recompileCount, int total) {
+        if (!NativeEngine.loaded()) {
+            return null;
+        }
+        try {
+            int[] origins = new int[total * 3];
+            int index = 0;
+            for (Entry<T> entry : this.initialQueue) {
+                origins[index++] = this.view.originX(entry.task);
+                origins[index++] = this.view.originY(entry.task);
+                origins[index++] = this.view.originZ(entry.task);
+            }
+            for (Entry<T> entry : this.recompileQueue) {
+                origins[index++] = this.view.originX(entry.task);
+                origins[index++] = this.view.originY(entry.task);
+                origins[index++] = this.view.originZ(entry.task);
+            }
+            double[] out = new double[total];
+            int processed = NativeEngine.taskDistances(origins, total, this.camX, this.camY, this.camZ, out);
+            return processed == total ? out : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 }

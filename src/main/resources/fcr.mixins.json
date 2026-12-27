@@ -11,6 +11,7 @@
     "ResortTaskSpinMixin",
     "SectionOcclusionGraphFrustumMixin",
     "LevelExtractorFrustumMixin",
+    "FrustumVisibilityMixin",
     "VisGraphMixin",
     "VisibilitySetMixin",
     "CompiledSectionMeshMixin",
@@ -19,7 +20,8 @@
     "RenderRegionCacheEpochMixin",
     "CompileTaskProfileMixin",
     "LevelRendererFrameMixin",
-    "PauseScreenMixin"
+    "PauseScreenMixin",
+    "SodiumTextureAtlasCompatMixin"
   ],
   "injectors": {
     "defaultRequire": 1

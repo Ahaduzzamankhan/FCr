@@ -45,15 +45,19 @@ When it is **ON**:
 | Renderer | Takeover when toggle ON | How |
 |---|---|---|
 | Vanilla | Yes | FCR mixins own the vanilla chunk pipeline directly; no competing hooks exist. |
-| Sodium / Embeddium | Yes, after restart | FCR writes a tiny generated companion mod (`mods/fcr-primary-renderer.jar`) that uses Sodium's documented `sodium:options` inter-mod key (and `embeddium:options`) to disable only the overlapping terrain groups: `mixin.core`, `mixin.features.render.world`, `mixin.features.render.entity`, and the dependent vertex-writer groups `mixin.features.render.immediate`, `mixin.features.render.particle` and `mixin.features.render.gui`. Non-conflicting Sodium features (options GUI, debug hooks, texture animations, workarounds, world mixins) stay enabled. The companion mod is removed when the toggle is OFF. |
+| Sodium / Embeddium | Yes, after restart | FCR writes a tiny generated companion mod (`mods/fcr-primary-renderer-<hash>.jar`) that uses Sodium's documented `sodium:options` inter-mod key (and `embeddium:options`) to disable only the overlapping terrain groups: `mixin.core`, `mixin.features.render.world`, `mixin.features.render.entity`, and the dependent vertex-writer groups `mixin.features.render.immediate`, `mixin.features.render.particle` and `mixin.features.render.gui`. Non-conflicting Sodium features (options GUI, debug hooks, texture animations, workarounds, world mixins) stay enabled. While FCR is primary, a small compatibility mixin restores Sodium's `ExtendedTextureAtlas` hook on the vanilla block/item atlases so Sodium's Fabric Renderer API path (moving blocks, non-terrain models) keeps working. The companion mod is removed when the toggle is OFF. |
 | Iris | No takeover | Iris needs Sodium's terrain renderer for its shader pipeline. If Iris is loaded, FCR keeps Sodium in control so shaders keep working. |
 | VulkanMod, Canvas, BOCC, OptiFabrick, other terrain owners | No takeover | These renderers have no safe runtime takeover API. FCR detects them, reports the takeover as unsupported and keeps them in control. |
 | C2ME | Not touched | C2ME keeps chunk generation, loading and I/O scheduling. |
 | Lithium | Not touched | No rendering capability overlap. |
 | ImmediatelyFast | Not touched | Immediate-mode buffering is never taken over; the capability stays with ImmediatelyFast. |
 
+The companion file name and mod id include a short hash of the option set. An updated option
+set writes a new file instead of replacing a file that Windows may still hold open, and stale
+companion files are deleted or marked for delete on exit.
+
 The Sodium-family takeover is verified in the running session: the companion mod must be
-loaded and Sodium's own mixin config must report the terrain renderer mixin as disabled. If the
+loaded and Sodium's own mixin config must report the terrain renderer mixins as disabled. If the
 verification fails, FCR falls back instead of claiming ownership. The companion jar is generated
 only when the toggle is ON and is deleted when the toggle is OFF. FCR never edits another mod's
 configuration file. A `mods` folder that is not writable causes a reported fallback.
@@ -90,9 +94,11 @@ Raw CSV files and charts are in `docs/measurements/`.
 The Rust crate in `native/` (`fcr_native`) handles the CPU-heavy, independent chunk visibility
 math: it resolves the 36-bit section face visibility table from a 4096-bit opaque map with a
 bitmask flood fill. It also owns the adaptive worker pool, batch scheduling, reusable per-thread
-scratch buffers, native memory accounting and native performance counters. The result is
-identical to the Java resolver; the benchmark tool and tests verify equality against the vanilla
-reference.
+scratch buffers, native memory accounting and native performance counters. ABI 2 adds native
+frustum AABB tests (`fcr_frustum_test_aabb`) and batch chunk-task distance keys
+(`fcr_tasks_distances`), used by the FCr visibility and scheduler paths with Java fallback. The
+result is identical to the Java resolver; the benchmark tool and tests verify equality against
+the vanilla reference.
 
 - **Boundary:** only primitive buffers (long/int arrays) cross into Rust. No Minecraft Java object
   ever enters native code. Java keeps ownership of Minecraft/Fabric integration, world and chunk
@@ -126,8 +132,9 @@ Packaged libraries (built by GitHub Actions, one JAR contains all of them):
 | macOS x86_64 | `native/macos-x86_64/libfcr_native.dylib` |
 
 At startup FCR detects the OS and CPU architecture, extracts only the matching library from the
-JAR to `config/fcr/native/abi1/<platform>/`, loads it and checks the ABI version. Unsupported
-platforms or a failed load fall back to the Java engine.
+JAR, loads it and checks the ABI version. ABI 1 libraries still load without the optional math
+exports; ABI 2 libraries enable them. Unsupported platforms or a failed load fall back to the
+Java engine.
 
 All five libraries in `src/main/resources/native/` are built and unit-tested by the GitHub
 Actions workflow `Build native engine` (run 52142795390). The macOS ARM64 library is

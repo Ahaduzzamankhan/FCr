@@ -16,5 +16,6 @@ public enum Counter {
     HOOK_ERRORS,
     NATIVE_VISIBILITY,
     NATIVE_FALLBACKS,
+    NATIVE_FRUSTUM,
     PRIMARY_FRAMES
 }
