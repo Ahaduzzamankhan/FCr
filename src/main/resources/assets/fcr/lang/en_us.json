@@ -1,0 +1,7 @@
+{
+  "fcr.name": "FCR - Fast Chunk Renderer",
+  "fcr.command.status": "FCR status",
+  "fcr.command.stats": "FCR stats",
+  "fcr.command.bench.start": "FCR benchmark started",
+  "fcr.command.bench.stop": "FCR benchmark stopped"
+}

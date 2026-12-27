@@ -1,0 +1,197 @@
+package dev.fcr.core.scheduler;
+
+import java.util.Comparator;
+import java.util.PriorityQueue;
+import java.util.function.Consumer;
+
+/**
+ * Pure-Java nearest-first task scheduler with the same selection rules as the vanilla chunk queue
+ * (initial compiles first, recompiles limited by a quota), but with O(log n) insert and poll.
+ *
+ * <p>The scheduler is not thread-safe on its own; the caller guards it (the vanilla queue methods
+ * are synchronized on the queue instance).</p>
+ */
+public final class TaskScheduler<T> {
+
+    /** Adapter that gives the scheduler read access to a task without depending on game classes. */
+    public interface TaskView<T> {
+        boolean isCancelled(T task);
+
+        boolean isRecompile(T task);
+
+        int originX(T task);
+
+        int originY(T task);
+
+        int originZ(T task);
+    }
+
+    private static final class Entry<T> {
+        final T task;
+        final double distance;
+        final long sequence;
+
+        Entry(T task, double distance, long sequence) {
+            this.task = task;
+            this.distance = distance;
+            this.sequence = sequence;
+        }
+    }
+
+    /** Orders by distance, then insertion order so ties keep the vanilla list order. */
+    private static final Comparator<Entry<?>> ORDER = (a, b) -> {
+        int byDistance = Double.compare(a.distance, b.distance);
+        return byDistance != 0 ? byDistance : Long.compare(a.sequence, b.sequence);
+    };
+
+    private final TaskView<T> view;
+    private final PriorityQueue<Entry<T>> initialQueue = new PriorityQueue<>(ORDER);
+    private final PriorityQueue<Entry<T>> recompileQueue = new PriorityQueue<>(ORDER);
+    private final int maxQuota;
+    private final double rekeyDistanceSqr;
+
+    private int recompileQuota;
+    private long nextSequence;
+    private double camX;
+    private double camY;
+    private double camZ;
+    private boolean cameraKnown;
+    private long cancelledDropped;
+
+    public TaskScheduler(TaskView<T> view, int recompileQuota, double rekeyDistanceBlocks) {
+        if (view == null) {
+            throw new NullPointerException("view");
+        }
+        this.view = view;
+        this.maxQuota = Math.max(0, recompileQuota);
+        this.recompileQuota = Math.max(0, recompileQuota);
+        double blocks = Double.isFinite(rekeyDistanceBlocks) && rekeyDistanceBlocks > 0.0 ? rekeyDistanceBlocks : 0.0;
+        this.rekeyDistanceSqr = blocks * blocks;
+    }
+
+    public void add(T task) {
+        if (task == null || this.view.isCancelled(task)) {
+            return;
+        }
+        Entry<T> entry = new Entry<>(task, this.cameraKnown ? this.distanceTo(task) : 0.0, this.nextSequence++);
+        this.queueFor(task).add(entry);
+    }
+
+    /**
+     * Updates the camera used for distance keys. Entries are re-keyed when the camera moved by at
+     * least the configured re-key distance (or when the camera becomes known for the first time).
+     */
+    public void setCamera(double x, double y, double z) {
+        if (!this.cameraKnown) {
+            this.camX = x;
+            this.camY = y;
+            this.camZ = z;
+            this.cameraKnown = true;
+            this.rekeyAll();
+            return;
+        }
+        double dx = x - this.camX;
+        double dy = y - this.camY;
+        double dz = z - this.camZ;
+        if (this.rekeyDistanceSqr <= 0.0 || dx * dx + dy * dy + dz * dz >= this.rekeyDistanceSqr) {
+            this.camX = x;
+            this.camY = y;
+            this.camZ = z;
+            this.rekeyAll();
+        }
+    }
+
+    public T poll() {
+        this.prune(this.initialQueue);
+        this.prune(this.recompileQueue);
+        Entry<T> bestInitial = this.initialQueue.peek();
+        Entry<T> bestRecompile = this.recompileQueue.peek();
+        Entry<T> chosen;
+        if (bestRecompile != null && (bestInitial == null
+                || (this.recompileQuota > 0 && bestRecompile.distance < bestInitial.distance))) {
+            this.recompileQuota--;
+            chosen = this.recompileQueue.poll();
+        } else {
+            this.recompileQuota = this.maxQuota;
+            chosen = bestInitial == null ? null : this.initialQueue.poll();
+        }
+        return chosen == null ? null : chosen.task;
+    }
+
+    public int size() {
+        return this.initialQueue.size() + this.recompileQueue.size();
+    }
+
+    public boolean isEmpty() {
+        return this.initialQueue.isEmpty() && this.recompileQueue.isEmpty();
+    }
+
+    public long cancelledDropped() {
+        return this.cancelledDropped;
+    }
+
+    /** Moves every queued task (including not yet cancelled ones) into the sink and empties the queues. */
+    public void drain(Consumer<T> sink) {
+        for (Entry<T> entry : this.initialQueue) {
+            sink.accept(entry.task);
+        }
+        for (Entry<T> entry : this.recompileQueue) {
+            sink.accept(entry.task);
+        }
+        this.initialQueue.clear();
+        this.recompileQueue.clear();
+        this.recompileQuota = this.maxQuota;
+    }
+
+    public void clear(Consumer<T> canceller) {
+        for (Entry<T> entry : this.initialQueue) {
+            if (canceller != null) {
+                canceller.accept(entry.task);
+            }
+        }
+        for (Entry<T> entry : this.recompileQueue) {
+            if (canceller != null) {
+                canceller.accept(entry.task);
+            }
+        }
+        this.initialQueue.clear();
+        this.recompileQueue.clear();
+        this.recompileQuota = this.maxQuota;
+    }
+
+    private PriorityQueue<Entry<T>> queueFor(T task) {
+        return this.view.isRecompile(task) ? this.recompileQueue : this.initialQueue;
+    }
+
+    private void prune(PriorityQueue<Entry<T>> queue) {
+        while (!queue.isEmpty() && this.view.isCancelled(queue.peek().task)) {
+            queue.poll();
+            this.cancelledDropped++;
+        }
+    }
+
+    private double distanceTo(T task) {
+        double dx = this.view.originX(task) + 0.5 - this.camX;
+        double dy = this.view.originY(task) + 0.5 - this.camY;
+        double dz = this.view.originZ(task) + 0.5 - this.camZ;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private void rekeyAll() {
+        if (this.initialQueue.isEmpty() && this.recompileQueue.isEmpty()) {
+            return;
+        }
+        PriorityQueue<Entry<T>> newInitial = new PriorityQueue<>(ORDER);
+        PriorityQueue<Entry<T>> newRecompile = new PriorityQueue<>(ORDER);
+        for (Entry<T> entry : this.initialQueue) {
+            newInitial.add(new Entry<>(entry.task, this.distanceTo(entry.task), entry.sequence));
+        }
+        for (Entry<T> entry : this.recompileQueue) {
+            newRecompile.add(new Entry<>(entry.task, this.distanceTo(entry.task), entry.sequence));
+        }
+        this.initialQueue.clear();
+        this.recompileQueue.clear();
+        this.initialQueue.addAll(newInitial);
+        this.recompileQueue.addAll(newRecompile);
+    }
+}

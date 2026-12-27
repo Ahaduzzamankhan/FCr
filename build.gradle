@@ -1,0 +1,98 @@
+plugins {
+    id 'fabric-loom' version "${loom_version}"
+    id 'java'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    // Minecraft 26.4.1 ships and runs with official Mojang names (no obfuscation), so no
+    // mappings dependency or remap step is needed. Fabric Loader and Fabric API are plain
+    // compile/runtime dependencies in this mode.
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+
+    testImplementation platform("org.junit:junit-bom:${project.junit_version}")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
+    withSourcesJar()
+}
+
+loom {
+    runs {
+        client {
+            // Opens an existing dev save directly. Use a world folder inside run/saves.
+            programArgs '--quickPlaySingleplayer', 'New World'
+            vmArgs '-Xmx2G'
+        }
+    }
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') {
+        expand 'version': project.version
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.encoding = 'UTF-8'
+}
+
+// The tests and benchmark tool only use the pure-Java FCR core.
+sourceSets {
+    main {
+        java {
+            srcDirs = ['src/main/java']
+        }
+    }
+    test {
+        java {
+            srcDirs = ['tests/java']
+        }
+    }
+}
+
+test {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        showStandardStreams = true
+    }
+}
+
+tasks.register('fcrMicroBench', JavaExec) {
+    group = 'fcr'
+    description = 'Runs the FCR micro benchmark tool (pure Java, no game required).'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.fcr.benchmark.BenchmarkTool'
+    workingDir = projectDir
+    args = ['build/fcr-benchmarks']
+}
+
+jar {
+    from('LICENSE')
+    manifest {
+        attributes(
+            'Implementation-Title': 'FCR - Fast Chunk Renderer',
+            'Implementation-Version': project.version
+        )
+    }
+}

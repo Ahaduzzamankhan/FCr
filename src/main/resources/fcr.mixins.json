@@ -1,0 +1,26 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.fcr.integration.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "plugin": "dev.fcr.integration.mixin.FcrMixinConfigPlugin",
+  "client": [
+    "SectionTaskDynamicQueueMixin",
+    "SectionTaskAccessMixin",
+    "CompileTaskSpinMixin",
+    "ResortTaskSpinMixin",
+    "SectionOcclusionGraphFrustumMixin",
+    "LevelExtractorFrustumMixin",
+    "VisGraphMixin",
+    "VisibilitySetMixin",
+    "CompiledSectionMeshMixin",
+    "LevelRendererLayerArrayMixin",
+    "SectionCopySnapshotMixin",
+    "RenderRegionCacheEpochMixin",
+    "CompileTaskProfileMixin",
+    "LevelRendererFrameMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
