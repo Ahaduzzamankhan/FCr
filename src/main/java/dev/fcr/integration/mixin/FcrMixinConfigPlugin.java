@@ -38,6 +38,10 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         if (lastDot >= 0) {
             simple = simple.substring(lastDot + 1);
         }
+        // UI mixins (pause menu button) are not tied to an optimization module and always apply.
+        if (MixinBindings.isAlwaysApplied(simple)) {
+            return true;
+        }
         OptimizationModule module = MixinBindings.moduleFor(simple);
         return module == null || FcrRuntime.active(module);
     }

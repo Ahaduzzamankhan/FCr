@@ -18,7 +18,8 @@
     "SectionCopySnapshotMixin",
     "RenderRegionCacheEpochMixin",
     "CompileTaskProfileMixin",
-    "LevelRendererFrameMixin"
+    "LevelRendererFrameMixin",
+    "PauseScreenMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -96,3 +96,41 @@ jar {
         )
     }
 }
+
+// Native Rust engine: host build and tests. Other platforms are built by
+// .github/workflows/native-build.yml and their libraries live in src/main/resources/native/<platform>/.
+def hostNative() {
+    def os = System.getProperty('os.name').toLowerCase()
+    if (os.contains('win')) {
+        return ['windows-x86_64', 'fcr_native.dll']
+    }
+    def arch = System.getProperty('os.arch').toLowerCase()
+    def isArm = arch == 'aarch64' || arch == 'arm64'
+    if (os.contains('mac')) {
+        return [isArm ? 'macos-aarch64' : 'macos-x86_64', 'libfcr_native.dylib']
+    }
+    return [isArm ? 'linux-aarch64' : 'linux-x86_64', 'libfcr_native.so']
+}
+
+tasks.register('fcrNativeTest', Exec) {
+    group = 'fcr'
+    description = 'Runs the Rust native engine unit tests for the host platform.'
+    workingDir = projectDir
+    commandLine 'cargo', 'test', '--release', '--manifest-path', 'native/Cargo.toml'
+}
+
+tasks.register('fcrNativeHost', Exec) {
+    group = 'fcr'
+    description = 'Builds the native Rust engine for the host platform and copies it into resources/native.'
+    workingDir = projectDir
+    commandLine 'cargo', 'build', '--release', '--manifest-path', 'native/Cargo.toml'
+    doLast {
+        def (platform, lib) = hostNative()
+        def destination = file("src/main/resources/native/${platform}")
+        destination.mkdirs()
+        copy {
+            from file("native/target/release/${lib}")
+            into destination
+        }
+    }
+}

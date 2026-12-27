@@ -3,26 +3,32 @@ package dev.fcr.compatibility.fallback;
 import dev.fcr.compatibility.detection.ModLookup;
 import dev.fcr.compatibility.detection.RendererCapabilities;
 import dev.fcr.compatibility.detection.RendererDetector;
+import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.config.FcrConfig;
 import dev.fcr.core.optimization.ModuleState;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.core.profiling.BenchmarkRecorder;
 import dev.fcr.core.profiling.Counter;
 import dev.fcr.core.profiling.Counters;
+import dev.fcr.core.profiling.CpuSampler;
 import dev.fcr.core.profiling.FrameStats;
 import dev.fcr.core.profiling.GcStats;
+import dev.fcr.core.profiling.LatencyWindow;
 
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
-/** Global, Fabric-free runtime state shared by mixins, commands and the benchmark sampler. */
+/** Global, Fabric-free runtime state shared by mixins, commands, GUI and the benchmark sampler. */
 public final class FcrRuntime {
     private static final FcrConfig FALLBACK_CONFIG = FcrConfig.load(null);
     private static final Counters COUNTERS = new Counters();
     private static final FrameStats FRAME_STATS = new FrameStats(2048);
     private static final GcStats GC_STATS = new GcStats();
     private static final BenchmarkRecorder RECORDER = new BenchmarkRecorder();
+    private static final LatencyWindow PREP_LATENCIES = new LatencyWindow();
+    private static final LatencyWindow QUEUE_LATENCIES = new LatencyWindow();
+    private static final CpuSampler CPU_SAMPLER = new CpuSampler();
     private static final AtomicLong EPOCH = new AtomicLong();
 
     private static volatile FcrConfig config;
@@ -33,7 +39,7 @@ public final class FcrRuntime {
     private FcrRuntime() {
     }
 
-    /** Loads config, detects mods and computes module states. Safe to call more than once. */
+    /** Loads config, detects mods, computes module states and starts the native engine (or fallback). Safe to call more than once. */
     public static synchronized void bootstrap(Path configDirectory, ModLookup lookup, Consumer<String> logger) {
         if (registry != null) {
             return;
@@ -41,7 +47,7 @@ public final class FcrRuntime {
         Path file = configDirectory == null ? null : configDirectory.resolve(FcrConfig.FILE_NAME);
         FcrConfig loadedConfig = FcrConfig.load(file);
         RendererCapabilities detected = RendererDetector.detect(lookup);
-        ModuleRegistry registry = ModuleRegistry.compute(loadedConfig::moduleEnabled, detected.presentMods(),
+        ModuleRegistry registry = ModuleRegistry.compute(loadedConfig::moduleEnabled, detected,
                 loadedConfig.respectOtherRenderers(), loadedConfig.safeFallback(), logger);
         if (file != null) {
             loadedConfig.save();
@@ -50,13 +56,39 @@ public final class FcrRuntime {
         config = loadedConfig;
         capabilities = detected;
         FcrRuntime.registry = registry;
+        startNative(configDirectory, loadedConfig, logger);
         if (logger != null) {
             logger.accept("[FCR] " + detected.describe());
+            for (String error : detected.adapterErrors()) {
+                logger.accept("[FCR] adapter probe failed (other adapters unaffected): " + error);
+            }
             if (loadedConfig.debugLogModuleStates()) {
                 for (OptimizationModule module : OptimizationModule.values()) {
                     logger.accept("[FCR] module " + module.configKey() + " = " + registry.state(module)
                             + " (" + registry.reason(module) + ")");
                 }
+            }
+        }
+    }
+
+    private static void startNative(Path directory, FcrConfig loadedConfig, Consumer<String> logger) {
+        try {
+            NativeEngine.initialize(directory, loadedConfig.nativeEnabled(),
+                    loadedConfig.effectiveNativeThreads(Runtime.getRuntime().availableProcessors()),
+                    loadedConfig.profile().nativeCode(), loadedConfig.effectiveNativeBatchSize());
+        } catch (Throwable error) {
+            // NativeEngine is designed not to throw; this is the last safety net.
+            loggerNoThrow(logger, "[FCR] native engine init error, Java fallback stays active: " + error);
+        }
+        loggerNoThrow(logger, "[FCR] native engine: " + NativeEngine.describe());
+    }
+
+    private static void loggerNoThrow(Consumer<String> logger, String message) {
+        if (logger != null) {
+            try {
+                logger.accept(message);
+            } catch (Throwable ignored) {
+                // logging must never break startup
             }
         }
     }
@@ -108,8 +140,57 @@ public final class FcrRuntime {
         return RECORDER;
     }
 
+    public static LatencyWindow prepLatencies() {
+        return PREP_LATENCIES;
+    }
+
+    public static LatencyWindow queueLatencies() {
+        return QUEUE_LATENCIES;
+    }
+
+    public static CpuSampler cpuSampler() {
+        return CPU_SAMPLER;
+    }
+
     public static long nextEpoch() {
         return EPOCH.incrementAndGet();
+    }
+
+    /** Re-applies native settings from the current config (used after the GUI changes them). */
+    public static synchronized void reloadNative(Consumer<String> logger) {
+        FcrConfig current = config();
+        try {
+            NativeEngine.reconfigure(configDir, current.nativeEnabled(),
+                    current.effectiveNativeThreads(Runtime.getRuntime().availableProcessors()),
+                    current.profile().nativeCode(), current.effectiveNativeBatchSize());
+        } catch (Throwable error) {
+            loggerNoThrow(logger, "[FCR] native reconfigure error: " + error);
+        }
+        loggerNoThrow(logger, "[FCR] native engine: " + NativeEngine.describe());
+    }
+
+    /** Releases per-world state: native scratch/workers are recreated and latency windows cleared. */
+    public static synchronized void releaseWorldResources() {
+        FcrConfig current = config();
+        try {
+            NativeEngine.onWorldChanged(configDir, current.nativeEnabled(),
+                    current.effectiveNativeThreads(Runtime.getRuntime().availableProcessors()),
+                    current.profile().nativeCode(), current.effectiveNativeBatchSize());
+        } catch (Throwable ignored) {
+            // native fallback already active
+        }
+        PREP_LATENCIES.clear();
+        QUEUE_LATENCIES.clear();
+    }
+
+    public static synchronized void shutdown() {
+        try {
+            NativeEngine.shutdown();
+        } catch (Throwable ignored) {
+            // best effort on shutdown
+        }
+        PREP_LATENCIES.clear();
+        QUEUE_LATENCIES.clear();
     }
 
     /**

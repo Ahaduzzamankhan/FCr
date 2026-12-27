@@ -3,6 +3,7 @@ package dev.fcr.integration.mixin;
 import dev.fcr.core.optimization.OptimizationModule;
 
 import java.util.Map;
+import java.util.Set;
 
 /** Maps each mixin class to the module that owns it. The mixin config plugin uses this table. */
 public final class MixinBindings {
@@ -22,7 +23,14 @@ public final class MixinBindings {
             Map.entry("CompileTaskProfileMixin", OptimizationModule.PROFILING),
             Map.entry("LevelRendererFrameMixin", OptimizationModule.PROFILING));
 
+    /** Mixins that are part of the UI and stay active for engine operation independence. */
+    private static final Set<String> ALWAYS_APPLIED = Set.of("PauseScreenMixin");
+
     private MixinBindings() {
+    }
+
+    public static boolean isAlwaysApplied(String mixinSimpleName) {
+        return ALWAYS_APPLIED.contains(mixinSimpleName);
     }
 
     public static OptimizationModule moduleFor(String mixinSimpleName) {

@@ -5,6 +5,7 @@ import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.core.profiling.Counter;
 import dev.fcr.core.visibility.VisibilityMaskFlood;
 import dev.fcr.core.visibility.VisibilityMaskSink;
+import dev.fcr.integration.fabric.FcrBridge;
 import net.minecraft.client.renderer.chunk.VisGraph;
 import net.minecraft.client.renderer.chunk.VisibilitySet;
 import net.minecraft.core.BlockPos;
@@ -51,7 +52,8 @@ public abstract class VisGraphMixin {
             return visibilitySet;
         }
         try {
-            long pairMask = fcr$SCRATCH.get().resolve(this.fcr$opaque, this.fcr$openCells);
+            // Native Rust engine when loaded; Java bitmask flood fill otherwise or on failure.
+            long pairMask = FcrBridge.visibilityMask(this.fcr$opaque, this.fcr$openCells, fcr$SCRATCH.get());
             ((VisibilityMaskSink) visibilitySet).fcr$applyPairMask(pairMask);
             FcrRuntime.counters().increment(Counter.VISGRAPH_RESOLVES);
         } catch (Throwable error) {

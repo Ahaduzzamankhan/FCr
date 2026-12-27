@@ -3,12 +3,15 @@ package dev.fcr.integration.fabric;
 import com.google.common.collect.ImmutableMap;
 import com.mojang.blaze3d.systems.RenderSystem;
 import dev.fcr.compatibility.fallback.FcrRuntime;
+import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.compatibility.vanilla.VanillaCaches;
 import dev.fcr.compatibility.vanilla.VanillaFrustumCache;
 import dev.fcr.core.memory.FrameSnapshotCache;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.core.profiling.BenchmarkRecorder;
+import dev.fcr.core.profiling.BenchmarkRecorder.SampleExtras;
 import dev.fcr.core.profiling.Counter;
+import dev.fcr.core.visibility.VisibilityMaskFlood;
 import dev.fcr.core.scheduler.Backoff;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
@@ -52,7 +55,7 @@ public final class FcrBridge {
             int spins = counter[0]++;
             boolean allowPark = !RenderSystem.isOnRenderThread();
             if (Backoff.shouldPark(spins, allowPark)) {
-                LockSupport.parkNanos(Backoff.parkNanos(FcrRuntime.config().spinParkMicros()));
+                LockSupport.parkNanos(Backoff.parkNanos(FcrRuntime.config().effectiveSpinParkMicros()));
                 counter[0] = 0;
                 FcrRuntime.counters().increment(Counter.SPIN_PARKS);
             } else {
@@ -125,6 +128,23 @@ public final class FcrBridge {
         return VanillaCaches.chunkSectionLayers();
     }
 
+    /**
+     * Resolves one section visibility mask. Uses the native Rust engine when it is loaded and
+     * falls back to the Java bitmask flood fill on any native failure. Both paths return the same
+     * 36-bit pair mask.
+     */
+    public static long visibilityMask(long[] opaqueWords, int openCells, VisibilityMaskFlood.Scratch javaScratch) {
+        if (NativeEngine.loaded()) {
+            long nativeMask = NativeEngine.resolveNativeOnly(opaqueWords, openCells);
+            if (nativeMask >= 0L) {
+                FcrRuntime.counters().increment(Counter.NATIVE_VISIBILITY);
+                return nativeMask;
+            }
+            FcrRuntime.counters().increment(Counter.NATIVE_FALLBACKS);
+        }
+        return javaScratch.resolve(opaqueWords, openCells);
+    }
+
     /** Frame boundary from the level renderer. Feeds FPS/1% low stats and the benchmark recorder. */
     public static void onFrameRendered() {
         if (!FcrRuntime.active(OptimizationModule.PROFILING)) {
@@ -141,7 +161,9 @@ public final class FcrBridge {
             return;
         }
         FcrRuntime.frameStats().addFrame(delta);
-        FcrRuntime.recorder().onFrame(delta, FcrRuntime.frameStats(), FcrRuntime.gcStats(), FcrRuntime.counters());
+        SampleExtras extras = new SampleExtras(FcrRuntime.prepLatencies(), FcrRuntime.queueLatencies(),
+                FcrRuntime.cpuSampler()::processCpuNanos, NativeEngine::nativeBytes, null);
+        FcrRuntime.recorder().onFrame(delta, FcrRuntime.frameStats(), FcrRuntime.gcStats(), FcrRuntime.counters(), extras);
     }
 
     /** Compile duration for /fcr stats. */
@@ -152,6 +174,7 @@ public final class FcrBridge {
         }
         FcrRuntime.counters().increment(Counter.COMPILE_TASKS);
         FcrRuntime.counters().add(Counter.COMPILE_NANOS, elapsed);
+        FcrRuntime.prepLatencies().record(elapsed);
     }
 
     public static void onClientTick(Minecraft client) {
@@ -186,10 +209,36 @@ public final class FcrBridge {
         if (cache != null) {
             cache.clear();
         }
+        FcrRuntime.shutdown();
+    }
+
+    /**
+     * Called when the client joins, leaves or switches a world. Releases native engine scratch and
+     * worker state, drops cached snapshots and restarts the auto benchmark flag so no state from
+     * the previous world is reused.
+     */
+    public static void onWorldChanged() {
+        FrameSnapshotCache<Map<BlockPos, BlockEntity>, ImmutableMap<BlockPos, BlockEntity>> cache = snapshotCache;
+        if (cache != null) {
+            cache.clear();
+        }
+        autoStopAtNanos = AUTO_STOP_UNSET;
+        autoStarted = false;
+        lastFrameNanos = 0L;
+        FcrRuntime.releaseWorldResources();
+        FcrRuntime.nextEpoch();
+        LOGGER.info("[FCR] world changed; native engine: {}", NativeEngine.describe());
+    }
+
+    /** Re-applies native settings from config after a GUI change. */
+    public static void reloadNative() {
+        FcrRuntime.reloadNative(LOGGER::info);
     }
 
     /** Starts writing a benchmark CSV. Returns the file, or null when it could not be created. */
     public static Path startBenchmarkRecording() {
+        FcrRuntime.prepLatencies().clear();
+        FcrRuntime.queueLatencies().clear();
         Path directory = FcrRuntime.configDir() == null
                 ? Path.of("fcr-benchmarks")
                 : FcrRuntime.configDir().resolve("fcr").resolve("benchmarks");

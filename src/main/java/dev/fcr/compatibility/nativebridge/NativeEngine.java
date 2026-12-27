@@ -1,0 +1,385 @@
+package dev.fcr.compatibility.nativebridge;
+
+import dev.fcr.core.visibility.VisibilityMaskFlood;
+import dev.fcr.nativeengine.NativeBindings;
+import dev.fcr.nativeengine.NativeLibraryLoader;
+import dev.fcr.nativeengine.NativePlatform;
+
+import java.lang.foreign.MemorySegment;
+import java.nio.file.Path;
+
+/**
+ * Facade over the Rust native engine with a safe Java fallback. Native code only receives primitive
+ * buffers (a 4096-bit opaque map and an open-cell count); every result is the same 36-bit face
+ * visibility mask as {@link VisibilityMaskFlood}. Any native failure switches to the Java engine
+ * and records a readable reason, which the GUI, commands and logs show.
+ */
+public final class NativeEngine {
+    public enum Status {
+        NOT_INITIALIZED,
+        LOADED,
+        FALLBACK_JAVA
+    }
+
+    private static final Object LOCK = new Object();
+    private static Status status = Status.NOT_INITIALIZED;
+    private static String detail = "not initialised";
+    private static String platformId = "";
+    private static NativeBindings bindings;
+    private static MemorySegment engine = MemorySegment.NULL;
+    private static boolean available;
+    private static int configuredThreads = 1;
+    private static int configuredProfile;
+    private static int configuredBatch = 16;
+
+    private NativeEngine() {
+    }
+
+    /** Loads the native library and creates an engine. Never throws; failures use the Java engine. */
+    public static void initialize(Path configDir, boolean enabled, int maxThreads, int profileCode, int batchSize) {
+        synchronized (LOCK) {
+            shutdownLocked();
+            configuredThreads = Math.max(1, maxThreads);
+            configuredProfile = Math.max(0, Math.min(2, profileCode));
+            configuredBatch = Math.max(1, batchSize);
+            if (!enabled) {
+                unavailable("disabled in config (native.enabled=false)");
+                return;
+            }
+            NativePlatform platform = NativePlatform.current();
+            platformId = platform.id();
+            try {
+                NativeLibraryLoader.LoadResult result = NativeLibraryLoader.load(configDir);
+                if (!result.loaded()) {
+                    unavailable("native library not loaded for " + result.platformId() + ": " + result.detail());
+                    return;
+                }
+                NativeBindings createdBindings = new NativeBindings();
+                int abi = createdBindings.abiVersion();
+                if (abi != NativeBindings.SUPPORTED_ABI) {
+                    createdBindings.close();
+                    unavailable("native ABI " + abi + " does not match expected ABI " + NativeBindings.SUPPORTED_ABI);
+                    return;
+                }
+                MemorySegment handle = createdBindings.engineCreate(configuredThreads, configuredProfile);
+                if (handle == null || handle.address() == 0L) {
+                    createdBindings.close();
+                    unavailable("native engine handle is null");
+                    return;
+                }
+                bindings = createdBindings;
+                engine = handle;
+                available = true;
+                status = Status.LOADED;
+                detail = "loaded " + platformId + " from " + result.detail();
+            } catch (Throwable error) {
+                unavailable("native init failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+            }
+        }
+    }
+
+    private static void unavailable(String why) {
+        available = false;
+        status = Status.FALLBACK_JAVA;
+        detail = why;
+        engine = MemorySegment.NULL;
+        closeBindings();
+    }
+
+    private static void closeBindings() {
+        NativeBindings old = bindings;
+        bindings = null;
+        if (old != null) {
+            try {
+                old.close();
+            } catch (Throwable ignored) {
+                // native memory is reclaimed by the JVM at exit if the arena is busy
+            }
+        }
+    }
+
+    public static boolean loaded() {
+        return available;
+    }
+
+    public static Status status() {
+        synchronized (LOCK) {
+            return status;
+        }
+    }
+
+    public static String detail() {
+        synchronized (LOCK) {
+            return detail;
+        }
+    }
+
+    public static String describe() {
+        synchronized (LOCK) {
+            if (available) {
+                return "native Rust engine loaded (" + platformId + "), workers " + safeActiveWorkers() + "/" + safeMaxWorkers()
+                        + ", " + safeNativeBytes() / 1024L + " KiB native scratch";
+            }
+            return "Java fallback: " + detail;
+        }
+    }
+
+    /**
+     * Resolves one section visibility mask. Uses the native engine when loaded and silently uses
+     * the Java scratch resolver when native is unavailable or throws. The returned value is
+     * identical in both paths.
+     */
+    public static long resolveVisibility(long[] opaqueWords, int openCells, VisibilityMaskFlood.Scratch javaScratch) {
+        if (available) {
+            MemorySegment handle = engine;
+            NativeBindings current = bindings;
+            if (current != null && handle.address() != 0L) {
+                try {
+                    return current.visibilityOne(handle, opaqueWords, openCells);
+                } catch (Throwable error) {
+                    markFailed("native visibility call failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                }
+            }
+        }
+        return javaScratch.resolve(opaqueWords, openCells);
+    }
+
+    /** Native-only single resolve for tests and diagnostics. Returns -1 when native is not loaded. */
+    public static long resolveNativeOnly(long[] opaqueWords, int openCells) {
+        synchronized (LOCK) {
+            if (!available || bindings == null) {
+                return -1L;
+            }
+            try {
+                return bindings.visibilityOne(engine, opaqueWords, openCells);
+            } catch (Throwable error) {
+                unavailable("native visibility call failed: " + error);
+                return -1L;
+            }
+        }
+    }
+
+    /**
+     * Native batch resolve for independent sections.
+     *
+     * @return number of sections processed, or -1 when native is unavailable or the call failed
+     */
+    public static int resolveVisibilityBatch(long[] opaqueWordsBatch, int[] openCells, long[] out, int count) {
+        synchronized (LOCK) {
+            if (!available || bindings == null) {
+                return -1;
+            }
+            try {
+                int processed = bindings.visibilityBatch(engine, opaqueWordsBatch, openCells, out, count);
+                if (processed != count) {
+                    String message = bindings.lastError(engine);
+                    markFailedLocked("native batch rejected input (" + processed + "/" + count + "): " + message);
+                    return -1;
+                }
+                return processed;
+            } catch (Throwable error) {
+                markFailedLocked("native batch call failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return -1;
+            }
+        }
+    }
+
+    public static int batchSize() {
+        synchronized (LOCK) {
+            return configuredBatch;
+        }
+    }
+
+    public static void setProfile(int profileCode) {
+        synchronized (LOCK) {
+            configuredProfile = Math.max(0, Math.min(2, profileCode));
+            if (available && bindings != null) {
+                try {
+                    bindings.setProfile(engine, configuredProfile);
+                } catch (Throwable error) {
+                    markFailedLocked("native setProfile failed: " + error);
+                }
+            }
+        }
+    }
+
+    /** Re-applies worker count and profile without extracting the library again. */
+    public static void reconfigure(Path configDir, boolean enabled, int maxThreads, int profileCode, int batchSize) {
+        synchronized (LOCK) {
+            int threads = Math.max(1, maxThreads);
+            int profile = Math.max(0, Math.min(2, profileCode));
+            int batch = Math.max(1, batchSize);
+            if (!enabled) {
+                shutdownLocked();
+                configuredThreads = threads;
+                configuredProfile = profile;
+                configuredBatch = batch;
+                unavailable("disabled in config (native.enabled=false)");
+                return;
+            }
+            if (available && threads == configuredThreads && bindings != null) {
+                configuredProfile = profile;
+                configuredBatch = batch;
+                try {
+                    bindings.setProfile(engine, configuredProfile);
+                    detail = "loaded " + platformId + " (reconfigured)";
+                } catch (Throwable error) {
+                    markFailedLocked("native reconfigure failed: " + error);
+                }
+                return;
+            }
+            initialize(configDir, enabled, threads, profile, batch);
+        }
+    }
+
+    /**
+     * Releases the engine (worker threads and native scratch) and creates a fresh one. Called on
+     * world changes and disconnect so no native state or memory survives across worlds.
+     */
+    public static void onWorldChanged(Path configDir, boolean enabled, int maxThreads, int profileCode, int batchSize) {
+        synchronized (LOCK) {
+            if (!enabled || status == Status.FALLBACK_JAVA) {
+                if (!enabled) {
+                    reconfigure(configDir, false, maxThreads, profileCode, batchSize);
+                }
+                return;
+            }
+            initialize(configDir, true, maxThreads, profileCode, batchSize);
+        }
+    }
+
+    public static void shutdown() {
+        synchronized (LOCK) {
+            shutdownLocked();
+            status = Status.NOT_INITIALIZED;
+            detail = "stopped";
+        }
+    }
+
+    private static void shutdownLocked() {
+        if (bindings != null && engine.address() != 0L) {
+            try {
+                bindings.engineDestroy(engine);
+            } catch (Throwable ignored) {
+                // dropping the handle is still safe
+            }
+        }
+        available = false;
+        engine = MemorySegment.NULL;
+        closeBindings();
+    }
+
+    private static void markFailedLocked(String why) {
+        if (bindings != null && engine.address() != 0L) {
+            try {
+                bindings.engineDestroy(engine);
+            } catch (Throwable ignored) {
+                // the library may already be in a bad state; dropping the handle is safe
+            }
+        }
+        unavailable(why);
+    }
+
+    /** Test helper: true when the shared send buffer exists for the loaded library. */
+    public static boolean hasNativeBindings() {
+        synchronized (LOCK) {
+            return bindings != null;
+        }
+    }
+
+    private static void markFailed(String why) {
+        synchronized (LOCK) {
+            markFailedLocked(why);
+        }
+    }
+
+    public static int activeWorkers() {
+        synchronized (LOCK) {
+            return safeActiveWorkers();
+        }
+    }
+
+    public static int maxWorkers() {
+        synchronized (LOCK) {
+            return safeMaxWorkers();
+        }
+    }
+
+    public static int profile() {
+        synchronized (LOCK) {
+            if (!available || bindings == null) {
+                return configuredProfile;
+            }
+            try {
+                return bindings.profile(engine);
+            } catch (Throwable ignored) {
+                return configuredProfile;
+            }
+        }
+    }
+
+    public static long completedSections() {
+        synchronized (LOCK) {
+            if (!available || bindings == null) {
+                return 0L;
+            }
+            try {
+                return bindings.completedSections(engine);
+            } catch (Throwable ignored) {
+                return 0L;
+            }
+        }
+    }
+
+    public static long completedBatches() {
+        synchronized (LOCK) {
+            if (!available || bindings == null) {
+                return 0L;
+            }
+            try {
+                return bindings.completedBatches(engine);
+            } catch (Throwable ignored) {
+                return 0L;
+            }
+        }
+    }
+
+    public static long nativeBytes() {
+        synchronized (LOCK) {
+            return safeNativeBytes();
+        }
+    }
+
+    private static int safeActiveWorkers() {
+        if (!available || bindings == null) {
+            return 0;
+        }
+        try {
+            return bindings.activeWorkers(engine);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static int safeMaxWorkers() {
+        if (!available || bindings == null) {
+            return 0;
+        }
+        try {
+            return bindings.maxWorkers(engine);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static long safeNativeBytes() {
+        if (!available || bindings == null) {
+            return 0L;
+        }
+        try {
+            return bindings.nativeBytes(engine);
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+}

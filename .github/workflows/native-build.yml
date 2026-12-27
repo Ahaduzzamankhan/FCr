@@ -1,0 +1,119 @@
+name: Build native engine
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'native/**'
+      - '.github/workflows/native-build.yml'
+  pull_request:
+    paths:
+      - 'native/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+            lib: fcr_native.dll
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x86_64
+            lib: libfcr_native.so
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux-aarch64
+            lib: libfcr_native.so
+          - os: macos-14
+            target: aarch64-apple-darwin
+            platform: macos-aarch64
+            lib: libfcr_native.dylib
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-x86_64
+            lib: libfcr_native.dylib
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Unit tests (host target)
+        run: cargo test --release --manifest-path native/Cargo.toml
+
+      - name: Build release library
+        run: cargo build --release --manifest-path native/Cargo.toml --target ${{ matrix.target }}
+
+      - name: Stage library
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "dist/native/${{ matrix.platform }}"
+          cp "native/target/${{ matrix.target }}/release/${{ matrix.lib }}" \
+             "dist/native/${{ matrix.platform }}/${{ matrix.lib }}"
+          ls -la "dist/native/${{ matrix.platform }}"
+
+      - name: Upload library
+        uses: actions/upload-artifact@v4
+        with:
+          name: fcr-native-${{ matrix.platform }}
+          path: dist/native/${{ matrix.platform }}/*
+          if-no-files-found: error
+
+  package:
+    name: Package libraries for the mod JAR
+    needs: native
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all platform libraries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: fcr-native-*
+          path: dist
+
+      - name: Merge into resources/native
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p src/main/resources/native
+          for dir in dist/fcr-native-*; do
+            platform="${dir#dist/fcr-native-}"
+            mkdir -p "src/main/resources/native/${platform}"
+            cp "$dir"/* "src/main/resources/native/${platform}/"
+          done
+          find src/main/resources/native -type f -print
+
+      - name: Upload merged resource folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: fcr-native-resources
+          path: src/main/resources/native/**
+          if-no-files-found: error
+
+      - name: Setup Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Build and test mod with all libraries
+        run: |
+          chmod +x gradlew 2>/dev/null || true
+          if [ -x ./gradlew ]; then ./gradlew test jar --no-daemon; else gradle test jar --no-daemon; fi
+        shell: bash

@@ -44,6 +44,10 @@ public final class FcrConfig {
         add("benchmark.durationSeconds", "30", "Length of an automatic benchmark recording.");
         add("benchmark.sampleFrames", "10", "Frames per CSV sample row.");
         add("debug.logModuleStates", "true", "Log the state of every FCR module at startup.");
+        add("profile", "balanced", "Performance profile: balanced, maxSpeed or maxEfficiency.");
+        add("native.enabled", "true", "Use the Rust native engine for chunk visibility work when the library loads.");
+        add("native.maxThreads", "0", "Max native worker threads (0 = derive from profile and CPU count).");
+        add("native.batchSize", "16", "Sections per native batch call. Larger batches wake workers less often.");
     }
 
     private final Path path;
@@ -81,7 +85,7 @@ public final class FcrConfig {
     }
 
     /** Writes all known keys with a short comment block. Never throws; logs on failure. */
-    public void save() {
+    public synchronized void save() {
         if (this.path == null) {
             return;
         }
@@ -111,6 +115,83 @@ public final class FcrConfig {
 
     public boolean moduleEnabled(OptimizationModule module) {
         return this.getBoolean(module.configKey(), true);
+    }
+
+    public PerformanceProfile profile() {
+        return PerformanceProfile.fromString(this.getRaw("profile"));
+    }
+
+    /** Switches the profile, saves the file and returns the new profile. */
+    public synchronized PerformanceProfile setProfile(PerformanceProfile profile) {
+        PerformanceProfile chosen = profile == null ? PerformanceProfile.BALANCED : profile;
+        this.properties.setProperty("profile", chosen.id());
+        return chosen;
+    }
+
+    public boolean nativeEnabled() {
+        return this.getBoolean("native.enabled", true);
+    }
+
+    public int nativeMaxThreads() {
+        return clamp(this.getInt("native.maxThreads", 0), 0, 64);
+    }
+
+    public int nativeBatchSize() {
+        return clamp(this.getInt("native.batchSize", 16), 1, 64);
+    }
+
+    /**
+     * Worker thread budget for the native engine. Maximum Efficiency always stays on the caller
+     * thread; Balanced uses half of the available CPUs; Maximum Speed uses all allowed CPUs.
+     * An explicit {@code native.maxThreads} caps the result.
+     */
+    public int effectiveNativeThreads(int availableProcessors) {
+        int cores = Math.max(1, availableProcessors);
+        int budget = switch (this.profile()) {
+            case MAX_EFFICIENCY -> 1;
+            case MAX_SPEED -> cores;
+            case BALANCED -> Math.max(1, (cores + 1) / 2);
+        };
+        int explicit = this.nativeMaxThreads();
+        if (explicit > 0) {
+            budget = Math.min(budget, explicit);
+        }
+        return clamp(budget, 1, 64);
+    }
+
+    /** Batch size used by native visibility jobs; bigger batches amortize worker wakeups. */
+    public int effectiveNativeBatchSize() {
+        int base = this.nativeBatchSize();
+        return this.profile() == PerformanceProfile.MAX_EFFICIENCY ? Math.min(base, 8) : base;
+    }
+
+    public int effectiveSpinParkMicros() {
+        int base = this.spinParkMicros();
+        return this.profile() == PerformanceProfile.MAX_EFFICIENCY ? Math.min(2000, base * 2) : base;
+    }
+
+    /** Updates one key in memory and saves the file. Used by the GUI. */
+    public synchronized void set(String key, String value) {
+        if (key == null || value == null || !DEFAULTS.containsKey(key)) {
+            return;
+        }
+        this.properties.setProperty(key, value.trim());
+    }
+
+    public synchronized void setBoolean(String key, boolean value) {
+        this.set(key, Boolean.toString(value));
+    }
+
+    public synchronized void setInt(String key, int value) {
+        this.set(key, Integer.toString(value));
+    }
+
+    public synchronized void setDouble(String key, double value) {
+        this.set(key, Double.toString(value));
+    }
+
+    public static java.util.Set<String> knownKeys() {
+        return java.util.Collections.unmodifiableSet(DEFAULTS.keySet());
     }
 
     public int recompileQuota() {
@@ -153,11 +234,11 @@ public final class FcrConfig {
         return this.getBoolean("debug.logModuleStates", true);
     }
 
-    public String getRaw(String key) {
+    public synchronized String getRaw(String key) {
         return this.properties.getProperty(key);
     }
 
-    public boolean getBoolean(String key, boolean fallback) {
+    public synchronized boolean getBoolean(String key, boolean fallback) {
         String raw = this.properties.getProperty(key);
         if (raw == null) {
             return fallback;
@@ -171,7 +252,7 @@ public final class FcrConfig {
         return fallback;
     }
 
-    public int getInt(String key, int fallback) {
+    public synchronized int getInt(String key, int fallback) {
         try {
             return Integer.parseInt(this.properties.getProperty(key, Integer.toString(fallback)).trim());
         } catch (NumberFormatException e) {
@@ -179,7 +260,7 @@ public final class FcrConfig {
         }
     }
 
-    public double getDouble(String key, double fallback) {
+    public synchronized double getDouble(String key, double fallback) {
         try {
             double value = Double.parseDouble(this.properties.getProperty(key, Double.toString(fallback)).trim());
             return Double.isFinite(value) ? value : fallback;

@@ -6,17 +6,32 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
+import java.util.function.LongSupplier;
 
 /**
- * Writes one CSV row every N rendered frames: frame timing, heap, GC deltas and FCR counters.
- * All work happens on the caller's thread and only once per sample window. Does nothing when
- * not started.
+ * Writes one CSV row every N rendered frames: frame timing, heap, GC deltas, FCR counters and the
+ * extended preparation metrics (latency percentiles, throughput, process CPU time per prepared
+ * chunk, queue wait, native memory and GPU upload time when a caller supplies it).
+ *
+ * <p>All work happens on the caller's thread and only once per sample window. Does nothing when
+ * not started.</p>
  */
 public final class BenchmarkRecorder implements AutoCloseable {
     public static final String HEADER = "time_ms,window_frames,avg_fps,low_1pct_fps,avg_frame_ms,max_frame_ms,"
             + "heap_used_mb,heap_delta_mb,gc_count,gc_time_ms,tasks_added,tasks_polled,tasks_dropped,"
             + "compiles,recompiles,compile_avg_ms,visgraph_resolves,snapshot_reused,snapshot_copies,"
-            + "frustum_reused,spin_parks";
+            + "frustum_reused,spin_parks,"
+            + "prep_p50_ms,prep_p95_ms,prep_p99_ms,prep_throughput_per_s,cpu_percent,cpu_ms_per_chunk,"
+            + "queue_p50_ms,queue_p95_ms,native_memory_mb,gpu_upload_ms";
+
+    /**
+     * Extra per-frame data sources for the extended columns. A null field writes 0, or -1 for
+     * {@code gpuUploadNanos} when the platform does not expose a measurement.
+     */
+    public record SampleExtras(LatencyWindow prepLatency, LatencyWindow queueLatency,
+                               LongSupplier cpuNanos, LongSupplier nativeBytes, LongSupplier gpuUploadNanos) {
+        public static final SampleExtras EMPTY = new SampleExtras(null, null, null, null, null);
+    }
 
     private BufferedWriter writer;
     private Path path;
@@ -24,6 +39,7 @@ public final class BenchmarkRecorder implements AutoCloseable {
     private int sampleFrames = 10;
 
     private long startNanos;
+    private long windowStartNanos;
     private int windowFrames;
     private long windowNanos;
     private long windowMaxNanos;
@@ -41,6 +57,8 @@ public final class BenchmarkRecorder implements AutoCloseable {
     private long prevSnapshotCopies;
     private long prevFrustumReused;
     private long prevSpinParks;
+    private long prevCpuNanos;
+    private boolean prevCpuValid;
 
     public synchronized boolean start(Path file, int framesPerSample) {
         this.close();
@@ -62,6 +80,8 @@ public final class BenchmarkRecorder implements AutoCloseable {
             this.windowNanos = 0L;
             this.windowMaxNanos = 0L;
             this.startNanos = System.nanoTime();
+            this.windowStartNanos = this.startNanos;
+            this.prevCpuValid = false;
             this.active = true;
             return true;
         } catch (IOException e) {
@@ -82,6 +102,11 @@ public final class BenchmarkRecorder implements AutoCloseable {
     }
 
     public void onFrame(long frameNanos, FrameStats stats, GcStats gcStats, Counters counters) {
+        this.onFrame(frameNanos, stats, gcStats, counters, SampleExtras.EMPTY);
+    }
+
+    public void onFrame(long frameNanos, FrameStats stats, GcStats gcStats, Counters counters,
+                        SampleExtras extras) {
         if (!this.active || frameNanos <= 0L) {
             return;
         }
@@ -94,11 +119,11 @@ public final class BenchmarkRecorder implements AutoCloseable {
             return;
         }
         synchronized (this) {
-            this.writeRow(stats, gcStats, counters);
+            this.writeRow(stats, gcStats, counters, extras == null ? SampleExtras.EMPTY : extras);
         }
     }
 
-    private void writeRow(FrameStats stats, GcStats gcStats, Counters counters) {
+    private void writeRow(FrameStats stats, GcStats gcStats, Counters counters, SampleExtras extras) {
         if (this.writer == null) {
             this.active = false;
             return;
@@ -110,6 +135,7 @@ public final class BenchmarkRecorder implements AutoCloseable {
             double maxMs = this.windowMaxNanos / 1_000_000.0;
             GcStats.Snapshot gc = gcStats.snapshot();
             long now = System.nanoTime();
+            double windowSeconds = Math.max(1.0e-9, (now - this.windowStartNanos) / 1_000_000_000.0);
 
             long tasksAdded = counters.get(Counter.TASKS_ADDED);
             long tasksPolled = counters.get(Counter.TASKS_POLLED);
@@ -126,8 +152,36 @@ public final class BenchmarkRecorder implements AutoCloseable {
             long compileDeltaCount = compiles - this.prevCompiles;
             double compileAvgMs = compileDeltaCount > 0 ? (compileNanos - this.prevCompileNanos) / (double) compileDeltaCount / 1_000_000.0 : 0.0;
 
+            long[] prepSamples = extras.prepLatency() == null ? null : extras.prepLatency().drain();
+            long[] queueSamples = extras.queueLatency() == null ? null : extras.queueLatency().drain();
+            double prepP50 = LatencyWindow.percentileMs(prepSamples, 0.50);
+            double prepP95 = LatencyWindow.percentileMs(prepSamples, 0.95);
+            double prepP99 = LatencyWindow.percentileMs(prepSamples, 0.99);
+            double queueP50 = LatencyWindow.percentileMs(queueSamples, 0.50);
+            double queueP95 = LatencyWindow.percentileMs(queueSamples, 0.95);
+            double throughput = compileDeltaCount > 0 ? compileDeltaCount / windowSeconds : 0.0;
+
+            double cpuPercent = 0.0;
+            double cpuMsPerChunk = 0.0;
+            if (extras.cpuNanos() != null) {
+                long cpuNanos = extras.cpuNanos().getAsLong();
+                if (this.prevCpuValid && cpuNanos >= this.prevCpuNanos) {
+                    long cpuDelta = cpuNanos - this.prevCpuNanos;
+                    cpuPercent = cpuDelta / (windowSeconds * 1_000_000_000.0) * 100.0;
+                    if (compileDeltaCount > 0) {
+                        cpuMsPerChunk = cpuDelta / 1_000_000.0 / compileDeltaCount;
+                    }
+                }
+                this.prevCpuNanos = cpuNanos;
+                this.prevCpuValid = true;
+            }
+
+            double nativeMb = extras.nativeBytes() == null ? 0.0 : extras.nativeBytes().getAsLong() / (1024.0 * 1024.0);
+            double gpuUploadMs = extras.gpuUploadNanos() == null ? -1.0 : extras.gpuUploadNanos().getAsLong() / 1_000_000.0;
+
             String row = String.format(Locale.ROOT,
-                    "%d,%d,%.2f,%.2f,%.3f,%.3f,%.1f,%.1f,%d,%d,%d,%d,%d,%d,%d,%.3f,%d,%d,%d,%d,%d",
+                    "%d,%d,%.2f,%.2f,%.3f,%.3f,%.1f,%.1f,%d,%d,%d,%d,%d,%d,%d,%.3f,%d,%d,%d,%d,%d,"
+                            + "%.3f,%.3f,%.3f,%.2f,%.1f,%.3f,%.3f,%.3f,%.2f,%.3f",
                     (now - this.startNanos) / 1_000_000L,
                     frames,
                     avgFps,
@@ -148,7 +202,17 @@ public final class BenchmarkRecorder implements AutoCloseable {
                     snapshotReused - this.prevSnapshotReused,
                     snapshotCopies - this.prevSnapshotCopies,
                     frustumReused - this.prevFrustumReused,
-                    spinParks - this.prevSpinParks);
+                    spinParks - this.prevSpinParks,
+                    prepP50,
+                    prepP95,
+                    prepP99,
+                    throughput,
+                    cpuPercent,
+                    cpuMsPerChunk,
+                    queueP50,
+                    queueP95,
+                    nativeMb,
+                    gpuUploadMs);
             this.writer.write(row);
             this.writer.newLine();
             this.writer.flush();
@@ -170,6 +234,7 @@ public final class BenchmarkRecorder implements AutoCloseable {
             this.windowFrames = 0;
             this.windowNanos = 0L;
             this.windowMaxNanos = 0L;
+            this.windowStartNanos = now;
         } catch (IOException e) {
             System.err.println("[FCR] Benchmark write failed: " + e.getMessage());
             this.active = false;

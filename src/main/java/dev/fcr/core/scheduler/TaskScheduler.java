@@ -1,12 +1,20 @@
 package dev.fcr.core.scheduler;
 
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.PriorityQueue;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 
 /**
  * Pure-Java nearest-first task scheduler with the same selection rules as the vanilla chunk queue
  * (initial compiles first, recompiles limited by a quota), but with O(log n) insert and poll.
+ *
+ * <p>Tasks that are already queued are ignored (identity deduplication), cancelled tasks are
+ * dropped lazily on poll, and the wait time from add to poll can be reported to a latency
+ * sink for the benchmark CSV.</p>
  *
  * <p>The scheduler is not thread-safe on its own; the caller guards it (the vanilla queue methods
  * are synchronized on the queue instance).</p>
@@ -30,11 +38,13 @@ public final class TaskScheduler<T> {
         final T task;
         final double distance;
         final long sequence;
+        final long enqueuedNanos;
 
-        Entry(T task, double distance, long sequence) {
+        Entry(T task, double distance, long sequence, long enqueuedNanos) {
             this.task = task;
             this.distance = distance;
             this.sequence = sequence;
+            this.enqueuedNanos = enqueuedNanos;
         }
     }
 
@@ -47,8 +57,10 @@ public final class TaskScheduler<T> {
     private final TaskView<T> view;
     private final PriorityQueue<Entry<T>> initialQueue = new PriorityQueue<>(ORDER);
     private final PriorityQueue<Entry<T>> recompileQueue = new PriorityQueue<>(ORDER);
+    private final Set<T> queued = Collections.newSetFromMap(new IdentityHashMap<>());
     private final int maxQuota;
     private final double rekeyDistanceSqr;
+    private LongConsumer waitSink;
 
     private int recompileQuota;
     private long nextSequence;
@@ -57,8 +69,13 @@ public final class TaskScheduler<T> {
     private double camZ;
     private boolean cameraKnown;
     private long cancelledDropped;
+    private long deduplicated;
 
     public TaskScheduler(TaskView<T> view, int recompileQuota, double rekeyDistanceBlocks) {
+        this(view, recompileQuota, rekeyDistanceBlocks, null);
+    }
+
+    public TaskScheduler(TaskView<T> view, int recompileQuota, double rekeyDistanceBlocks, LongConsumer waitSink) {
         if (view == null) {
             throw new NullPointerException("view");
         }
@@ -67,13 +84,25 @@ public final class TaskScheduler<T> {
         this.recompileQuota = Math.max(0, recompileQuota);
         double blocks = Double.isFinite(rekeyDistanceBlocks) && rekeyDistanceBlocks > 0.0 ? rekeyDistanceBlocks : 0.0;
         this.rekeyDistanceSqr = blocks * blocks;
+        this.waitSink = waitSink;
+    }
+
+    /** Receives the queue wait time in nanoseconds for each task handed out by {@link #poll()}. */
+    public void setWaitSink(LongConsumer sink) {
+        this.waitSink = sink;
     }
 
     public void add(T task) {
         if (task == null || this.view.isCancelled(task)) {
             return;
         }
-        Entry<T> entry = new Entry<>(task, this.cameraKnown ? this.distanceTo(task) : 0.0, this.nextSequence++);
+        if (!this.queued.add(task)) {
+            // Task deduplication: the same task object is already waiting.
+            this.deduplicated++;
+            return;
+        }
+        long enqueued = this.waitSink == null ? 0L : System.nanoTime();
+        Entry<T> entry = new Entry<>(task, this.cameraKnown ? this.distanceTo(task) : 0.0, this.nextSequence++, enqueued);
         this.queueFor(task).add(entry);
     }
 
@@ -115,7 +144,17 @@ public final class TaskScheduler<T> {
             this.recompileQuota = this.maxQuota;
             chosen = bestInitial == null ? null : this.initialQueue.poll();
         }
-        return chosen == null ? null : chosen.task;
+        if (chosen == null) {
+            return null;
+        }
+        this.queued.remove(chosen.task);
+        if (this.waitSink != null && chosen.enqueuedNanos != 0L) {
+            long waited = System.nanoTime() - chosen.enqueuedNanos;
+            if (waited > 0L) {
+                this.waitSink.accept(waited);
+            }
+        }
+        return chosen.task;
     }
 
     public int size() {
@@ -130,6 +169,10 @@ public final class TaskScheduler<T> {
         return this.cancelledDropped;
     }
 
+    public long deduplicated() {
+        return this.deduplicated;
+    }
+
     /** Moves every queued task (including not yet cancelled ones) into the sink and empties the queues. */
     public void drain(Consumer<T> sink) {
         for (Entry<T> entry : this.initialQueue) {
@@ -140,6 +183,7 @@ public final class TaskScheduler<T> {
         }
         this.initialQueue.clear();
         this.recompileQueue.clear();
+        this.queued.clear();
         this.recompileQuota = this.maxQuota;
     }
 
@@ -156,6 +200,7 @@ public final class TaskScheduler<T> {
         }
         this.initialQueue.clear();
         this.recompileQueue.clear();
+        this.queued.clear();
         this.recompileQuota = this.maxQuota;
     }
 
@@ -165,7 +210,8 @@ public final class TaskScheduler<T> {
 
     private void prune(PriorityQueue<Entry<T>> queue) {
         while (!queue.isEmpty() && this.view.isCancelled(queue.peek().task)) {
-            queue.poll();
+            Entry<T> removed = queue.poll();
+            this.queued.remove(removed.task);
             this.cancelledDropped++;
         }
     }
@@ -184,10 +230,10 @@ public final class TaskScheduler<T> {
         PriorityQueue<Entry<T>> newInitial = new PriorityQueue<>(ORDER);
         PriorityQueue<Entry<T>> newRecompile = new PriorityQueue<>(ORDER);
         for (Entry<T> entry : this.initialQueue) {
-            newInitial.add(new Entry<>(entry.task, this.distanceTo(entry.task), entry.sequence));
+            newInitial.add(new Entry<>(entry.task, this.distanceTo(entry.task), entry.sequence, entry.enqueuedNanos));
         }
         for (Entry<T> entry : this.recompileQueue) {
-            newRecompile.add(new Entry<>(entry.task, this.distanceTo(entry.task), entry.sequence));
+            newRecompile.add(new Entry<>(entry.task, this.distanceTo(entry.task), entry.sequence, entry.enqueuedNanos));
         }
         this.initialQueue.clear();
         this.recompileQueue.clear();

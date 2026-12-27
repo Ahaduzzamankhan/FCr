@@ -30,7 +30,7 @@ public abstract class SectionTaskDynamicQueueMixin {
     private final int fcr$maxRecompileQuota = FcrRuntime.config().recompileQuota();
     @Unique
     private final TaskScheduler<SectionTask> fcr$scheduler = new TaskScheduler<>(VanillaTaskView.INSTANCE,
-            this.fcr$maxRecompileQuota, FcrRuntime.config().rekeyDistanceBlocks());
+            this.fcr$maxRecompileQuota, FcrRuntime.config().rekeyDistanceBlocks(), FcrRuntime.queueLatencies()::record);
     @Unique
     private @Nullable List<SectionTask> fcr$linearFallback;
     @Unique

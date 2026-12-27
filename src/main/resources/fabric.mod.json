@@ -3,7 +3,7 @@
   "id": "fcr",
   "version": "${version}",
   "name": "FCR - Fast Chunk Renderer",
-  "description": "Renderer-independent chunk rendering optimizations for Minecraft 26.4.1. Bounded scheduling, reusable visibility buffers and safe, capability-gated compatibility.",
+  "description": "Chunk preparation optimizations for Minecraft 26.4.1: a native Rust visibility engine with Java fallback, adaptive worker pool, capability-gated renderer adapters and an in-game settings GUI.",
   "authors": [
     "FCR"
   ],
@@ -31,6 +31,10 @@
     "sodium": "*",
     "lithium": "*",
     "modmenu": "*",
-    "sodium-extra": "*"
+    "sodium-extra": "*",
+    "iris": "*",
+    "embeddium": "*",
+    "c2me": "*",
+    "immediatelyfast": "*"
   }
 }

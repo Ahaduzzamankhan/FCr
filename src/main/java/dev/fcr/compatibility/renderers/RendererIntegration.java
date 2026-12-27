@@ -1,12 +1,19 @@
 package dev.fcr.compatibility.renderers;
 
+import java.util.Set;
+
 /**
- * A renderer integration. FCR never replaces a renderer. When {@link #replacesTerrainPipeline()}
- * is true, the renderer owns chunk compilation and terrain extraction, so FCR keeps only its
- * renderer-independent modules active for that renderer.
+ * A renderer or mod adapter. FCR never replaces a renderer: an adapter only declares which
+ * capabilities the foreign mod owns. Modules whose hooks would collide with an owned capability
+ * are skipped for that module alone; everything else stays active.
  */
 public interface RendererIntegration {
     String id();
 
-    boolean replacesTerrainPipeline();
+    Set<RendererCapability> capabilities();
+
+    /** True when the adapter owns chunk compilation, i.e. vanilla terrain rendering is replaced. */
+    default boolean replacesTerrainPipeline() {
+        return this.capabilities().contains(RendererCapability.TERRAIN_COMPILATION);
+    }
 }

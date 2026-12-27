@@ -1,5 +1,9 @@
 package dev.fcr.compatibility.fallback;
 
+import dev.fcr.compatibility.detection.RendererCapabilities;
+import dev.fcr.compatibility.detection.RendererDetector;
+import dev.fcr.compatibility.renderers.RendererCapability;
+import dev.fcr.compatibility.renderers.VanillaRendererIntegration;
 import dev.fcr.core.optimization.ModuleState;
 import dev.fcr.core.optimization.OptimizationModule;
 
@@ -14,10 +18,12 @@ import java.util.function.Function;
  * Decides which modules run, and disables them safely. Decision order per module:
  * <ol>
  *     <li>disabled in config</li>
- *     <li>conflicts with a loaded mod (for example a renderer that owns chunk compilation)</li>
+ *     <li>a foreign adapter owns a capability that the module's hooks would collide with</li>
  *     <li>otherwise enabled</li>
  * </ol>
- * A module that throws at runtime is switched off and the vanilla path is kept.
+ * The capability decision is per module, so unrelated modules stay active when a renderer or mod
+ * adapter is present or fails. A module that throws at runtime is switched off and the vanilla path
+ * is kept.
  */
 public final class ModuleRegistry {
     private final EnumMap<OptimizationModule, ModuleState> states = new EnumMap<>(OptimizationModule.class);
@@ -31,8 +37,18 @@ public final class ModuleRegistry {
         } : logger;
     }
 
+    /** Legacy mod-id entry point; builds capabilities through the adapter table. */
     public static ModuleRegistry compute(Function<OptimizationModule, Boolean> configFlags, Set<String> presentMods,
-                                          boolean respectOtherRenderers, boolean safeFallback, Consumer<String> logger) {
+                                         boolean respectOtherRenderers, boolean safeFallback, Consumer<String> logger) {
+        Set<String> mods = presentMods == null ? Set.of() : presentMods;
+        RendererCapabilities capabilities = RendererDetector.detect(mods::contains);
+        return compute(configFlags, capabilities, respectOtherRenderers, safeFallback, logger);
+    }
+
+    /** Capability-based entry point used by the runtime. */
+    public static ModuleRegistry compute(Function<OptimizationModule, Boolean> configFlags,
+                                         RendererCapabilities capabilities,
+                                         boolean respectOtherRenderers, boolean safeFallback, Consumer<String> logger) {
         ModuleRegistry registry = new ModuleRegistry(safeFallback, logger);
         for (OptimizationModule module : OptimizationModule.values()) {
             if (!Boolean.TRUE.equals(configFlags.apply(module))) {
@@ -40,13 +56,10 @@ public final class ModuleRegistry {
                 registry.reasons.put(module, "disabled in " + module.configKey());
                 continue;
             }
-            String conflict = respectOtherRenderers ? findConflict(module, presentMods) : null;
+            String conflict = respectOtherRenderers ? findCapabilityConflict(module, capabilities) : null;
             if (conflict != null) {
-                ModuleState state = OptimizationModuleConflicts.isTerrainOwner(conflict)
-                        ? ModuleState.DISABLED_FOREIGN_RENDERER
-                        : ModuleState.DISABLED_CONFLICT;
-                registry.states.put(module, state);
-                registry.reasons.put(module, "conflicts with loaded mod '" + conflict + "'");
+                registry.states.put(module, ModuleState.DISABLED_FOREIGN_RENDERER);
+                registry.reasons.put(module, conflict);
                 continue;
             }
             registry.states.put(module, ModuleState.ENABLED);
@@ -55,10 +68,14 @@ public final class ModuleRegistry {
         return registry;
     }
 
-    private static String findConflict(OptimizationModule module, Set<String> presentMods) {
-        for (String conflicting : module.conflictingMods()) {
-            if (presentMods.contains(conflicting)) {
-                return conflicting;
+    private static String findCapabilityConflict(OptimizationModule module, RendererCapabilities capabilities) {
+        if (capabilities == null) {
+            return null;
+        }
+        for (RendererCapability capability : module.conflictingCapabilities()) {
+            String owner = capabilities.ownerOf(capability);
+            if (owner != null && !VanillaRendererIntegration.ID.equals(owner)) {
+                return "capability " + capability + " is owned by loaded mod '" + owner + "'";
             }
         }
         return null;
@@ -94,15 +111,5 @@ public final class ModuleRegistry {
         this.reasons.put(module, "runtime error: " + (error == null ? "unknown" : error.getClass().getSimpleName()));
         this.logger.accept("[FCR] Module '" + module.configKey() + "' disabled after an error: "
                 + (error == null ? "unknown" : error));
-    }
-
-    /** Small helper kept separate so registry logic stays free of renderer constants. */
-    static final class OptimizationModuleConflicts {
-        private OptimizationModuleConflicts() {
-        }
-
-        static boolean isTerrainOwner(String modId) {
-            return dev.fcr.compatibility.renderers.RendererIntegrations.FOREIGN_TERRAIN_RENDERERS.contains(modId);
-        }
     }
 }

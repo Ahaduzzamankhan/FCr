@@ -4,3 +4,7 @@ run/
 *.log
 .idea/
 *.iml
+native/target/
+native-dist/
+native-test.log
+run-client-*.log
