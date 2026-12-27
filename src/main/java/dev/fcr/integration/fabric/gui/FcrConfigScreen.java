@@ -4,6 +4,7 @@ import dev.fcr.compatibility.detection.RendererCapabilities;
 import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.compatibility.fallback.ModuleRegistry;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
+import dev.fcr.compatibility.ownership.OwnershipDecision;
 import dev.fcr.compatibility.renderers.RendererCapability;
 import dev.fcr.config.FcrConfig;
 import dev.fcr.config.PerformanceProfile;
@@ -15,6 +16,7 @@ import dev.fcr.core.profiling.CpuSampler;
 import dev.fcr.core.profiling.FrameStats;
 import dev.fcr.core.profiling.GcStats;
 import dev.fcr.integration.fabric.FcrBridge;
+import dev.fcr.integration.fabric.FcrRendererControl;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
@@ -237,26 +239,40 @@ public final class FcrConfigScreen extends Screen {
     }
 
     private void buildCompatibility(int x, int y, int w) {
+        FcrConfig config = FcrRuntime.config();
         RendererCapabilities caps = FcrRuntime.capabilities();
+        OwnershipDecision ownership = FcrRuntime.ownership();
         ModuleRegistry registry = FcrRuntime.registry();
+
+        CycleButton<Boolean> primaryToggle = CycleButton.builder(
+                        (Boolean value) -> Component.literal("Use FCr as Primary Renderer: " + (value ? "ON" : "OFF")), config.primaryRenderer())
+                .withValues(Boolean.FALSE, Boolean.TRUE)
+                .create(x, y, w, 20, Component.literal("Use FCr as Primary Renderer"), (button, value) -> {
+                    this.statusLine = FcrRendererControl.setPrimaryRenderer(value);
+                    this.rebuild();
+                });
+        this.addRenderableWidget(primaryToggle);
+        y += 26;
+
         StringBuilder text = new StringBuilder();
-        if (caps == null) {
+        if (caps == null || ownership == null) {
             text.append("Not initialised yet.\n");
         } else {
-            text.append("Terrain renderer: ").append(caps.terrainOwnerId() == null ? "vanilla" : caps.terrainOwnerId()).append('\n');
+            text.append("Toggle: ").append(ownership.requestedPrimary() ? "ON" : "OFF")
+                    .append(" (default OFF, restart to apply)\n");
+            text.append("Active renderer: ").append(ownership.activeRendererId()).append('\n');
+            text.append("FCr primary ownership: ").append(ownership.fcrActive() ? "ACTIVE" : "OFF").append('\n');
+            text.append("Previous renderer: ").append(ownership.previousRendererId()).append('\n');
+            String restart = FcrRuntime.pendingRestartReason();
+            if (restart != null || ownership.restartRequired()) {
+                text.append("Restart required: ").append(restart == null ? ownership.detail() : restart).append('\n');
+            }
             text.append("Adapters: ").append(caps.activeAdapters().isEmpty() ? "none" : String.join(", ", caps.activeAdapters())).append('\n');
             text.append("Mods detected: ").append(caps.optimizersPresent().isEmpty() ? "none" : String.join(", ", caps.optimizersPresent())).append('\n');
-            if (caps.capabilityOwners().isEmpty()) {
-                text.append("Owned capabilities: none\n");
-            } else {
-                StringBuilder owned = new StringBuilder();
-                for (Map.Entry<RendererCapability, String> entry : caps.capabilityOwners().entrySet()) {
-                    if (owned.length() > 0) {
-                        owned.append(", ");
-                    }
-                    owned.append(entry.getKey()).append(" -> ").append(entry.getValue());
-                }
-                text.append("Owned capabilities: ").append(owned).append('\n');
+            text.append("Owned capabilities: ").append(ownership.describeOwners()).append('\n');
+            text.append("Decision: ").append(ownership.detail()).append('\n');
+            for (String note : ownership.notes()) {
+                text.append("Takeover: ").append(note).append('\n');
             }
             text.append("Adapter errors: ").append(caps.adapterErrors().isEmpty() ? "none" : String.join("; ", caps.adapterErrors())).append('\n');
         }

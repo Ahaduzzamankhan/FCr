@@ -134,4 +134,17 @@ public enum OptimizationModule {
     public Set<RendererCapability> conflictingCapabilities() {
         return this.conflictingCapabilities;
     }
+
+    /**
+     * True for modules that implement an FCr-owned rendering capability. All of them must be
+     * enabled before FCr may take primary-renderer ownership; a partial takeover is not allowed.
+     * Profiling and the upload-wait backoff do not own a rendered result and are not required.
+     */
+    public boolean primaryRendererRequired() {
+        return switch (this) {
+            case SCHEDULER_QUEUE, FRUSTUM_REUSE, VISGRAPH_FAST, MESH_FAST_LOOKUP, LAYER_ARRAY_CACHE,
+                 BLOCK_ENTITY_SNAPSHOT -> true;
+            default -> false;
+        };
+    }
 }

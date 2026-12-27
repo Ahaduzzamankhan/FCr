@@ -145,6 +145,18 @@ public final class FcrBridge {
         return javaScratch.resolve(opaqueWords, openCells);
     }
 
+    /** Frame boundary start from the level renderer. Counts frames owned by FCr when primary. */
+    public static void onFrameRenderBegin() {
+        try {
+            dev.fcr.compatibility.ownership.OwnershipDecision ownership = FcrRuntime.ownership();
+            if (ownership != null && ownership.fcrActive()) {
+                FcrRuntime.counters().increment(Counter.PRIMARY_FRAMES);
+            }
+        } catch (Throwable ignored) {
+            // instrumentation must never affect rendering
+        }
+    }
+
     /** Frame boundary from the level renderer. Feeds FPS/1% low stats and the benchmark recorder. */
     public static void onFrameRendered() {
         if (!FcrRuntime.active(OptimizationModule.PROFILING)) {

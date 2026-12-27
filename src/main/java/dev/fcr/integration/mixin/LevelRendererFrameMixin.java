@@ -14,6 +14,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererFrameMixin {
     @Inject(method = "render(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Z)V",
+            at = @At("HEAD"))
+    private void fcr$onFrameRenderBegin(GraphicsResourceAllocator allocator, boolean renderOutline,
+                                        CameraRenderState cameraState, GpuBufferSlice fogBuffer,
+                                        boolean consistentDepthRequired, CallbackInfo ci) {
+        FcrBridge.onFrameRenderBegin();
+    }
+
+    @Inject(method = "render(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Z)V",
             at = @At("RETURN"))
     private void fcr$onFrameRendered(GraphicsResourceAllocator allocator, boolean renderOutline,
                                      CameraRenderState cameraState, GpuBufferSlice fogBuffer,

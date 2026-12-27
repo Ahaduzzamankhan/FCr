@@ -20,6 +20,23 @@ FCR has two test layers.
 - `RendererDetectorTest` — renderer and optimization-mod detection with a fake mod list.
 - `FrameStatsTest` — average FPS, 1% low FPS, invalid frames, reset, backoff policy.
 - `BenchmarkRecorderTest` — CSV header/column count, one row per sample window, counter deltas.
+- `RendererOwnershipTest` — primary renderer OFF keeps the previous renderer; ON with vanilla takes
+  ownership; ON with Sodium needs a verified APPLIED takeover, falls back on pending/unsupported
+  or missing reports; disabled required modules block ownership; non-rendering capabilities
+  (Iris, C2ME, ImmediatelyFast) are preserved; module gating follows the resolved ownership.
+- `RendererOverrideJarTest` — the generated companion mod metadata contains only the overlapping
+  Sodium-family options (`mixin.core`, `mixin.features.render.world`,
+  `mixin.features.render.entity`, `mixin.features.render.immediate`,
+  `mixin.features.render.particle`, `mixin.features.render.gui`) and keeps the Sodium options GUI,
+  texture animations and workarounds groups enabled.
+- `FcrConfigTest` — includes default OFF and persistence of `renderer.primary`.
+
+## 1.1 Primary renderer ownership checks
+
+Offline validation covers the ownership planner, takeover reports, config persistence, override
+JAR generation and module gating. The in-game toggle, Sodium-family companion override, GUI
+status and frame ownership hook are **not** run automatically; the user tests those manually.
+No in-game test or benchmark is part of this validation.
 
 ## 2. Micro benchmark tool
 

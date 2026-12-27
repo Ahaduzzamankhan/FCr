@@ -3,7 +3,7 @@
   "id": "fcr",
   "version": "${version}",
   "name": "FCR - Fast Chunk Renderer",
-  "description": "Chunk preparation optimizations for Minecraft 26.4.1: a native Rust visibility engine with Java fallback, adaptive worker pool, capability-gated renderer adapters and an in-game settings GUI.",
+  "description": "Rust-powered primary renderer for Minecraft 26.4.1 (default OFF, restart to apply): owns chunk scheduling, visibility, section processing and mesh lookup, with a native Rust visibility engine, Java fallback, explicit Sodium/Embeddium takeover and an in-game settings GUI.",
   "authors": [
     "FCR"
   ],
@@ -35,6 +35,8 @@
     "iris": "*",
     "embeddium": "*",
     "c2me": "*",
-    "immediatelyfast": "*"
+    "immediatelyfast": "*",
+    "vulkanmod": "*",
+    "canvas": "*"
   }
 }

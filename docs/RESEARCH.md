@@ -55,6 +55,9 @@ Source inspected locally (read-only, never redistributed):
 
 Sodium 0.9.4 (26.4) mixes into `LevelRenderer`, `LevelExtractor`, `ViewArea`, `RenderBuffers`,
 `Frustum` and related classes and owns chunk compilation and terrain extraction. FCR therefore
-does not apply its vanilla-pipeline mixins when Sodium (or another terrain renderer) is loaded.
+does not apply its vanilla-pipeline mixins when Sodium (or another terrain renderer) is loaded
+and the primary renderer toggle is OFF. When the toggle is ON and the Sodium-family takeover is
+verified, FCr owns the pipeline and the overlapping Sodium terrain mixins are bypassed through
+`sodium:options` / `embeddium:options`.
 `frustumReuse` only redirects the constructor call inside `SectionOcclusionGraph` and `LevelExtractor`
 using public `Frustum.set/offset` methods; `profiling` only reads timers. Both stay active.

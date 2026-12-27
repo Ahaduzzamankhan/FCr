@@ -1,14 +1,69 @@
 # FCR — Fast Chunk Renderer
 
-FCR is a client-side Fabric performance mod for **Minecraft Java Edition 26.4.1** (Java 25).
-It uses narrow Mixins, a native Rust engine for chunk visibility work (with a Java fallback),
-and it does not replace the renderer.
+FCR is a client-side Fabric rendering engine for **Minecraft Java Edition 26.4.1** (Java 25).
+It uses narrow Mixins, a native Rust engine for chunk visibility work (with a Java fallback), and
+can act as the **primary renderer** through explicit renderer integrations.
 
 Source code: <https://github.com/Ahaduzzamankhan/FCr>
 
 FCR measures first and optimizes second. Every optimization is a separate module with its own
 config switch. A module can be disabled by config, by a capability collision with another mod,
 or automatically after a runtime error. When a module is off, the vanilla code path runs.
+
+## Primary renderer ownership
+
+The in-game setting **Use FCr as Primary Renderer: ON / OFF** is in the Compatibility page of the
+FCR Settings GUI. It is **OFF by default** and is saved as `renderer.primary` in
+`config/fcr.properties`. Changing it always requires a Minecraft restart; the running session
+never switches renderer ownership. The toggle controls actual renderer ownership, not just
+optimization calculations.
+
+When it is **OFF**:
+
+- FCR does not take ownership. The renderer that was selected before (vanilla, Sodium,
+  Embeddium, VulkanMod and so on) keeps its rendering responsibilities.
+- FCR skips only the modules whose capability is owned by another renderer, and keeps
+  renderer-independent modules (frustum scratch reuse, profiling) active.
+
+When it is **ON**:
+
+- FCR verifies its own readiness first: every module that implements an FCR-owned capability
+  must be enabled. If one is disabled by config, FCR does not take ownership.
+- For every competing renderer that owns a required capability, FCR needs a verified takeover
+  report. Ownership is all-or-nothing: no partial takeover.
+- If all checks pass, FCR owns these capabilities: terrain compilation, chunk task scheduling,
+  terrain extraction, visibility computation, section copy and frustum allocation. Its mixins
+  drive the vanilla chunk pipeline (`SectionRenderDispatcher`, `SectionOcclusionGraph`,
+  `VisGraph`, `CompiledSectionMesh`, `SectionCopy`, frustum reuse) with FCr scheduling,
+  visibility, section processing, mesh lookup and frame lifecycle hooks.
+- If any check fails, FCR automatically falls back: the previous renderer keeps ownership, FCR
+  reports the exact reason in the GUI, `/fcr status` and the log, and it does not claim a
+  takeover.
+
+### Implemented renderer integrations
+
+| Renderer | Takeover when toggle ON | How |
+|---|---|---|
+| Vanilla | Yes | FCR mixins own the vanilla chunk pipeline directly; no competing hooks exist. |
+| Sodium / Embeddium | Yes, after restart | FCR writes a tiny generated companion mod (`mods/fcr-primary-renderer.jar`) that uses Sodium's documented `sodium:options` inter-mod key (and `embeddium:options`) to disable only the overlapping terrain groups: `mixin.core`, `mixin.features.render.world`, `mixin.features.render.entity`, and the dependent vertex-writer groups `mixin.features.render.immediate`, `mixin.features.render.particle` and `mixin.features.render.gui`. Non-conflicting Sodium features (options GUI, debug hooks, texture animations, workarounds, world mixins) stay enabled. The companion mod is removed when the toggle is OFF. |
+| Iris | No takeover | Iris needs Sodium's terrain renderer for its shader pipeline. If Iris is loaded, FCR keeps Sodium in control so shaders keep working. |
+| VulkanMod, Canvas, BOCC, OptiFabrick, other terrain owners | No takeover | These renderers have no safe runtime takeover API. FCR detects them, reports the takeover as unsupported and keeps them in control. |
+| C2ME | Not touched | C2ME keeps chunk generation, loading and I/O scheduling. |
+| Lithium | Not touched | No rendering capability overlap. |
+| ImmediatelyFast | Not touched | Immediate-mode buffering is never taken over; the capability stays with ImmediatelyFast. |
+
+The Sodium-family takeover is verified in the running session: the companion mod must be
+loaded and Sodium's own mixin config must report the terrain renderer mixin as disabled. If the
+verification fails, FCR falls back instead of claiming ownership. The companion jar is generated
+only when the toggle is ON and is deleted when the toggle is OFF. FCR never edits another mod's
+configuration file. A `mods` folder that is not writable causes a reported fallback.
+
+Limits of the takeover: it changes Sodium-family chunk rendering only. Shader pipelines are not
+implemented by FCR, so Iris sessions stay with Sodium. FCR uses Minecraft's vanilla graphics
+objects for terrain buffers and drawing; it does not replace the GPU allocator or shader
+pipeline. The GUI and `/fcr status` show the requested toggle, the active renderer, the previous
+renderer, FCr ownership state, the owner of every capability, takeover notes and any restart
+requirement.
 
 ## Charts
 
@@ -34,11 +89,19 @@ Raw CSV files and charts are in `docs/measurements/`.
 
 The Rust crate in `native/` (`fcr_native`) handles the CPU-heavy, independent chunk visibility
 math: it resolves the 36-bit section face visibility table from a 4096-bit opaque map with a
-bitmask flood fill. The result is identical to the Java resolver; the benchmark tool and tests
-verify equality against the vanilla reference.
+bitmask flood fill. It also owns the adaptive worker pool, batch scheduling, reusable per-thread
+scratch buffers, native memory accounting and native performance counters. The result is
+identical to the Java resolver; the benchmark tool and tests verify equality against the vanilla
+reference.
 
 - **Boundary:** only primitive buffers (long/int arrays) cross into Rust. No Minecraft Java object
-  ever enters native code. Java keeps ownership of the renderer, GPU uploads and all game state.
+  ever enters native code. Java keeps ownership of Minecraft/Fabric integration, world and chunk
+  lifecycle, block-state access, mixins, game events, renderer ownership, graphics API calls,
+  GPU resources, shaders, native library loading, FFM bindings and fallback handling.
+- **Ownership-dependent Rust work:** the Rust visibility path is used by the FCr visibility
+  module both when the primary renderer toggle is OFF (vanilla path) and when it is ON (FCr owns
+  the capability). When FCr is ON with Sodium bypassed, FCr's own mixins call the native engine
+  instead of Sodium's visibility code.
 - **Bridge:** Java 25 Foreign Function & Memory API (`java.lang.foreign`) with downcall handles.
   Single-section calls copy the 512-byte map into a reusable per-thread native buffer; batch calls
   use a short-lived confined arena and copy in/out once.
@@ -84,12 +147,12 @@ Pages:
 2. **Performance** — Balanced, Maximum Speed and Maximum Efficiency profiles.
 3. **Chunk Engine** — one checkbox per optimization module.
 4. **Native Engine** — Rust status, detail, active/max workers, sections processed, native scratch memory, enable switch, thread and batch sliders.
-5. **Compatibility** — terrain renderer, active adapters, owned capabilities, adapter errors and any non-active module reasons.
+5. **Compatibility** — **Use FCr as Primary Renderer: ON/OFF** toggle, active and previous renderer, FCr ownership state, restart requirement, owned capabilities, takeover notes, adapters, mods, adapter errors and any non-active module reasons.
 6. **Benchmark** — start/stop CSV recording, auto duration and sample window sliders.
 7. **Advanced** — config path, native diagnostics, hook/native counters, fallback options, recompile quota, upload park and snapshot cache sliders.
 
-The engine works without the GUI. Module switches apply after a restart; native worker and
-profile settings apply with the Apply button without a restart.
+The engine works without the GUI. Module switches and the primary renderer toggle apply after a
+restart; native worker and profile settings apply with the Apply button without a restart.
 
 ## Performance profiles
 
@@ -117,9 +180,12 @@ The measured hot spots and the matching FCR modules are listed in `docs/RESEARCH
 | Shared block entity snapshot | `optimization.memory.blockEntitySnapshot` | One immutable map copy per chunk per region build, bounded cache cleared every epoch. | terrain compilation, section copy |
 | Profiling and benchmark | `optimization.profiling` | Frame time, FPS, 1% low, heap, GC, compile time, preparation and queue latency percentiles, CPU time, native memory, module counters, CSV export. | none |
 
-FCR does not add render pipelines, does not own GPU buffers, does not touch world data and does
-not skip mod callbacks. FCR never moves Minecraft objects into Rust, and the renderer keeps doing
-all GPU uploads and final drawing.
+FCR does not add a shader pipeline, does not own GPU buffers, does not touch world data and does
+not skip mod callbacks. FCR never moves Minecraft objects into Rust. When FCr is the primary
+renderer, it owns chunk visibility, preparation, scheduling, section processing, mesh metadata
+lookup and frustum scratch handling; Minecraft's renderer still performs the final GPU uploads
+and draw calls for the buffers FCr prepares. When the toggle is OFF, the selected renderer keeps
+all of its responsibilities.
 
 ## Compatibility (capability adapters)
 
@@ -128,18 +194,23 @@ it owns. FCR decides per module whether one of the module's needed capabilities 
 foreign adapter. An adapter probe failure is recorded on its own and cannot disable another
 adapter or unrelated FCR modules.
 
-| Mod | Capabilities | Effect on FCR |
+| Mod | Capabilities | Effect on FCR when toggle is OFF |
 |---|---|---|
 | Vanilla renderer | none | all modules enabled |
 | Sodium / Embeddium | terrain compilation, task scheduling, terrain extraction, visibility, section copy | terrain-pipeline modules skipped, frustum reuse and profiling stay active |
-| Iris | shader pipeline | none (FCR adds no pipeline); all modules enabled |
+| Iris | shader pipeline | none (FCR adds no pipeline); all modules enabled (kept OFF takeover for shaders) |
 | C2ME | worldgen scheduling | none; works on chunk generation/IO, not rendering |
 | ImmediatelyFast | immediate buffering | none |
 | Lithium | none | none |
 | VulkanMod, BOCC, OptiFabrick, Canvas, other terrain owners | full terrain set | terrain-pipeline modules skipped, frustum reuse and profiling stay active |
 
-`/fcr status` prints the renderer, active adapters, owned capabilities, adapter errors and the
-state of every module. `compatibility.respectOtherRenderers=false` turns the capability gating off.
+When the primary renderer toggle is ON, capability conflicts with a competing terrain renderer
+are cleared only if that renderer's takeover report is verified (`APPLIED` or `NOT_NEEDED`).
+Non-rendering capabilities (Iris shader pipeline, C2ME worldgen, ImmediatelyFast immediate
+buffering) are never taken over. `/fcr status` prints the toggle, active renderer, FCr ownership,
+capability owners, takeover notes, restart requirement, adapters, adapter errors and every module
+state. `compatibility.respectOtherRenderers=false` turns the capability gating off for the
+already-disabled path only; it never makes FCr claim ownership.
 
 ## FCR compared with C2ME
 
@@ -153,8 +224,8 @@ Rust library for visibility math.
 | Main goal | client chunk render preparation | chunk generation, I/O and loading |
 | Native code | optional Rust visibility engine (Java fallback) | required native modules |
 | Touches world generation or chunk I/O | No | Yes, vanilla behavior kept by default |
-| Replaces the renderer | No | No |
-| Works with Sodium | Skips terrain modules, keeps frustum reuse and profiling | Not related to rendering |
+| Replaces the renderer | Yes when the primary renderer toggle is ON and takeover is verified; OFF by default | No |
+| Works with Sodium | OFF: skips terrain modules, keeps frustum reuse and profiling. ON: bypasses overlapping Sodium mixins through the `sodium:options` companion override and owns the terrain pipeline | Not related to rendering |
 | Extra CPU threads | Yes, only for native visibility batches (off in Maximum Efficiency, caller only for single sections) | Yes, for worldgen and chunk IO |
 | Tested on this project's machine | Unit tests + earlier smoke runs (before native/GUI changes) | No |
 
@@ -167,6 +238,7 @@ with C2ME. No speedup is promised.
 values never break startup; defaults are used instead.
 
 ```properties
+renderer.primary=false
 profile=balanced
 optimization.scheduler.queue=true
 optimization.scheduler.spinBackoff=true
@@ -191,11 +263,12 @@ benchmark.sampleFrames=10
 debug.logModuleStates=true
 ```
 
-Restart the game after changing module switches. Native settings can be applied from the GUI.
+Restart the game after changing module switches or `renderer.primary`. Native settings can be
+applied from the GUI.
 
 ## Commands and keybind
 
-- `/fcr status` — renderer, adapters, capabilities, adapter errors, native status, module states and reasons.
+- `/fcr status` — primary renderer toggle, active renderer, FCr ownership, capability owners, takeover notes, restart requirement, adapters, adapter errors, native status, module states and reasons.
 - `/fcr stats` — frame stats, heap, GC, chunk tasks, compiles, visibility, native/fallback counts.
 - `/fcr gui` — open FCR Settings.
 - `/fcr bench start` / `/fcr bench stop` — write a benchmark CSV to `config/fcr/benchmarks/`.
@@ -226,7 +299,7 @@ Requirements: JDK 25, Gradle 9.9 (Loom 1.20.2 bundled), Rust 1.8x+ with Cargo, i
 for the first dependency resolution.
 
 ```bash
-gradle test                  # 42 automated tests (core, config, adapters, benchmark CSV, native bridge/fallback)
+gradle test                  # automated tests (core, config, adapters, ownership/takeover, override JAR, benchmark CSV, native bridge/fallback)
 gradle fcrMicroBench         # pure-Java micro benchmarks -> build/fcr-benchmarks/micro-benchmark.csv
 gradle fcrNativeTest         # Rust unit tests (cargo test --release)
 gradle fcrNativeHost         # build host library and copy it into src/main/resources/native
@@ -256,10 +329,32 @@ you want the title screen. Mods placed in `run/mods` are loaded in dev runs.
   was loaded through the real FFM bridge and matched the Java result on random and structured
   patterns. Other platform libraries are compiled and unit-tested on GitHub runners, not run on
   this machine.
-- The native engine, capability adapters and GUI were **not** run in the game yet. In-game
-  behaviour, mixin application for the pause-menu button and the keybind still need an in-game test.
+- The ownership planner, config persistence, override JAR generation and module gating are
+  covered by offline unit tests. The primary renderer toggle, Sodium-family takeover, GUI
+  toggle, capability report and frame ownership hook were **not** run in the game. In-game
+  testing is manual and left to the user.
 - `gpu_upload_ms` is not measured (-1). VRAM use is unchanged by design (no new GPU resources).
-- Earlier smoke runs (Sodium + FCR, vanilla + FCR, baseline) are kept in `docs/measurements/`.
+- Earlier smoke runs (Sodium + FCR, vanilla + FCR, baseline) are kept in `docs/measurements/`
+  and predate the primary-renderer toggle.
+
+## Known limitations
+
+- Iris shader packs are not supported in FCr primary mode. With Iris loaded, FCr keeps Sodium in
+  control and falls back automatically.
+- VulkanMod, Canvas, BOCC, OptiFabrick and OptiFine have no safe runtime takeover API, so FCr
+  detects them and falls back to them automatically.
+- Embeddium support uses the same Sodium-family override mechanism. Embeddium versions that do
+  not read `embeddium:options` (or `sodium:options`) are treated as not taken over.
+- Sodium's entity culling, sky/cloud and vertex-writer fast paths depend on its core terrain
+  hooks, so they are disabled during takeover together with the terrain renderer. They are not
+  reimplemented by FCr; unrelated mods such as ImmediatelyFast keep their own immediate-mode
+  buffering.
+- The primary renderer toggle requires a restart. A stale companion override is removed at the
+  next start; if it was loaded for the previous session, one additional restart is required to
+  restore the previous renderer.
+- GPU buffer allocation, shaders and final draw submission stay with Minecraft's renderer classes;
+  FCr owns chunk scheduling, visibility, section processing, mesh metadata, frustum scratch reuse
+  and renderer lifecycle integration.
 
 ## Project layout
 
@@ -267,10 +362,10 @@ you want the title screen. Mods placed in `run/mods` are loaded in dev runs.
 native/                  Rust crate (fcr_native): visibility flood fill + adaptive worker pool
 src/main/java/dev/fcr/
 ├── core/                scheduler, visibility, memory, profiling (LatencyWindow, CpuSampler), optimization
-├── compatibility/       detection, renderers (capability adapters), vanilla, nativebridge, fallback
+├── compatibility/       detection, renderers (capability adapters), ownership (decision + override JAR), vanilla, nativebridge, fallback
 ├── nativeengine/        FFM bindings (Java 25 java.lang.foreign) + platform library loader
 ├── config/              FcrConfig, PerformanceProfile
-├── integration/fabric/  FcrMod, FcrBridge, FcrCommands, gui/FcrConfigScreen
+├── integration/fabric/  FcrMod, FcrBridge, FcrCommands, FabricRendererTakeover, FcrRendererControl, gui/FcrConfigScreen
 ├── integration/mixin/   gated mixins (plugin, bindings, hooks)
 ├── benchmark/           BenchmarkTool + reference implementations
 src/main/resources/native/<platform>/   packaged native libraries

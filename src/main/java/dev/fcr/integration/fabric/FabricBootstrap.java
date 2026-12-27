@@ -19,6 +19,7 @@ public final class FabricBootstrap {
             return;
         }
         Path configDir = FabricLoader.getInstance().getConfigDir();
+        FcrRuntime.setTakeoverHandler(FabricRendererTakeover.INSTANCE);
         FcrRuntime.bootstrap(configDir, new FabricModLookup(), logger);
     }
 }

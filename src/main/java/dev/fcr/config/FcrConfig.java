@@ -26,6 +26,7 @@ public final class FcrConfig {
     private static final List<String> COMMENTS = new ArrayList<>();
 
     static {
+        add("renderer.primary", "false", "Use FCr as the primary renderer (ON/OFF). Default OFF. Requires a Minecraft restart; falls back if takeover is not possible.");
         add("optimization.scheduler.queue", "true", "Replace the linear chunk task scan with a binary heap queue.");
         add("optimization.scheduler.spinBackoff", "true", "Park briefly in the terrain upload retry loop instead of burning CPU.");
         add("optimization.visibility.frustumReuse", "true", "Reuse the offset cull frustum instead of allocating one per frame.");
@@ -111,6 +112,11 @@ public final class FcrConfig {
 
     public Path path() {
         return this.path;
+    }
+
+    /** True when the user selected FCr as the primary renderer. Defaults to false. */
+    public boolean primaryRenderer() {
+        return this.getBoolean("renderer.primary", false);
     }
 
     public boolean moduleEnabled(OptimizationModule module) {

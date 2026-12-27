@@ -5,6 +5,7 @@ import dev.fcr.compatibility.detection.RendererCapabilities;
 import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.compatibility.fallback.ModuleRegistry;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
+import dev.fcr.compatibility.ownership.OwnershipDecision;
 import dev.fcr.config.FcrConfig;
 import dev.fcr.integration.fabric.gui.FcrConfigScreen;
 import dev.fcr.core.optimization.ModuleState;
@@ -49,6 +50,21 @@ public final class FcrCommands {
             source.sendFeedback(Component.literal(" " + capabilities.describe()));
             for (String error : capabilities.adapterErrors()) {
                 source.sendFeedback(Component.literal(" adapter error: " + error));
+            }
+        }
+        OwnershipDecision ownership = FcrRuntime.ownership();
+        if (ownership != null) {
+            source.sendFeedback(Component.literal(" primary renderer: " + (ownership.requestedPrimary() ? "ON" : "OFF")
+                    + " (active renderer: " + ownership.activeRendererId() + ", FCr ownership: "
+                    + (ownership.fcrActive() ? "active" : "off") + ")"));
+            source.sendFeedback(Component.literal(" owned capabilities: " + ownership.describeOwners()));
+            source.sendFeedback(Component.literal(" " + ownership.detail()));
+            for (String note : ownership.notes()) {
+                source.sendFeedback(Component.literal(" takeover: " + note));
+            }
+            String restart = FcrRuntime.pendingRestartReason();
+            if (restart != null || ownership.restartRequired()) {
+                source.sendFeedback(Component.literal(" restart required: " + (restart == null ? ownership.detail() : restart)));
             }
         }
         source.sendFeedback(Component.literal(" " + NativeEngine.describe()));

@@ -30,6 +30,20 @@ class FcrConfigTest {
         assertFalse(config.benchmarkMode());
         assertEquals(30, config.benchmarkDurationSeconds());
         assertEquals(10, config.benchmarkSampleFrames());
+        assertFalse(config.primaryRenderer(), "primary renderer toggle must default to OFF");
+    }
+
+    @Test
+    void primaryRendererTogglePersists(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("fcr.properties");
+        FcrConfig config = FcrConfig.load(file);
+        config.setBoolean("renderer.primary", true);
+        config.save();
+        FcrConfig reloaded = FcrConfig.load(file);
+        assertTrue(reloaded.primaryRenderer());
+        reloaded.setBoolean("renderer.primary", false);
+        reloaded.save();
+        assertFalse(FcrConfig.load(file).primaryRenderer());
     }
 
     @Test
