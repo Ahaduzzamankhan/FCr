@@ -1,13 +1,14 @@
 # FCR — Fast Chunk Renderer
 
 FCR is a client-side Fabric performance mod for **Minecraft Java Edition 26.4.1** (Java 25).
-It is written in Java only, uses narrow Mixins, and does not replace the renderer.
+It uses narrow Mixins, a native Rust engine for chunk visibility work (with a Java fallback),
+and it does not replace the renderer.
 
 Source code: <https://github.com/Ahaduzzamankhan/FCr>
 
 FCR measures first and optimizes second. Every optimization is a separate module with its own
-config switch. A module can be disabled by config, by a conflict with another mod, or
-automatically after a runtime error. When a module is off, the vanilla code path runs.
+config switch. A module can be disabled by config, by a capability collision with another mod,
+or automatically after a runtime error. When a module is off, the vanilla code path runs.
 
 ## Charts
 
@@ -29,72 +30,138 @@ Java 25, Minecraft 26.4.1, render distance 5. They are not a controlled speed te
 
 Raw CSV files and charts are in `docs/measurements/`.
 
+## Native Rust engine
+
+The Rust crate in `native/` (`fcr_native`) handles the CPU-heavy, independent chunk visibility
+math: it resolves the 36-bit section face visibility table from a 4096-bit opaque map with a
+bitmask flood fill. The result is identical to the Java resolver; the benchmark tool and tests
+verify equality against the vanilla reference.
+
+- **Boundary:** only primitive buffers (long/int arrays) cross into Rust. No Minecraft Java object
+  ever enters native code. Java keeps ownership of the renderer, GPU uploads and all game state.
+- **Bridge:** Java 25 Foreign Function & Memory API (`java.lang.foreign`) with downcall handles.
+  Single-section calls copy the 512-byte map into a reusable per-thread native buffer; batch calls
+  use a short-lived confined arena and copy in/out once.
+- **Adaptive worker pool:** persistent bounded worker threads. Small batches (1 section) and the
+  Maximum Efficiency profile run inline on the calling thread with no wakeup. Balanced uses about
+  half of the CPU threads; Maximum Speed uses all allowed threads. Thread count never exceeds
+  `min(profile budget, native.maxThreads, 64)`.
+- **Error handling:** every native call is guarded; any failure switches to the Java bitmask
+  engine, logs the reason and keeps the game running. `/fcr status`, the GUI and logs show the
+  exact reason.
+- **Memory ownership:** the engine handle and shared arena are owned by `NativeBindings`; engine
+  workers and native scratch are destroyed on world change and disconnect.
+
+Packaged libraries (built by GitHub Actions, one JAR contains all of them):
+
+| Platform | Resource path |
+|---|---|
+| Windows x86_64 | `native/windows-x86_64/fcr_native.dll` |
+| Linux x86_64 | `native/linux-x86_64/libfcr_native.so` |
+| Linux ARM64 | `native/linux-aarch64/libfcr_native.so` |
+| macOS ARM64 | `native/macos-aarch64/libfcr_native.dylib` |
+| macOS x86_64 | `native/macos-x86_64/libfcr_native.dylib` |
+
+At startup FCR detects the OS and CPU architecture, extracts only the matching library from the
+JAR to `config/fcr/native/abi1/<platform>/`, loads it and checks the ABI version. Unsupported
+platforms or a failed load fall back to the Java engine.
+
+## In-game GUI
+
+Open **FCR Settings** from the pause menu button or the configurable key (default `F8`).
+The screen uses only the vanilla `Screen` API, font, buttons, sliders, checkboxes and tooltips.
+`Escape` or **Done** returns to the previous screen.
+
+Pages:
+
+1. **Overview** — engine status, profile, modules active, FPS, heap, GC, process CPU time, chunk queue, compile count.
+2. **Performance** — Balanced, Maximum Speed and Maximum Efficiency profiles.
+3. **Chunk Engine** — one checkbox per optimization module.
+4. **Native Engine** — Rust status, detail, active/max workers, sections processed, native scratch memory, enable switch, thread and batch sliders.
+5. **Compatibility** — terrain renderer, active adapters, owned capabilities, adapter errors and any non-active module reasons.
+6. **Benchmark** — start/stop CSV recording, auto duration and sample window sliders.
+7. **Advanced** — config path, native diagnostics, hook/native counters, fallback options, recompile quota, upload park and snapshot cache sliders.
+
+The engine works without the GUI. Module switches apply after a restart; native worker and
+profile settings apply with the Apply button without a restart.
+
+## Performance profiles
+
+| Profile | Behaviour |
+|---|---|
+| Balanced | Adaptive: half of the CPU threads for native batches, default batch size. |
+| Maximum Speed | All allowed native worker threads for batch work. |
+| Maximum Efficiency | Native work stays on the calling thread, smaller batches, longer upload park. |
+
+Profiles change CPU use, not results. Chunk selection rules and visibility results stay identical.
+
 ## What FCR changes (and why)
 
 Research was done on the local decompiled 26.4.1 renderer (`net/minecraft/client/renderer`).
 The measured hot spots and the matching FCR modules are listed in `docs/RESEARCH.md`.
 
-| Module | Config key | What it does | Renderer-safe |
+| Module | Config key | What it does | Capabilities it needs |
 |---|---|---|---|
-| Chunk task queue | `optimization.scheduler.queue` | Replaces the linear chunk task scan (O(n) per poll) with a binary heap. Same selection rules: nearest initial compile first, recompile quota, insertion-order ties. | Vanilla pipeline only |
-| Upload wait backoff | `optimization.scheduler.spinBackoff` | The upload retry loop spins on `Thread.onSpinWait()`. FCR spins briefly, then parks for a few microseconds (worker threads only). | Vanilla pipeline only |
-| Frustum scratch reuse | `optimization.visibility.frustumReuse` | The occlusion graph and particle pass allocated a copied `Frustum` each frame. FCR reuses thread-local scratch frustums with the same math. | Yes |
-| Fast visibility graph | `optimization.visibility.visgraphFast` | Resolves the 6x6 face visibility table with a bitmask flood fill on primitive arrays. Verified identical to the vanilla flood fill in tests. | Vanilla pipeline only |
-| Array-indexed mesh lookup | `optimization.chunk.meshFastLookup` | Per-layer mesh draws are read from an array and a layer bitmask instead of `EnumMap` lookups. | Vanilla pipeline only |
-| Cached layer array | `optimization.chunk.layerArrayCache` | Stops cloning the `ChunkSectionLayer` array for every visible section, every frame. | Vanilla pipeline only |
-| Shared block entity snapshot | `optimization.memory.blockEntitySnapshot` | One immutable block entity map copy per chunk per region build, instead of one per section. Bounded cache, cleared every epoch. | Vanilla pipeline only |
-| Profiling and benchmark | `optimization.profiling` | Frame time, average FPS, 1% low FPS, heap, GC, compile times and module counters. `/fcr stats`, `/fcr bench start/stop`, CSV files. | Yes |
+| Chunk task queue | `optimization.scheduler.queue` | Binary heap queue with the vanilla selection rules, identity task deduplication, stale-task pruning and queue-wait timing. | terrain compilation, task scheduling |
+| Upload wait backoff | `optimization.scheduler.spinBackoff` | Short spin then bounded park in the upload retry loop (worker threads only). | terrain compilation |
+| Frustum scratch reuse | `optimization.visibility.frustumReuse` | Reuses thread-local offset frustums with the same math. | frustum allocation |
+| Fast visibility graph | `optimization.visibility.visgraphFast` | Native Rust bitmask flood fill when loaded, Java bitmask fallback otherwise; verified equal to vanilla. | terrain compilation, visibility computation |
+| Array-indexed mesh lookup | `optimization.chunk.meshFastLookup` | Array + layer bitmask instead of `EnumMap` lookups. | terrain compilation |
+| Cached layer array | `optimization.chunk.layerArrayCache` | Stops cloning the layer enum array per visible section per frame. | terrain compilation, terrain extraction |
+| Shared block entity snapshot | `optimization.memory.blockEntitySnapshot` | One immutable map copy per chunk per region build, bounded cache cleared every epoch. | terrain compilation, section copy |
+| Profiling and benchmark | `optimization.profiling` | Frame time, FPS, 1% low, heap, GC, compile time, preparation and queue latency percentiles, CPU time, native memory, module counters, CSV export. | none |
 
-FCR does not add render pipelines, does not own GPU buffers, does not touch world data, and does
-not skip mod callbacks. Custom block models, fluids, block entities, lighting, resource packs and
-shader mods go through the same vanilla code paths.
+FCR does not add render pipelines, does not own GPU buffers, does not touch world data and does
+not skip mod callbacks. FCR never moves Minecraft objects into Rust, and the renderer keeps doing
+all GPU uploads and final drawing.
+
+## Compatibility (capability adapters)
+
+Each renderer or performance mod has an independent adapter that only declares **capabilities**
+it owns. FCR decides per module whether one of the module's needed capabilities is owned by a
+foreign adapter. An adapter probe failure is recorded on its own and cannot disable another
+adapter or unrelated FCR modules.
+
+| Mod | Capabilities | Effect on FCR |
+|---|---|---|
+| Vanilla renderer | none | all modules enabled |
+| Sodium / Embeddium | terrain compilation, task scheduling, terrain extraction, visibility, section copy | terrain-pipeline modules skipped, frustum reuse and profiling stay active |
+| Iris | shader pipeline | none (FCR adds no pipeline); all modules enabled |
+| C2ME | worldgen scheduling | none; works on chunk generation/IO, not rendering |
+| ImmediatelyFast | immediate buffering | none |
+| Lithium | none | none |
+| VulkanMod, BOCC, OptiFabrick, Canvas, other terrain owners | full terrain set | terrain-pipeline modules skipped, frustum reuse and profiling stay active |
+
+`/fcr status` prints the renderer, active adapters, owned capabilities, adapter errors and the
+state of every module. `compatibility.respectOtherRenderers=false` turns the capability gating off.
 
 ## FCR compared with C2ME
 
-[C2ME (C^2M-Engine)](https://github.com/RelativityMC/C2ME-fabric) is a different kind of mod.
-C2ME makes chunk **generation, I/O and loading** faster by using more CPU cores in parallel.
-It changes how the world chunk system, world generation and lighting run, and it uses native code
-(built with Clang and CMake). It works on the "create and save chunks" side of the game.
-
-FCR works on the **client render** side: the small jobs the client does to prepare a chunk section
-for drawing (visibility check, task order, mesh lookup, block entity copies, frustum math).
+[C2ME (C^2M-Engine)](https://github.com/RelativityMC/C2ME-fabric) makes chunk **generation, I/O
+and loading** faster with multithreading, chunk system/worldgen changes and native code (Clang +
+CMake). FCR works on the **client render preparation** side and now also uses a small native
+Rust library for visibility math.
 
 | | FCR | C2ME |
 |---|---|---|
 | Main goal | client chunk render preparation | chunk generation, I/O and loading |
-| Method | narrow Java changes to hot render paths | multithreading, chunk system and worldgen changes, native code |
-| Touches world generation or chunk I/O | No | Yes, with vanilla behavior kept by default |
+| Native code | optional Rust visibility engine (Java fallback) | required native modules |
+| Touches world generation or chunk I/O | No | Yes, vanilla behavior kept by default |
 | Replaces the renderer | No | No |
-| Works with Sodium | Turns off renderer modules, keeps frustum reuse and profiling | Not related to rendering |
-| Extra CPU threads | No | Yes |
-| Tested on this project's machine | Yes: vanilla + FCR, Sodium 0.9.4 + Sodium Extra 0.9.10 + Lithium 0.27.1 + ModMenu 22.0.0-rc.3 + FCR | No |
+| Works with Sodium | Skips terrain modules, keeps frustum reuse and profiling | Not related to rendering |
+| Extra CPU threads | Yes, only for native visibility batches (off in Maximum Efficiency, caller only for single sections) | Yes, for worldgen and chunk IO |
+| Tested on this project's machine | Unit tests + earlier smoke runs (before native/GUI changes) | No |
 
-FCR and C2ME target different bottlenecks (drawing preparation vs chunk generation and loading),
-so they can be installed together. FCR was **not** tested together with C2ME here.
-C2ME has been developed since 2021 and supports many Minecraft versions. FCR is a new 1.0.0
-project for Minecraft 26.4.1 only, and its measured gains are small; no speedup is promised.
-
-## Compatibility
-
-FCR detects the active renderer from the loaded mod list at startup:
-
-- **Vanilla renderer**: all modules can run.
-- **Sodium / Embeddium / VulkanMod / BOCC and other terrain renderers**: the renderer owns chunk
-  compilation and terrain extraction. FCR disables every module that touches those paths and keeps
-  only the renderer-independent modules (`frustumReuse`, `profiling`). This decision is logged.
-- **Known optimization mods** (Lithium, ModMenu, Sodium Extra, ImmediatelyFast, EntityCulling,
-  ModernFix, FerriteCore, Iris, Reese's Sodium Options and others) are detected and reported. FCR
-  has no conflicts with them.
-- Unknown renderers are treated like foreign terrain owners when they replace the pipeline.
-
-`/fcr status` prints the detected renderer and the state of every module.
+Both target different bottlenecks and can be installed together. FCR was **not** tested together
+with C2ME. No speedup is promised.
 
 ## Configuration
 
-`config/fcr.properties` is created on first start. All keys are documented in the file. Defaults
-are conservative for low-resource systems (integrated graphics, 4 cores, 8 GB RAM):
+`config/fcr.properties` is created on first start. All keys are documented in the file. Invalid
+values never break startup; defaults are used instead.
 
 ```properties
+profile=balanced
 optimization.scheduler.queue=true
 optimization.scheduler.spinBackoff=true
 optimization.visibility.frustumReuse=true
@@ -103,6 +170,9 @@ optimization.chunk.meshFastLookup=true
 optimization.chunk.layerArrayCache=true
 optimization.memory.blockEntitySnapshot=true
 optimization.profiling=true
+native.enabled=true
+native.maxThreads=0
+native.batchSize=16
 scheduler.recompileQuota=2
 scheduler.rekeyDistanceBlocks=8.0
 scheduler.spinParkMicros=50
@@ -115,29 +185,55 @@ benchmark.sampleFrames=10
 debug.logModuleStates=true
 ```
 
-Restart the game after changing module switches. Invalid values never break startup; the default
-is used instead.
+Restart the game after changing module switches. Native settings can be applied from the GUI.
 
-## Commands
+## Commands and keybind
 
-- `/fcr status` — detected renderer, module states and reasons, config path.
-- `/fcr stats` — live FPS, 1% low, frame times, heap, GC, chunk task and compile counters.
+- `/fcr status` — renderer, adapters, capabilities, adapter errors, native status, module states and reasons.
+- `/fcr stats` — frame stats, heap, GC, chunk tasks, compiles, visibility, native/fallback counts.
+- `/fcr gui` — open FCR Settings.
 - `/fcr bench start` / `/fcr bench stop` — write a benchmark CSV to `config/fcr/benchmarks/`.
-- Set `benchmark.mode=true` to record 30 seconds automatically when you join a world.
+- `F8` (configurable in Controls → FCR) — open FCR Settings when no screen is open.
+- Pause menu → **FCR Settings...** button.
+
+## Benchmarking
+
+- `gradle fcrMicroBench` compares each algorithm against a reference implementation on identical
+  input and verifies identical output; results go to `build/fcr-benchmarks/micro-benchmark.csv`.
+- In-game CSV (`/fcr bench start|stop`, GUI Benchmark page or `benchmark.mode=true`) records:
+  frame/FPS, heap, GC, tasks, compiles, visibility, snapshots, frustum reuse, spin parks,
+  and the extended columns: `prep_p50_ms`, `prep_p95_ms`, `prep_p99_ms`, `prep_throughput_per_s`,
+  `cpu_percent`, `cpu_ms_per_chunk`, `queue_p50_ms`, `queue_p95_ms`, `native_memory_mb`,
+  `gpu_upload_ms`.
+- `gpu_upload_ms` is written as `-1` (not measured separately): FCR has no GPU timer query and
+  does not own uploads; the renderer's upload time cannot be split from the compile task without
+  driver queries. Frame time and compile time are measured.
+- Compare Vanilla, FCR, Sodium, Sodium + FCR and compatible mod combinations under identical
+  world, render distance, settings, hardware and warm-up.
+
+Measured values from earlier runs are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). They predate
+the native engine and GUI; new in-game runs are needed to measure those. No speedup is guaranteed.
 
 ## Build and test
 
-Requirements: JDK 25, Gradle 9.9 (Loom 1.20.2 bundled via plugin), internet access for the first
-dependency resolution.
+Requirements: JDK 25, Gradle 9.9 (Loom 1.20.2 bundled), Rust 1.8x+ with Cargo, internet access
+for the first dependency resolution.
 
 ```bash
-gradle test            # 30 automated tests (queue and visibility equivalence, config, compat, ...)
-gradle fcrMicroBench   # pure-Java micro benchmarks -> build/fcr-benchmarks/micro-benchmark.csv
-gradle build           # release JAR -> build/libs/fcr-1.0.0.jar
+gradle test                  # 42 automated tests (core, config, adapters, benchmark CSV, native bridge/fallback)
+gradle fcrMicroBench         # pure-Java micro benchmarks -> build/fcr-benchmarks/micro-benchmark.csv
+gradle fcrNativeTest         # Rust unit tests (cargo test --release)
+gradle fcrNativeHost         # build host library and copy it into src/main/resources/native
+gradle build                 # release JAR -> build/libs/fcr-1.0.0.jar (includes resources/native/**)
 ```
 
-Minecraft 26.4.1 ships with official (non-obfuscated) names. The build therefore sets
-`fabric.loom.disableObfuscation=true` and uses plain dependencies without a mappings step.
+Minecraft 26.4.1 ships with official (non-obfuscated) names; the build sets
+`fabric.loom.disableObfuscation=true`.
+
+Native libraries for all five targets are built and unit-tested by
+`.github/workflows/native-build.yml` (Windows x86_64, Linux x86_64, Linux ARM64, macOS ARM64,
+macOS x86_64). Each job uploads its library; the `package` job merges them into
+`src/main/resources/native/` and runs the mod build and tests with all libraries present.
 
 Dev client run with the test mod set (Sodium, Lithium, ModMenu, Sodium Extra in `run/mods`):
 
@@ -148,56 +244,42 @@ gradle runClient
 `build.gradle` passes `--quickPlaySingleplayer "New World"` to the dev client. Remove that line if
 you want the title screen. Mods placed in `run/mods` are loaded in dev runs.
 
+## Test status (honest notes)
+
+- Automated Java tests and Rust unit tests pass locally on Windows x86_64; the Windows library
+  was loaded through the real FFM bridge and matched the Java result on random and structured
+  patterns. Other platform libraries are compiled and unit-tested on GitHub runners, not run on
+  this machine.
+- The native engine, capability adapters and GUI were **not** run in the game yet. In-game
+  behaviour, mixin application for the pause-menu button and the keybind still need an in-game test.
+- `gpu_upload_ms` is not measured (-1). VRAM use is unchanged by design (no new GPU resources).
+- Earlier smoke runs (Sodium + FCR, vanilla + FCR, baseline) are kept in `docs/measurements/`.
+
 ## Project layout
 
 ```
-fcr/
-├── core/
-│   ├── scheduler/      TaskScheduler (heap queue), Backoff
-│   ├── chunk/          (renderer hooks live in integration + compatibility/vanilla)
-│   ├── visibility/     VisibilityMaskFlood, VisibilityMaskSink
-│   ├── memory/         FrameSnapshotCache
-│   ├── profiling/      FrameStats, GcStats, Counters, BenchmarkRecorder
-│   └── optimization/   OptimizationModule, ModuleState
-├── compatibility/
-│   ├── vanilla/        VanillaFrustumCache, VanillaCaches, VanillaTaskView
-│   ├── sodium/         Sodium policy (SodiumIntegration)
-│   ├── renderers/      RendererIntegration, RendererIntegrations
-│   ├── detection/      ModLookup, RendererDetector, RendererCapabilities
-│   └── fallback/       ModuleRegistry, FcrRuntime
-├── integration/
-│   ├── fabric/         FcrMod, FcrBridge, FcrCommands, FabricBootstrap
-│   └── mixin/          mixins, FcrMixinConfigPlugin, MixinBindings
-├── config/             FcrConfig
-├── benchmark/          BenchmarkTool + reference implementations
-├── tests/              JUnit 6 tests (source dir tests/java)
-└── docs/               RESEARCH.md, BENCHMARKS.md, TESTING.md, measurements/
+native/                  Rust crate (fcr_native): visibility flood fill + adaptive worker pool
+src/main/java/dev/fcr/
+├── core/                scheduler, visibility, memory, profiling (LatencyWindow, CpuSampler), optimization
+├── compatibility/       detection, renderers (capability adapters), vanilla, nativebridge, fallback
+├── nativeengine/        FFM bindings (Java 25 java.lang.foreign) + platform library loader
+├── config/              FcrConfig, PerformanceProfile
+├── integration/fabric/  FcrMod, FcrBridge, FcrCommands, gui/FcrConfigScreen
+├── integration/mixin/   gated mixins (plugin, bindings, hooks)
+├── benchmark/           BenchmarkTool + reference implementations
+src/main/resources/native/<platform>/   packaged native libraries
+tests/java/              JUnit 6 tests
+docs/                    RESEARCH.md, BENCHMARKS.md, TESTING.md, measurements/
+.github/workflows/       native-build.yml (5-target build + package + mod build)
 ```
-
-The optimization algorithms in `core` are plain Java and tested without the game. Minecraft and
-Fabric types appear only in `compatibility/vanilla`, `integration/fabric`, `integration/mixin` and
-the thin `compatibility/fallback` runtime.
-
-## Benchmarking
-
-- `gradle fcrMicroBench` compares each algorithm against a reference implementation of the vanilla
-  logic on identical input and verifies identical output. Results are written to CSV.
-- In-game: enable `benchmark.mode` or use `/fcr bench start`, then stop it. The CSV records frame
-  window FPS, 1% low, heap, GC deltas, compile averages and module counters.
-- For comparable runs, use the same world, render distance, graphics settings, hardware and warm-up
-  time for each configuration (Vanilla, Vanilla + FCR, Sodium, Sodium + FCR).
-
-Measured values from this machine are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). No speedup is
-guaranteed: gains depend on the scene, hardware and other mods.
 
 ## Documentation
 
-- [`docs/RESEARCH.md`](docs/RESEARCH.md) — renderer research notes and the hot spots found.
-- [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — micro benchmark and in-game measurement results.
-- [`docs/TESTING.md`](docs/TESTING.md) — how the automated tests and the in-game test runs were done.
-- [`docs/measurements/`](docs/measurements/) — raw CSV files and the three PNG charts.
-- [`tools/IconGen.java`](tools/IconGen.java), [`tools/ChartGen.java`](tools/ChartGen.java),
-  [`tools/ChunkChartGen.java`](tools/ChunkChartGen.java) — generators for the icon and the charts.
+- [`docs/RESEARCH.md`](docs/RESEARCH.md) — renderer research notes.
+- [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — measurement results and limitations.
+- [`docs/TESTING.md`](docs/TESTING.md) — how tests and in-game runs were done.
+- [`docs/measurements/`](docs/measurements/) — raw CSV files and PNG charts.
+- [`tools/`](tools/) — icon and chart generators.
 
 ## License
 

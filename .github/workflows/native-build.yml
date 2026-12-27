@@ -34,7 +34,9 @@ jobs:
             target: aarch64-unknown-linux-gnu
             platform: linux-aarch64
             lib: libfcr_native.so
-          - os: macos-15
+          # Built on the Intel macOS image: Rust cross-compiles to aarch64-apple-darwin with the
+          # Xcode linker there. The arm64 runner label often sits in the queue for a long time.
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             platform: macos-aarch64
             lib: libfcr_native.dylib
