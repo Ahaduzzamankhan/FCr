@@ -3,12 +3,7 @@ name: Build native engine
 on:
   push:
     branches: [main]
-    paths:
-      - 'native/**'
-      - '.github/workflows/native-build.yml'
   pull_request:
-    paths:
-      - 'native/**'
   workflow_dispatch:
 
 permissions:
@@ -76,7 +71,7 @@ jobs:
           if-no-files-found: error
 
   package:
-    name: Package libraries for the mod JAR
+    name: Build mod JAR with all native libraries
     needs: native
     runs-on: ubuntu-22.04
     steps:
@@ -114,8 +109,20 @@ jobs:
           distribution: temurin
           java-version: '25'
 
+      - name: Setup Gradle 9.9.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.0'
+
       - name: Build and test mod with all libraries
         run: |
           chmod +x gradlew 2>/dev/null || true
-          if [ -x ./gradlew ]; then ./gradlew test jar --no-daemon; else gradle test jar --no-daemon; fi
+          if [ -x ./gradlew ]; then ./gradlew clean test jar --no-daemon; else gradle clean test jar --no-daemon; fi
         shell: bash
+
+      - name: Upload mod JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: fcr-mod-jar
+          path: build/libs/fcr-*.jar
+          if-no-files-found: error
