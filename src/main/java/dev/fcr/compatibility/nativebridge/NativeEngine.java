@@ -714,6 +714,17 @@ public final class NativeEngine {
         return b.compileSectionWithOffsets(e, sx, sy, sz, modelIds, fluidIds, fluidColors, heights, solid, light, tints, offsets);
     }
 
+    public static long compileSectionV2(int sx, int sy, int sz,
+                                        int[] modelIds, int[] fluidIds, int[] fluidColors, byte[] heights,
+                                        byte[] solid, short[] light, int[] tints, float[] offsets, byte[] cullMask) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0L;
+        }
+        return b.compileSectionV2(e, sx, sy, sz, modelIds, fluidIds, fluidColors, heights, solid, light, tints, offsets, cullMask);
+    }
+
     public static int meshQuadCount(long mesh, int layer) {
         NativeBindings b = rendererBindings();
         MemorySegment e = rendererEngine();

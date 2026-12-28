@@ -156,6 +156,7 @@ struct Context<'a> {
     light: &'a [u16],
     tints: &'a [u32],
     offsets: Option<&'a [f32]>,
+    cull_mask: Option<&'a [u8]>,
 }
 
 impl<'a> Context<'a> {
@@ -252,9 +253,15 @@ impl<'a> Context<'a> {
             return Err(format!("quad has invalid layer {}", quad.layer));
         }
         if quad.dir < 6 {
-            let n = NORMAL[quad.dir as usize];
-            if solid_at(self.solid, x + n.0, y + n.1, z + n.2) {
-                return Ok(());
+            if let Some(mask) = self.cull_mask {
+                if (mask[cell] & (1u8 << quad.dir)) == 0 {
+                    return Ok(());
+                }
+            } else {
+                let n = NORMAL[quad.dir as usize];
+                if solid_at(self.solid, x + n.0, y + n.1, z + n.2) {
+                    return Ok(());
+                }
             }
         }
         let (light, brightness) = self.quad_light_and_brightness(quad, x, y, z);
@@ -336,6 +343,52 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
+    fn fluid_height_at(&self, x: i32, y: i32, z: i32, fid: u32) -> f32 {
+        if !(0..16).contains(&x) || !(0..16).contains(&y) || !(0..16).contains(&z) {
+            return if solid_at(self.solid, x, y, z) { -1.0 } else { 0.0 };
+        }
+        let idx = cell_index(x, y, z);
+        if self.fluid_ids[idx] == fid {
+            if y < 15 && self.fluid_ids[idx + 256] == fid {
+                return 1.0;
+            }
+            return (self.heights[idx] as f32 / 16.0).clamp(1.0 / 16.0, 1.0);
+        }
+        if !solid_at(self.solid, x, y, z) {
+            0.0
+        } else {
+            -1.0
+        }
+    }
+
+    fn avg_corner_height(&self, fid: u32, h_self: f32, h2: f32, h1: f32, cx: i32, cy: i32, cz: i32) -> f32 {
+        if h1 >= 1.0 || h2 >= 1.0 {
+            return 1.0;
+        }
+        let mut sum = 0.0f32;
+        let mut weight = 0.0f32;
+        let add_weighted = |s: &mut f32, w: &mut f32, h: f32| {
+            if h >= 0.8 {
+                *s += h * 10.0;
+                *w += 10.0;
+            } else if h >= 0.0 {
+                *s += h;
+                *w += 1.0;
+            }
+        };
+        if h1 > 0.0 || h2 > 0.0 {
+            let hc = self.fluid_height_at(cx, cy, cz, fid);
+            if hc >= 1.0 {
+                return 1.0;
+            }
+            add_weighted(&mut sum, &mut weight, hc);
+        }
+        add_weighted(&mut sum, &mut weight, h_self);
+        add_weighted(&mut sum, &mut weight, h1);
+        add_weighted(&mut sum, &mut weight, h2);
+        if weight > 0.0 { sum / weight } else { h_self }
+    }
+
     fn mesh_fluids(&self, layers: &mut [BuiltLayer; LAYERS]) -> Result<(), String> {
         for y in 0..16i32 {
             for z in 0..16i32 {
@@ -348,84 +401,95 @@ impl<'a> Context<'a> {
                     let Some(fm) = self.fluids.get(&fid) else {
                         continue;
                     };
-                    let h = (self.heights.get(cell).copied().unwrap_or(14) as f32 / 16.0)
-                        .clamp(1.0 / 16.0, 1.0);
+                    let h_self = self.fluid_height_at(x, y, z, fid);
+                    let (h_ne, h_nw, h_se, h_sw) = if h_self >= 1.0 {
+                        (1.0, 1.0, 1.0, 1.0)
+                    } else {
+                        let h_n = self.fluid_height_at(x, y, z - 1, fid);
+                        let h_s = self.fluid_height_at(x, y, z + 1, fid);
+                        let h_e = self.fluid_height_at(x + 1, y, z, fid);
+                        let h_w = self.fluid_height_at(x - 1, y, z, fid);
+                        (
+                            self.avg_corner_height(fid, h_self, h_n, h_e, x + 1, y, z - 1),
+                            self.avg_corner_height(fid, h_self, h_n, h_w, x - 1, y, z - 1),
+                            self.avg_corner_height(fid, h_self, h_s, h_e, x + 1, y, z + 1),
+                            self.avg_corner_height(fid, h_self, h_s, h_w, x - 1, y, z + 1),
+                        )
+                    };
                     let cell_color = self.fluid_colors.get(cell).copied().unwrap_or(0);
                     let base_color = if cell_color == 0 { fm.color_argb } else { cell_color };
                     let color = if base_color == 0 { 0xFFFF_FFFF } else { base_color };
                     let [u0, v0, u1, v1] = fm.top_rect;
                     let above_solid = solid_at(self.solid, x, y + 1, z);
                     let above_same = y < 15 && self.fluid_ids[cell + 256] == fid;
+                    let below_solid = solid_at(self.solid, x, y - 1, z);
+                    let below_same = y > 0 && self.fluid_ids[cell - 256] == fid;
+                    let render_down = !below_solid && !below_same;
+                    let bottom_y = if render_down { 0.001 } else { 0.0 };
+                    let t_nw = (h_nw - 0.001).max(0.0);
+                    let t_sw = (h_sw - 0.001).max(0.0);
+                    let t_se = (h_se - 0.001).max(0.0);
+                    let t_ne = (h_ne - 0.001).max(0.0);
                     if !above_solid && !above_same {
-                        // Vertices must be block-local [0..1]; emit_fluid_quad packs (x, y, z)
-                        // into FaceRec.pos_packed. Adding fx/fy/fz here doubled fluid offsets.
+                        // Vertices stay block-local [0..1]; emit_fluid_quad packs (x, y, z)
+                        // into FaceRec.pos_packed (FluidRenderer.java:167-171).
                         let pos = [
-                            [0.0, h, 0.0],
-                            [0.0, h, 1.0],
-                            [1.0, h, 1.0],
-                            [1.0, h, 0.0],
+                            [0.0, t_nw, 0.0],
+                            [0.0, t_sw, 1.0],
+                            [1.0, t_se, 1.0],
+                            [1.0, t_ne, 0.0],
                         ];
                         let uv = [[u0, v0], [u0, v1], [u1, v1], [u1, v0]];
-                        self.emit_fluid_quad(layers, fm.layer, 1, pos, uv, color, x, y, z, h)?;
+                        self.emit_fluid_quad(layers, fm.layer, 1, pos, uv, color, x, y, z, h_self)?;
+                    }
+                    if render_down {
+                        // Match FluidRenderer.java:173-186 bottom face.
+                        let pos = [
+                            [0.0, bottom_y, 0.0],
+                            [1.0, bottom_y, 0.0],
+                            [1.0, bottom_y, 1.0],
+                            [0.0, bottom_y, 1.0],
+                        ];
+                        let uv = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+                        self.emit_fluid_quad(layers, fm.layer, 0, pos, uv, color, x, y, z, h_self)?;
                     }
                     let [su0, sv0, su1, sv1] = fm.side_rect;
-                    let side_uv = [[su0, sv1], [su1, sv1], [su1, sv0], [su0, sv0]];
-                    let mut try_side = |dx: i32, dz: i32, dir: u8, pos: [[f32; 3]; 4]| -> Result<(), String> {
+                    let mut try_side = |dx: i32, dz: i32, dir: u8, hh0: f32, hh1: f32, pos: [[f32; 3]; 4]| -> Result<(), String> {
                         if solid_at(self.solid, x + dx, y, z + dz) {
                             return Ok(());
                         }
                         let nx = x + dx;
                         let nz = z + dz;
-                        if nx >= 0 && nx < 16 && nz >= 0 && nz < 16 {
-                            if self.fluid_ids[cell_index(nx, y, nz)] == fid {
-                                return Ok(());
-                            }
+                        if (0..16).contains(&nx) && (0..16).contains(&nz) && self.fluid_ids[cell_index(nx, y, nz)] == fid {
+                            return Ok(());
                         }
-                        self.emit_fluid_quad(layers, fm.layer, dir, pos, side_uv, color, x, y, z, h)
+                        let span_v = sv1 - sv0;
+                        let tv0 = sv0 + (1.0 - hh0) * span_v;
+                        let tv1 = sv0 + (1.0 - hh1) * span_v;
+                        let side_uv = [[su0, tv0], [su1, tv1], [su1, sv1], [su0, sv1]];
+                        self.emit_fluid_quad(layers, fm.layer, dir, pos, side_uv, color, x, y, z, h_self)?;
+                        // Match FluidRenderer.java:269-272: emit backface for underwater visibility.
+                        let back_dir = match dir { 2 => 3, 3 => 2, 4 => 5, 5 => 4, _ => dir };
+                        let back_pos = [pos[0], pos[3], pos[2], pos[1]];
+                        let back_uv = [side_uv[0], side_uv[3], side_uv[2], side_uv[1]];
+                        self.emit_fluid_quad(layers, fm.layer, back_dir, back_pos, back_uv, color, x, y, z, h_self)
                     };
+                    // Match FluidRenderer.java:198-259 horizontal sides + corner heights.
                     try_side(
-                        0,
-                        -1,
-                        2,
-                        [
-                            [1.0, 0.0, 0.0],
-                            [0.0, 0.0, 0.0],
-                            [0.0, h, 0.0],
-                            [1.0, h, 0.0],
-                        ],
+                        0, -1, 2, t_nw, t_ne,
+                        [[0.0, t_nw, 0.001], [1.0, t_ne, 0.001], [1.0, bottom_y, 0.001], [0.0, bottom_y, 0.001]],
                     )?;
                     try_side(
-                        0,
-                        1,
-                        3,
-                        [
-                            [0.0, 0.0, 1.0],
-                            [1.0, 0.0, 1.0],
-                            [1.0, h, 1.0],
-                            [0.0, h, 1.0],
-                        ],
+                        0, 1, 3, t_se, t_sw,
+                        [[1.0, t_se, 0.999], [0.0, t_sw, 0.999], [0.0, bottom_y, 0.999], [1.0, bottom_y, 0.999]],
                     )?;
                     try_side(
-                        -1,
-                        0,
-                        4,
-                        [
-                            [0.0, 0.0, 0.0],
-                            [0.0, 0.0, 1.0],
-                            [0.0, h, 1.0],
-                            [0.0, h, 0.0],
-                        ],
+                        -1, 0, 4, t_sw, t_nw,
+                        [[0.001, t_sw, 1.0], [0.001, t_nw, 0.0], [0.001, bottom_y, 0.0], [0.001, bottom_y, 1.0]],
                     )?;
                     try_side(
-                        1,
-                        0,
-                        5,
-                        [
-                            [1.0, 0.0, 1.0],
-                            [1.0, 0.0, 0.0],
-                            [1.0, h, 0.0],
-                            [1.0, h, 1.0],
-                        ],
+                        1, 0, 5, t_ne, t_se,
+                        [[0.999, t_ne, 0.0], [0.999, t_se, 1.0], [0.999, bottom_y, 1.0], [0.999, bottom_y, 0.0]],
                     )?;
                 }
             }
@@ -542,6 +606,37 @@ pub fn compile_section_with_offsets(
     tints: &[u32],
     offsets: Option<&[f32]>,
 ) -> Result<SectionMesh, String> {
+    compile_section_v2(
+        models,
+        fluids,
+        model_ids,
+        fluid_ids,
+        fluid_colors,
+        heights,
+        solid,
+        light,
+        tints,
+        offsets,
+        None,
+    )
+}
+
+/// Compiles one section mesh with optional per-cell block offsets and vanilla
+/// `Block.shouldRenderFace` face-culling bitmasks (bits 0..5 = DOWN..EAST).
+#[allow(clippy::too_many_arguments)]
+pub fn compile_section_v2(
+    models: &HashMap<u32, Arc<Model>>,
+    fluids: &HashMap<u32, FluidModel>,
+    model_ids: &[u32],
+    fluid_ids: &[u32],
+    fluid_colors: &[u32],
+    heights: &[u8],
+    solid: &[u8],
+    light: &[u16],
+    tints: &[u32],
+    offsets: Option<&[f32]>,
+    cull_mask: Option<&[u8]>,
+) -> Result<SectionMesh, String> {
     if model_ids.len() < 4096
         || fluid_ids.len() < 4096
         || fluid_colors.len() < 4096
@@ -550,6 +645,7 @@ pub fn compile_section_with_offsets(
         || light.len() < crate::visibility::SIDE_CELLS
         || tints.len() < 4096 * 3
         || offsets.is_some_and(|o| o.len() < 4096 * 3)
+        || cull_mask.is_some_and(|m| m.len() < 4096)
     {
         return Err("section compile: input buffers are smaller than the section layout".to_string());
     }
@@ -564,6 +660,7 @@ pub fn compile_section_with_offsets(
         light,
         tints,
         offsets,
+        cull_mask,
     };
     let mut layers: [BuiltLayer; LAYERS] = std::array::from_fn(|_| BuiltLayer::default());
     ctx.mesh_fluids(&mut layers)?;
@@ -792,15 +889,79 @@ mod tests {
             &tints,
         )
         .unwrap();
-        // Top + four horizontal sides.
-        assert_eq!(mesh.quads[2], 5);
+        // Top + bottom + four horizontal sides (front + backface each for underwater parity).
+        assert_eq!(mesh.quads[2], 10);
         assert_eq!(mesh.quads[0], 0);
         // Verify baked vertices are block-local (0.0..=1.0), not offset by (5, 3, 7).
         let bytes = &mesh.layers[2].bytes;
-        let baked_start = 5 * FACE_SIZE;
+        let baked_start = 10 * FACE_SIZE;
         let vx = f32::from_le_bytes(bytes[baked_start..baked_start + 4].try_into().unwrap());
         let vy = f32::from_le_bytes(bytes[baked_start + 4..baked_start + 8].try_into().unwrap());
         let vz = f32::from_le_bytes(bytes[baked_start + 8..baked_start + 12].try_into().unwrap());
         assert!((0.0..=1.0).contains(&vx) && (0.0..=1.0).contains(&vy) && (0.0..=1.0).contains(&vz));
+    }
+
+    #[test]
+    fn compile_section_with_offsets_shifts_packed_position() {
+        let store = one_quad_model(6); // unculled quad
+        let (models, fluids) = store.snapshot();
+        let mut model_ids = vec![0u32; 4096];
+        model_ids[0] = 7;
+        let fluid_ids = vec![0u32; 4096];
+        let fluid_colors = vec![0u32; 4096];
+        let heights = vec![0u8; 4096];
+        let solid = vec![0u8; crate::visibility::SIDE_CELLS];
+        let light = vec![(15u16 << 8); crate::visibility::SIDE_CELLS];
+        let tints = vec![0xFFFF_FFFFu32; 4096 * 3];
+        let mut offsets = vec![0.0f32; 4096 * 3];
+        offsets[0] = 0.25;
+        offsets[1] = 0.0;
+        offsets[2] = -0.25;
+        let mesh = compile_section_with_offsets(
+            &models,
+            &fluids,
+            &model_ids,
+            &fluid_ids,
+            &fluid_colors,
+            &heights,
+            &solid,
+            &light,
+            &tints,
+            Some(&offsets),
+        )
+        .unwrap();
+        assert_eq!(mesh.quads[0], 1);
+        let bytes = &mesh.layers[0].bytes;
+        let packed = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+        let expected = pack_position(0.25, 0.0, -0.25);
+        assert_eq!(packed, expected);
+    }
+
+    #[test]
+    fn cull_mask_overrides_solid_face_culling() {
+        let store = one_quad_model(1); // UP face
+        let (models, fluids) = store.snapshot();
+        let mut model_ids = vec![0u32; 4096];
+        model_ids[0] = 7;
+        let fluid_ids = vec![0u32; 4096];
+        let fluid_colors = vec![0u32; 4096];
+        let heights = vec![0u8; 4096];
+        let solid = vec![0u8; crate::visibility::SIDE_CELLS];
+        let light = vec![0u16; crate::visibility::SIDE_CELLS];
+        let tints = vec![0xFFFF_FFFFu32; 4096 * 3];
+        let mut mask_hidden = vec![0u8; 4096];
+        let mut mask_visible = vec![0u8; 4096];
+        mask_visible[0] = 1u8 << 1; // UP allowed
+        let hidden = compile_section_v2(
+            &models, &fluids, &model_ids, &fluid_ids, &fluid_colors,
+            &heights, &solid, &light, &tints, None, Some(&mask_hidden),
+        ).unwrap();
+        assert_eq!(hidden.quads[0], 0);
+        mask_hidden[0] = 1u8 << 1;
+        let visible = compile_section_v2(
+            &models, &fluids, &model_ids, &fluid_ids, &fluid_colors,
+            &heights, &solid, &light, &tints, None, Some(&mask_visible),
+        ).unwrap();
+        assert_eq!(visible.quads[0], 1);
     }
 }

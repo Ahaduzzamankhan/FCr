@@ -509,6 +509,98 @@ pub extern "C" fn fcr_section_compile_with_offsets(
     }
 }
 
+/// Compiles one section mesh with optional per-cell block offsets (`4096 * 3` floats) and
+/// optional vanilla `Block.shouldRenderFace` face-culling bitmasks (`4096` bytes, bits 0..5).
+#[no_mangle]
+pub extern "C" fn fcr_section_compile_v2(
+    engine_ptr: *mut Engine,
+    out_handle: *mut u64,
+    _sx: i32,
+    _sy: i32,
+    _sz: i32,
+    model_ids: *const u32,
+    fluid_ids: *const u32,
+    fluid_colors: *const u32,
+    heights: *const u8,
+    solid: *const u8,
+    light: *const u16,
+    tints: *const u32,
+    offsets: *const f32,
+    cull_mask: *const u8,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if out_handle.is_null() {
+        return fail(Some(engine), "section_compile_v2: null output handle");
+    }
+    if model_ids.is_null()
+        || fluid_ids.is_null()
+        || fluid_colors.is_null()
+        || heights.is_null()
+        || solid.is_null()
+        || light.is_null()
+        || tints.is_null()
+    {
+        return fail(Some(engine), "section_compile_v2: null input buffer");
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<u64, String> {
+        let model_ids = unsafe { std::slice::from_raw_parts(model_ids, CELLS) };
+        let fluid_ids = unsafe { std::slice::from_raw_parts(fluid_ids, CELLS) };
+        let fluid_colors = unsafe { std::slice::from_raw_parts(fluid_colors, CELLS) };
+        let heights = unsafe { std::slice::from_raw_parts(heights, CELLS) };
+        let solid = unsafe { std::slice::from_raw_parts(solid, SIDE_CELLS) };
+        let light = unsafe { std::slice::from_raw_parts(light, SIDE_CELLS) };
+        let tints = unsafe { std::slice::from_raw_parts(tints, TINTS) };
+        let offsets_slice = if offsets.is_null() {
+            None
+        } else {
+            Some(unsafe { std::slice::from_raw_parts(offsets, TINTS) })
+        };
+        let cull_slice = if cull_mask.is_null() {
+            None
+        } else {
+            Some(unsafe { std::slice::from_raw_parts(cull_mask, CELLS) })
+        };
+        let (models, fluids) = engine
+            .models
+            .read()
+            .map_err(|_| "section_compile_v2: model lock poisoned".to_string())?
+            .snapshot();
+        let section = mesh::compile_section_v2(
+            &models,
+            &fluids,
+            model_ids,
+            fluid_ids,
+            fluid_colors,
+            heights,
+            solid,
+            light,
+            tints,
+            offsets_slice,
+            cull_slice,
+        )?;
+        let handle = engine.next_mesh.fetch_add(1, Ordering::Relaxed).max(1);
+        let mut store = engine
+            .meshes
+            .lock()
+            .map_err(|_| "section_compile_v2: mesh lock poisoned".to_string())?;
+        store.insert(handle, Arc::new(section));
+        Ok(handle)
+    }));
+    match result {
+        Ok(Ok(handle)) => {
+            unsafe {
+                *out_handle = handle;
+            }
+            engine.completed_sections.fetch_add(1, Ordering::Relaxed);
+            1
+        }
+        Ok(Err(message)) => fail(Some(engine), &message),
+        Err(_) => fail(Some(engine), "section_compile_v2: panic"),
+    }
+}
+
 /// Copies one mesh layer's vertex bytes into a caller-owned buffer while holding the mesh
 /// store lock, so a concurrent `fcr_mesh_destroy` from a compile worker can never free the
 /// bytes mid-copy. This is the safe replacement for the raw-pointer export below (kept for

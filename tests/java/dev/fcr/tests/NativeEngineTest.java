@@ -185,7 +185,7 @@ class NativeEngineTest {
             assertTrue(NativeEngine.rendererDraw(0, draw));
             assertEquals(6, draw.indexCount);
             assertEquals(1, draw.quadCount);
-            assertEquals(2, draw.bakedBufferOffset);
+            assertEquals(8, draw.bakedBufferOffset);
             assertEquals(0, draw.bufferStartOffset);
             assertEquals(1, NativeEngine.rendererShutdown());
             assertEquals(2, NativeEngine.rendererGpuCommand(command));

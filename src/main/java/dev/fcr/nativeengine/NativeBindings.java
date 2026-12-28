@@ -106,6 +106,7 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle fluidRegister;
     private final MethodHandle sectionCompile;
     private final MethodHandle sectionCompileWithOffsets;
+    private final MethodHandle sectionCompileV2;
     private final MethodHandle meshLayerPtr;
     private final MethodHandle meshLayerLen;
     private final MethodHandle meshLayerCopy;
@@ -200,6 +201,7 @@ public final class NativeBindings implements AutoCloseable {
         MethodHandle fluidRegister = null;
         MethodHandle sectionCompile = null;
         MethodHandle sectionCompileWithOffsets = null;
+        MethodHandle sectionCompileV2 = null;
         MethodHandle meshLayerPtr = null;
         MethodHandle meshLayerLen = null;
         MethodHandle meshLayerCopy = null;
@@ -266,6 +268,12 @@ public final class NativeBindings implements AutoCloseable {
                             ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
                             ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
                             ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            sectionCompileV2 = optionalHandle(linker, lookup, "fcr_section_compile_v2",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                            ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                            ValueLayout.ADDRESS));
             meshLayerPtr = optionalHandle(linker, lookup, "fcr_mesh_layer_ptr",
                     FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                             ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
@@ -316,6 +324,7 @@ public final class NativeBindings implements AutoCloseable {
         this.fluidRegister = fluidRegister;
         this.sectionCompile = sectionCompile;
         this.sectionCompileWithOffsets = sectionCompileWithOffsets;
+        this.sectionCompileV2 = sectionCompileV2;
         this.meshLayerPtr = meshLayerPtr;
         this.meshLayerLen = meshLayerLen;
         this.meshLayerCopy = meshLayerCopy;
@@ -817,6 +826,48 @@ public final class NativeBindings implements AutoCloseable {
             }
         } catch (Throwable t) {
             throw new NativeCallException("section compile with offsets failed", t);
+        }
+    }
+
+    public long compileSectionV2(MemorySegment engine, int sx, int sy, int sz,
+                                 int[] modelIds, int[] fluidIds, int[] fluidColors, byte[] heights,
+                                 byte[] solid, short[] light, int[] tints, float[] offsets, byte[] cullMask) {
+        if (this.sectionCompileV2 == null || cullMask == null || cullMask.length < 4096) {
+            return compileSectionWithOffsets(engine, sx, sy, sz, modelIds, fluidIds, fluidColors, heights, solid, light, tints, offsets);
+        }
+        try {
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment out = scoped.allocate(8, 8);
+                MemorySegment modelsSeg = scoped.allocate(4096L * 4, 8);
+                MemorySegment fluidsSeg = scoped.allocate(4096L * 4, 8);
+                MemorySegment colorsSeg = scoped.allocate(4096L * 4, 8);
+                MemorySegment heightsSeg = scoped.allocate(4096, 4);
+                MemorySegment solidSeg = scoped.allocate(5832, 4);
+                MemorySegment lightSeg = scoped.allocate(5832L * 2, 8);
+                MemorySegment tintsSeg = scoped.allocate(4096L * 3 * 4, 8);
+                MemorySegment cullSeg = scoped.allocate(4096, 4);
+                MemorySegment offsetsSeg = MemorySegment.NULL;
+                MemorySegment.copy(modelIds, 0, modelsSeg, ValueLayout.JAVA_INT, 0, 4096);
+                MemorySegment.copy(fluidIds, 0, fluidsSeg, ValueLayout.JAVA_INT, 0, 4096);
+                MemorySegment.copy(fluidColors, 0, colorsSeg, ValueLayout.JAVA_INT, 0, 4096);
+                MemorySegment.copy(heights, 0, heightsSeg, ValueLayout.JAVA_BYTE, 0, 4096);
+                MemorySegment.copy(solid, 0, solidSeg, ValueLayout.JAVA_BYTE, 0, 5832);
+                MemorySegment.copy(light, 0, lightSeg, ValueLayout.JAVA_SHORT, 0, 5832);
+                MemorySegment.copy(tints, 0, tintsSeg, ValueLayout.JAVA_INT, 0, 4096 * 3);
+                if (offsets != null && offsets.length >= 4096 * 3) {
+                    offsetsSeg = scoped.allocate(4096L * 3 * 4, 8);
+                    MemorySegment.copy(offsets, 0, offsetsSeg, ValueLayout.JAVA_FLOAT, 0, 4096 * 3);
+                }
+                MemorySegment.copy(cullMask, 0, cullSeg, ValueLayout.JAVA_BYTE, 0, 4096);
+                int ok = (int) this.sectionCompileV2.invokeExact(engine, out, sx, sy, sz,
+                        modelsSeg, fluidsSeg, colorsSeg, heightsSeg, solidSeg, lightSeg, tintsSeg, offsetsSeg, cullSeg);
+                if (ok <= 0) {
+                    return 0L;
+                }
+                return out.get(ValueLayout.JAVA_LONG, 0);
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("section compile v2 failed", t);
         }
     }
 

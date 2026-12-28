@@ -47,9 +47,26 @@ public final class FcrNativeRenderer {
 
     private static volatile int drawsThisFrame;
     private static volatile int lastFrameDraws;
+    private static ByteBuffer uploadStaging;
+    private static final dev.fcr.core.scheduler.RedstoneUpdateCoalescer REDSTONE_COALESCER =
+            new dev.fcr.core.scheduler.RedstoneUpdateCoalescer();
     private static final boolean[] DIAG_LAYER_LOGGED = new boolean[3];
     private static final boolean[] DIAG_DRAW_LOGGED = new boolean[3];
+    private static boolean DIAG_STATE_LOGGED;
     private static final Map<Long, byte[]> DIAG_SAMPLE_BYTES = new HashMap<>();
+
+    /** Returns true if a section rebuild should run, or false if folded into a recent redstone burst. */
+    public static boolean shouldScheduleSectionRebuild(long sectionKey) {
+        return REDSTONE_COALESCER.shouldSubmit(
+                sectionKey,
+                System.nanoTime(),
+                FcrGpuProfile.current().redstoneCoalesceWindowNanos());
+    }
+
+    /** Total duplicate redstone/neighbor rebuild marks coalesced since last shutdown. */
+    public static long redstoneCoalescedCount() {
+        return REDSTONE_COALESCER.coalescedCount();
+    }
 
     /** Draw calls submitted by the native pass in the previous completed frame (F3 overlay). */
     public static int lastFrameDraws() {
@@ -231,6 +248,11 @@ public final class FcrNativeRenderer {
                     pass.setUniform("TerrainVertexBuffer", vertexBuffer.slice());
                     pass.setUniform("ChunkSection", slices[i]);
                     pass.drawIndexed(drawIndexCounts[i], 1, 0, 0, 0);
+                    if (!DIAG_STATE_LOGGED) {
+                        DIAG_STATE_LOGGED = true;
+                        logRenderStateDiagnostics(pipeline, atlasView, lightmapView, fog, clouds, wireframe,
+                                oitStage, translucentSort, indexType, infos[i], drawIndexCounts[i]);
+                    }
                 }
             }
             return true;
@@ -240,13 +262,17 @@ public final class FcrNativeRenderer {
         }
     }
 
-    /** Executes all pending GPU create/destroy commands from Rust on the render thread. */
+    /** Executes pending GPU create/destroy commands bounded by the active GPU profile budgets. */
     public static void flushGpuCommands() {
         if (!NativeEngine.supportsRenderer()) {
             return;
         }
+        FcrGpuProfile profile = FcrGpuProfile.current();
+        int maxCommands = Math.min(MAX_COMMANDS_PER_FLUSH, profile.maxGpuCommandsPerFlush());
+        int maxUploadBytes = profile.maxUploadBytesPerFrame();
         int processed = 0;
-        while (processed++ < MAX_COMMANDS_PER_FLUSH) {
+        int uploadedBytes = 0;
+        while (processed++ < maxCommands) {
             int op;
             try {
                 op = NativeEngine.rendererGpuCommand(COMMAND);
@@ -262,8 +288,14 @@ public final class FcrNativeRenderer {
             long meshHandle = COMMAND[3];
             int size = (int) COMMAND[4];
             if (op == CMD_CREATE_VERTEX_BUFFER) {
-                boolean ok = createVertexBuffer(resourceId, meshHandle, layer, size);
+                boolean ok = createVertexBuffer(resourceId, meshHandle, layer, size, profile);
                 NativeEngine.rendererGpuReady(resourceId, ok);
+                if (ok) {
+                    uploadedBytes += size;
+                    if (uploadedBytes >= maxUploadBytes) {
+                        return;
+                    }
+                }
             } else if (op == CMD_DESTROY_BUFFER) {
                 GpuBuffer old = BUFFERS.remove(resourceId);
                 if (old != null) {
@@ -277,7 +309,7 @@ public final class FcrNativeRenderer {
         }
     }
 
-    private static boolean createVertexBuffer(long resourceId, long meshHandle, int layer, int size) {
+    private static boolean createVertexBuffer(long resourceId, long meshHandle, int layer, int size, FcrGpuProfile profile) {
         try {
             byte[] bytes = NativeEngine.meshLayerBytes(meshHandle, layer);
             if (bytes == null || bytes.length < size || size <= 0) {
@@ -287,11 +319,10 @@ public final class FcrNativeRenderer {
             // CRITICAL: the buffer handed to RenderPearl must be DIRECT. The OpenGL backend
             // forwards it to glNamedBufferStorage via LWJGL's MemoryUtil.memAddress(), which
             // returns 16 (not a real address) for heap buffers like ByteBuffer.wrap(...) —
-            // the Intel driver then dereferenced address ~0xC and crashed the JVM
-            // (hs_err in ig9icd64.dll). Vanilla never hits this because it creates terrain
-            // buffers size-only and uploads through a staging buffer. A direct buffer's
-            // address is real native memory the driver can read during the upload call.
-            ByteBuffer data = ByteBuffer.allocateDirect(size);
+            // the Intel driver then dereferenced address ~0xC and crashed the JVM.
+            // Reuse a single direct staging buffer to eliminate per-section off-heap allocations.
+            ByteBuffer data = acquireStagingBuffer(size, profile.stagingInitialBytes());
+            data.clear();
             data.put(bytes, 0, size);
             data.flip();
             GpuBuffer buffer = device.createBuffer(() -> "FCr terrain section",
@@ -366,7 +397,64 @@ public final class FcrNativeRenderer {
             }
         }
         BUFFERS.clear();
+        uploadStaging = null;
+        REDSTONE_COALESCER.reset();
         FcrSectionCompiler.resetCaches();
+    }
+
+    private static ByteBuffer acquireStagingBuffer(int requiredBytes, int initialBytes) {
+        ByteBuffer buf = uploadStaging;
+        if (buf == null || buf.capacity() < requiredBytes) {
+            int nextCap = Math.max(requiredBytes, Math.max(initialBytes, buf == null ? 0 : buf.capacity() * 2));
+            buf = ByteBuffer.allocateDirect(nextCap);
+            uploadStaging = buf;
+        }
+        return buf;
+    }
+
+    private static void logRenderStateDiagnostics(RenderPipeline pipeline,
+                                                  GpuTextureView atlasView,
+                                                  GpuTextureView lightmapView,
+                                                  boolean fog,
+                                                  boolean clouds,
+                                                  boolean wireframe,
+                                                  OitStage oitStage,
+                                                  boolean translucentSort,
+                                                  IndexType indexType,
+                                                  DynamicGpuData.ChunkSectionInfo info,
+                                                  int indexCount) {
+        try {
+            int glErr = org.lwjgl.opengl.GL33C.glGetError();
+            dev.fcr.integration.fabric.FcrMod.LOGGER.info(
+                    "[FCR-DIAG] state: pipeline={} fog={} clouds={} wireframe={} oit={} tSort={} indexType={} indexCount={} glErr={} " +
+                            "atlas={}x{} fmt={} mip={}+{} | lightmap={}x{} fmt={} mip={}+{} | " +
+                            "section=({},{},{}) vis={} startOff={} bakedOff={}",
+                    pipeline.getLocation(), fog, clouds, wireframe, oitStage, translucentSort, indexType, indexCount, glErr,
+                    atlasView.getWidth(0), atlasView.getHeight(0), atlasView.getFormat(),
+                    atlasView.baseMipLevel(), atlasView.mipLevels(),
+                    lightmapView.getWidth(0), lightmapView.getHeight(0), lightmapView.getFormat(),
+                    lightmapView.baseMipLevel(), lightmapView.mipLevels(),
+                    info.x(), info.y(), info.z(), info.visibility(), info.bufferStartOffset(), info.bakedBufferOffset());
+            var rm = net.minecraft.client.Minecraft.getInstance().getResourceManager();
+            for (String path : new String[]{"shaders/core/terrain.vsh", "shaders/core/terrain.fsh"}) {
+                var id = net.minecraft.resources.Identifier.withDefaultNamespace(path);
+                var opt = rm.getResource(id);
+                if (opt.isPresent()) {
+                    try (var reader = opt.get().openAsReader()) {
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            sb.append('\n').append(line);
+                        }
+                        dev.fcr.integration.fabric.FcrMod.LOGGER.info("[FCR-DIAG] {} source:{}", path, sb);
+                    }
+                } else {
+                    dev.fcr.integration.fabric.FcrMod.LOGGER.info("[FCR-DIAG] {} not found in ResourceManager", path);
+                }
+            }
+        } catch (Throwable ignored) {
+            // diagnostics must never break rendering
+        }
     }
 
     private static void warnOnce(Throwable error) {

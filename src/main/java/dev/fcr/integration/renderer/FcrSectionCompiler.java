@@ -18,6 +18,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -49,8 +50,25 @@ public final class FcrSectionCompiler {
     private static final Map<Fluid, Integer> FLUID_MODELS = new ConcurrentHashMap<>();
     private static final AtomicInteger NEXT_MODEL = new AtomicInteger(1);
     private static final AtomicInteger NEXT_FLUID = new AtomicInteger(1);
+    private static final Direction[] DIRECTIONS = Direction.values();
+    private static final ThreadLocal<SectionScratch> SCRATCH = ThreadLocal.withInitial(SectionScratch::new);
     private static volatile Object lastModelSet;
     private static volatile Object lastFluidSet;
+
+    /** Reusable per-worker extraction buffers (~196 KiB) to eliminate per-section GC churn. */
+    private static final class SectionScratch {
+        final int[] modelIds = new int[CELLS];
+        final int[] fluidIds = new int[CELLS];
+        final int[] fluidColors = new int[CELLS];
+        final byte[] heights = new byte[CELLS];
+        final int[] tints = new int[CELLS * 3];
+        final float[] offsets = new float[CELLS * 3];
+        final byte[] cullMask = new byte[CELLS];
+        final byte[] solid = new byte[SIDE_CELLS];
+        final short[] light = new short[SIDE_CELLS];
+        final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        final BlockPos.MutableBlockPos neighborCursor = new BlockPos.MutableBlockPos();
+    }
 
     private FcrSectionCompiler() {
     }
@@ -88,21 +106,24 @@ public final class FcrSectionCompiler {
             }
         }
         BlockColors blockColors = minecraft.getBlockColors();
-
-        int[] modelIds = new int[CELLS];
-        int[] fluidIds = new int[CELLS];
-        int[] fluidColors = new int[CELLS];
-        byte[] heights = new byte[CELLS];
-        int[] tints = new int[CELLS * 3];
-        float[] offsets = new float[CELLS * 3];
-        byte[] solid = new byte[SIDE_CELLS];
-        short[] light = new short[SIDE_CELLS];
+        SectionScratch scratch = SCRATCH.get();
+        int[] modelIds = scratch.modelIds;
+        int[] fluidIds = scratch.fluidIds;
+        int[] fluidColors = scratch.fluidColors;
+        byte[] heights = scratch.heights;
+        int[] tints = scratch.tints;
+        float[] offsets = scratch.offsets;
+        byte[] cullMask = scratch.cullMask;
+        byte[] solid = scratch.solid;
+        short[] light = scratch.light;
         List<BlockEntity> blockEntities = new ArrayList<>();
 
         int originX = pos.minBlockX();
         int originY = pos.minBlockY();
         int originZ = pos.minBlockZ();
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos cursor = scratch.cursor;
+        BlockPos.MutableBlockPos neighborCursor = scratch.neighborCursor;
+        Direction[] directions = DIRECTIONS;
 
         // 18^3 border-inclusive solidity and light field for Rust face culling, AO and lighting.
         for (int dy = -1; dy <= 16; dy++) {
@@ -129,6 +150,16 @@ public final class FcrSectionCompiler {
                     cursor.set(originX + x, originY + y, originZ + z);
                     BlockState state = region.getBlockState(cursor);
 
+                    modelIds[cell] = 0;
+                    fluidIds[cell] = 0;
+                    fluidColors[cell] = 0;
+                    heights[cell] = 0;
+                    cullMask[cell] = 0;
+                    int base = cell * 3;
+                    offsets[base] = 0.0f;
+                    offsets[base + 1] = 0.0f;
+                    offsets[base + 2] = 0.0f;
+
                     if (!state.isAir() && state.getRenderShape() == RenderShape.MODEL) {
                         modelIds[cell] = modelId(modelSet, state);
                     }
@@ -147,7 +178,6 @@ public final class FcrSectionCompiler {
                     // Tint lookup is per-cell work with three source resolutions; cells without
                     // any geometry emit no faces, so skip it for air/empty cells entirely.
                     if (modelIds[cell] != 0 || fluidIds[cell] != 0) {
-                        int base = cell * 3;
                         tints[base] = tintColor(blockColors, state, 0, region, cursor);
                         tints[base + 1] = tintColor(blockColors, state, 1, region, cursor);
                         tints[base + 2] = tintColor(blockColors, state, 2, region, cursor);
@@ -156,6 +186,16 @@ public final class FcrSectionCompiler {
                             offsets[base] = (float) offset.x;
                             offsets[base + 1] = (float) offset.y;
                             offsets[base + 2] = (float) offset.z;
+                            // Exact vanilla Block.shouldRenderFace culling (ModelBlockRenderer.java:176).
+                            int mask = 0;
+                            for (Direction dir : directions) {
+                                neighborCursor.setWithOffset(cursor, dir);
+                                BlockState neighborState = region.getBlockState(neighborCursor);
+                                if (Block.shouldRenderFace(state, neighborState, dir)) {
+                                    mask |= (1 << dir.ordinal());
+                                }
+                            }
+                            cullMask[cell] = (byte) mask;
                         }
                     }
 
@@ -175,8 +215,8 @@ public final class FcrSectionCompiler {
 
         long handle;
         try {
-            handle = NativeEngine.compileSectionWithOffsets(originX >> 4, originY >> 4, originZ >> 4,
-                    modelIds, fluidIds, fluidColors, heights, solid, light, tints, offsets);
+            handle = NativeEngine.compileSectionV2(originX >> 4, originY >> 4, originZ >> 4,
+                    modelIds, fluidIds, fluidColors, heights, solid, light, tints, offsets, cullMask);
         } catch (Throwable error) {
             System.err.println("[FCR] native section compile failed: " + error);
             return null;
