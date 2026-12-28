@@ -15,6 +15,7 @@ pub mod frustum;
 pub mod gpu;
 pub mod memory;
 pub mod mesh;
+pub mod region_arena;
 pub mod render_pass;
 pub mod renderer;
 pub mod scheduler;
