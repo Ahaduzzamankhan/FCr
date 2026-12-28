@@ -9,7 +9,6 @@ import net.minecraft.client.renderer.chunk.VisibilitySet;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
@@ -27,6 +26,28 @@ public abstract class SodiumDirectionalVisGraphMixin {
 
     @Shadow
     private int filled;
+
+    // Sodium's DirectionalVisGraph buckets: each bucket stores visibility rows for the three
+    // faces in the complement of that bucket's direction set. Restricting the full mask by row
+    // gives Sodium its normal directional culling instead of over-drawing all four buckets.
+    private static final int[] DIRECTION_SETS = {21, 22, 25, 37};
+    private static final long[] BUCKET_ROW_MASKS = buildBucketRowMasks();
+
+    private static long[] buildBucketRowMasks() {
+        long[] masks = new long[DIRECTION_SETS.length];
+        for (int bucket = 0; bucket < masks.length; bucket++) {
+            int complement = (~DIRECTION_SETS[bucket]) & 63;
+            long rows = 0L;
+            for (int from = 0; from < 6; from++) {
+                if ((complement & (1 << from)) != 0) {
+                    rows |= 0x3FL << (from * 6);
+                    rows |= 1L << (from + from * 6);
+                }
+            }
+            masks[bucket] = rows;
+        }
+        return masks;
+    }
 
     @Inject(method = "resolve", at = @At("HEAD"), cancellable = true, require = 0)
     private void fcr$resolveWithRust(CallbackInfoReturnable<VisibilitySet[]> cir) {
@@ -68,7 +89,8 @@ public abstract class SodiumDirectionalVisGraphMixin {
                 VisibilitySet set = new VisibilitySet();
                 java.util.BitSet bits = ((VisibilitySetAccessor) set).fcr$data();
                 bits.clear();
-                long remaining = mask & 0xFFFFFFFFFL;
+                long bucketMask = mask & BUCKET_ROW_MASKS[bucket];
+                long remaining = bucketMask & 0xFFFFFFFFFL;
                 while (remaining != 0L) {
                     bits.set(Long.numberOfTrailingZeros(remaining));
                     remaining &= remaining - 1L;

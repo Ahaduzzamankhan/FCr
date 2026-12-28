@@ -163,9 +163,12 @@ public final class FcrBridge {
         FcrRuntime.frameStats().addFrame(delta);
         double frameMs = delta / 1_000_000.0;
         NativeEngine.schedReportFrameTime(frameMs, 16.0);
-        SampleExtras extras = new SampleExtras(FcrRuntime.prepLatencies(), FcrRuntime.queueLatencies(),
-                FcrRuntime.cpuSampler()::processCpuNanos, NativeEngine::nativeBytes, null);
-        FcrRuntime.recorder().onFrame(delta, FcrRuntime.frameStats(), FcrRuntime.gcStats(), FcrRuntime.counters(), extras);
+        if (FcrRuntime.recorder().isActive()) {
+            SampleExtras extras = new SampleExtras(FcrRuntime.prepLatencies(), FcrRuntime.queueLatencies(),
+                    FcrRuntime.cpuSampler()::processCpuNanos, NativeEngine::nativeBytes, null);
+            FcrRuntime.recorder().onFrame(delta, FcrRuntime.frameStats(), FcrRuntime.gcStats(),
+                    FcrRuntime.counters(), extras);
+        }
     }
 
     /**
@@ -252,6 +255,7 @@ public final class FcrBridge {
         FcrRuntime.releaseWorldResources();
         FcrRuntime.nextEpoch();
         NativeEngine.pacer().resetCounters();
+        NativeEngine.redstoneReset();
         LOGGER.info("[FCR] world changed; native engine: {}", NativeEngine.describe());
     }
 
@@ -264,27 +268,15 @@ public final class FcrBridge {
      * Minimal optional lines for the F3 debug overlay. Vanilla F3 text is never replaced or hidden.
      */
     public static java.util.List<String> debugOverlayLines() {
-        java.util.List<String> lines = new java.util.ArrayList<>();
-        lines.add(NativeEngine.loaded()
-                ? "FCR companion: Rust ABI " + NativeEngine.abiVersion() + ", workers "
-                        + NativeEngine.activeWorkers() + "/" + NativeEngine.maxWorkers()
-                        + (NativeEngine.supportsTranslucentSort() ? ", sort" : "")
-                : "FCR companion: Java fallback");
-        long compiles = FcrRuntime.counters().get(Counter.COMPILE_TASKS);
-        double avgMs = compiles > 0
-                ? FcrRuntime.counters().get(Counter.COMPILE_NANOS) / (double) compiles / 1_000_000.0 : 0.0;
-        lines.add(String.format(java.util.Locale.ROOT, "FCR compiles: %d (%.2f ms) queue +%d/-%d",
-                compiles, avgMs, FcrRuntime.counters().get(Counter.TASKS_ADDED),
-                FcrRuntime.counters().get(Counter.TASKS_CANCELLED_DROPPED)));
         var pacer = NativeEngine.pacer();
-        lines.add(String.format(java.util.Locale.ROOT,
-                "FCR pace: %d/f %.0f KiB skip %d/%d ttv %.2f ms",
-                pacer.allowedTasksThisFrame(),
-                pacer.uploadBudgetBytesThisFrame() / 1024.0,
-                pacer.skippedEmptyCount(),
-                pacer.skippedOpaqueCount(),
-                pacer.ewmaTimeToVisibleMs()));
-        return lines;
+        String backend = NativeEngine.loaded()
+                ? "Native " + NativeEngine.activeWorkers() + "/" + NativeEngine.maxWorkers()
+                : "Java fallback";
+        return java.util.List.of(
+                "FCR: " + backend + ", batch " + pacer.allowedTasksThisFrame() + "/f",
+                String.format(java.util.Locale.ROOT, "FCR skip: %d/%d, ttv %.2f ms",
+                        pacer.skippedEmptyCount(), pacer.skippedOpaqueCount(),
+                        pacer.ewmaTimeToVisibleMs()));
     }
 
     /** Starts writing a benchmark CSV. Returns the file, or null when it could not be created. */
@@ -321,7 +313,7 @@ public final class FcrBridge {
         }
         synchronized (FcrBridge.class) {
             if (snapshotCache == null) {
-                snapshotCache = new FrameSnapshotCache<>(FcrRuntime.config().snapshotCacheSize());
+                snapshotCache = new FrameSnapshotCache<>(FcrRuntime.config().effectiveSnapshotCacheSize());
             }
             return snapshotCache;
         }

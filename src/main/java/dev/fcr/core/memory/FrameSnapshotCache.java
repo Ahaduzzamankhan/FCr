@@ -9,13 +9,14 @@ import java.util.IdentityHashMap;
  */
 public final class FrameSnapshotCache<K, V> {
     private final int maxEntries;
-    private final IdentityHashMap<K, V> entries = new IdentityHashMap<>();
+    private final IdentityHashMap<K, V> entries;
     private long epoch = Long.MIN_VALUE;
     private long hits;
     private long misses;
 
     public FrameSnapshotCache(int maxEntries) {
         this.maxEntries = Math.max(1, maxEntries);
+        this.entries = new IdentityHashMap<>(this.maxEntries);
     }
 
     /** Starts a new epoch. Entries of older epochs are dropped. */

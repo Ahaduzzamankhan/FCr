@@ -92,8 +92,43 @@ pub extern "C" fn fcr_sched_report_frame_time(engine_ptr: *mut Engine, frame_ms:
 pub extern "C" fn fcr_sched_set_pacing_limits(engine_ptr: *mut Engine, max_batch: u32, max_upload_budget_bytes: u32) {
     let Some(engine) = engine(engine_ptr) else { return; };
     if let Ok(mut s) = engine.scheduler.lock() {
-        s.set_pacing_limits(max_batch, max_upload_budget_bytes as usize);
+        let profile = engine.profile.load(std::sync::atomic::Ordering::Relaxed);
+        s.set_profile_pacing(profile, max_batch, max_upload_budget_bytes as usize);
     }
+}
+
+/// Returns 1 when a redstone rebuild mark should pass, 0 when it is folded into a recent mark
+/// for the same section, or -1 for a null engine.
+#[no_mangle]
+pub extern "C" fn fcr_redstone_observe(engine_ptr: *mut Engine, section_key: u64,
+    now_nanos: u64, window_nanos: u64) -> i32 {
+    let Some(engine) = engine(engine_ptr) else { return -1; };
+    match engine.redstone.lock() {
+        Ok(mut table) => table.observe(section_key, now_nanos, window_nanos) as i32,
+        Err(_) => -1,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_redstone_reset(engine_ptr: *mut Engine) {
+    let Some(engine) = engine(engine_ptr) else { return; };
+    if let Ok(mut table) = engine.redstone.lock() {
+        table.reset();
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_redstone_stats(engine_ptr: *mut Engine, out_seen: *mut u64,
+    out_coalesced: *mut u64, out_entries: *mut u32) -> i32 {
+    let Some(engine) = engine(engine_ptr) else { return 0; };
+    let Ok(table) = engine.redstone.lock() else { return 0; };
+    let stats = table.stats();
+    unsafe {
+        if !out_seen.is_null() { *out_seen = stats.seen; }
+        if !out_coalesced.is_null() { *out_coalesced = stats.coalesced; }
+        if !out_entries.is_null() { *out_entries = stats.entries; }
+    }
+    1
 }
 
 #[no_mangle]

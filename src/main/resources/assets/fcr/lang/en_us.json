@@ -3,9 +3,5 @@
   "fcr.command.status": "FCR status",
   "fcr.command.stats": "FCR stats",
   "fcr.command.bench.start": "FCR benchmark started",
-  "fcr.command.bench.stop": "FCR benchmark stopped",
-  "fcr.gui.open": "FCR Settings...",
-  "fcr.gui.open.tooltip": "Open FCR settings: overview, performance, chunk engine, native engine, compatibility, benchmark and advanced options.",
-  "key.fcr.open_config": "Open FCR Settings",
-  "key.categories.fcr.main": "FCR - Fast Chunk Renderer"
+  "fcr.command.bench.stop": "FCR benchmark stopped"
 }

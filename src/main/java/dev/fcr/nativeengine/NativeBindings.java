@@ -15,8 +15,8 @@ import java.lang.invoke.MethodHandle;
  */
 public final class NativeBindings implements AutoCloseable {
     public static final int MIN_ABI = 1;
-    /** Current library ABI (4 adds translucent quad sorting; ABI 3 scheduling/pacing stays). */
-    public static final int SUPPORTED_ABI = 4;
+    /** Current library ABI (5 adds bounded native redstone burst folding; ABI 4 sorting stays). */
+    public static final int SUPPORTED_ABI = 5;
     private static final int OPAQUE_BYTES = 64 * 8;
     private static final int OPAQUE_WORDS = 64;
 
@@ -81,6 +81,9 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle schedStats;
     private final MethodHandle sectionShouldSkip;
     private final MethodHandle sortTranslucentQuads;
+    private final MethodHandle redstoneObserve;
+    private final MethodHandle redstoneReset;
+    private final MethodHandle redstoneStats;
 
     public NativeBindings() {
         this.arena = Arena.ofShared();
@@ -192,6 +195,22 @@ public final class NativeBindings implements AutoCloseable {
             sortTranslucentQuads = optionalHandle(linker, lookup, "fcr_sort_translucent_quads",
                     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
         }
+        MethodHandle redstoneObserve = null;
+        MethodHandle redstoneReset = null;
+        MethodHandle redstoneStats = null;
+        if (this.abi >= 5) {
+            redstoneObserve = optionalHandle(linker, lookup, "fcr_redstone_observe",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
+                            ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG));
+            redstoneReset = optionalHandle(linker, lookup, "fcr_redstone_reset",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+            redstoneStats = optionalHandle(linker, lookup, "fcr_redstone_stats",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+        }
+        this.redstoneObserve = redstoneObserve;
+        this.redstoneReset = redstoneReset;
+        this.redstoneStats = redstoneStats;
         this.schedConfigure = schedConfigure;
         this.schedAdd = schedAdd;
         this.schedRemove = schedRemove;
@@ -242,6 +261,52 @@ public final class NativeBindings implements AutoCloseable {
     /** True when the loaded library exports the contiguous translucent quad sorter. */
     public boolean supportsTranslucentSort() {
         return this.abi >= 4 && this.sortTranslucentQuads != null;
+    }
+
+    /** True when the loaded library exports the bounded redstone burst table. */
+    public boolean supportsRedstone() {
+        return this.abi >= 5 && this.redstoneObserve != null && this.redstoneReset != null && this.redstoneStats != null;
+    }
+
+    public int redstoneObserve(MemorySegment engine, long sectionKey, long nowNanos, long windowNanos) {
+        try {
+            require(this.redstoneObserve, "fcr_redstone_observe");
+            return (int) this.redstoneObserve.invokeExact(engine, sectionKey, nowNanos, windowNanos);
+        } catch (Throwable t) {
+            throw new NativeCallException("redstone observe failed", t);
+        }
+    }
+
+    public void redstoneReset(MemorySegment engine) {
+        try {
+            require(this.redstoneReset, "fcr_redstone_reset");
+            this.redstoneReset.invokeExact(engine);
+        } catch (Throwable t) {
+            throw new NativeCallException("redstone reset failed", t);
+        }
+    }
+
+    public boolean redstoneStats(MemorySegment engine, long[] out) {
+        try {
+            require(this.redstoneStats, "fcr_redstone_stats");
+            if (out == null || out.length < 2) {
+                return false;
+            }
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment seen = scoped.allocate(8, 8);
+                MemorySegment coalesced = scoped.allocate(8, 8);
+                MemorySegment entries = scoped.allocate(4, 4);
+                int ok = (int) this.redstoneStats.invokeExact(engine, seen, coalesced, entries);
+                if (ok == 0) {
+                    return false;
+                }
+                out[0] = seen.get(ValueLayout.JAVA_LONG, 0);
+                out[1] = coalesced.get(ValueLayout.JAVA_LONG, 0);
+                return true;
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("redstone stats failed", t);
+        }
     }
 
     public MemorySegment engineCreate(int maxWorkers, int profileCode) {

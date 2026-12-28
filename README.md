@@ -8,12 +8,14 @@ Source code: <https://github.com/Ahaduzzamankhan/FCr>
 
 ## What FCR does
 
-- Caps Sodium's chunk-builder worker count to the FCR profile budget for 4-core headroom.
+- Chooses worker and memory budgets from the current CPU size and Java heap, with headroom for
+  the render thread and integrated server.
 - Offloads Sodium's `DirectionalVisGraph` occlusion BFS to Rust: one 512-byte opaque bitset in,
   one 36-bit face-visibility mask out.
 - Tracks adaptive rebuild pacing, empty/opaque section skips, and redstone rebuild bursts.
 - Provides a contiguous Rust translucent quad-index sorter for flat large batches and tests.
-- Shows optional, minimal FCR lines in the vanilla F3 debug overlay.
+- Adds compact FCR lines through Minecraft's own F3 debug entry system, matching vanilla font
+  size, background and toggle behavior.
 - Falls back to the Java path when the native library is missing or a native call fails.
 
 ## What FCR does not do
@@ -25,17 +27,17 @@ Source code: <https://github.com/Ahaduzzamankhan/FCr>
 
 ## Configuration and GUI
 
-Sodium is a required dependency; FCR does not load without Sodium 0.9.4 or newer. FCR adds an
-**FCR** mod page to Sodium's options screen with Sodium's own widgets, colors and search. Config is
-`config/fcr.properties`. Press **F8**, use the pause menu button, run `/fcr gui`, or use ModMenu to
-open the standalone FCR screen. Companion toggles include:
+Sodium is a required dependency; FCR does not load without Sodium 0.9.4 or newer. Settings live
+only in Sodium's options screen as the **FCR** mod page, with Sodium's own widgets, colors and
+search. The old standalone FCR screen, F8 key, pause button, ModMenu screen and `/fcr gui` command
+were removed. Config is `config/fcr.properties`. Companion toggles include:
 
 - `optimization.sodium.directionalVisGraph`
 - `optimization.sodium.workerPacing`
 - `optimization.sodium.redstoneCoalescing`
 - `optimization.sodium.translucentSorting`
 
-Commands: `/fcr status`, `/fcr stats`, `/fcr gui`, `/fcr bench start`, `/fcr bench stop`.
+Commands: `/fcr status`, `/fcr stats`, `/fcr bench start`, `/fcr bench stop`.
 
 ## Build
 

@@ -6,7 +6,6 @@ import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.compatibility.fallback.ModuleRegistry;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.config.FcrConfig;
-import dev.fcr.integration.fabric.gui.FcrConfigScreen;
 import dev.fcr.core.optimization.ModuleState;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.core.profiling.Counter;
@@ -15,7 +14,6 @@ import dev.fcr.core.profiling.FrameStats;
 import dev.fcr.core.profiling.GcStats;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
-import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
 import java.nio.file.Path;
@@ -30,7 +28,6 @@ public final class FcrCommands {
         dispatcher.register(ClientCommands.literal("fcr")
                 .then(ClientCommands.literal("status").executes(FcrCommands::status))
                 .then(ClientCommands.literal("stats").executes(FcrCommands::stats))
-                .then(ClientCommands.literal("gui").executes(FcrCommands::gui))
                 .then(ClientCommands.literal("bench")
                         .then(ClientCommands.literal("start").executes(FcrCommands::benchStart))
                         .then(ClientCommands.literal("stop").executes(FcrCommands::benchStop))));
@@ -104,12 +101,6 @@ public final class FcrCommands {
                 pacer.skippedOpaqueCount(),
                 pacer.coalescedCount(),
                 pacer.ewmaTimeToVisibleMs())));
-        return 1;
-    }
-
-    private static int gui(com.mojang.brigadier.context.CommandContext<FabricClientCommandSource> context) {
-        Minecraft client = Minecraft.getInstance();
-        client.gui.setScreen(new FcrConfigScreen(client.gui.screen()));
         return 1;
     }
 

@@ -10,9 +10,12 @@
 
 pub mod api;
 pub mod chunk;
+pub mod cpu;
 pub mod frame;
 pub mod frustum;
+pub mod gpu;
 pub mod memory;
+pub mod redstone;
 pub mod scheduler;
 pub mod section;
 pub mod visibility;
@@ -24,7 +27,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 pub const GRID: usize = 16;
 pub const CELLS: usize = GRID * GRID * GRID;
 pub const FACINGS: usize = 6;
@@ -415,28 +418,26 @@ pub struct Engine {
     last_active_workers: AtomicU32,
     last_error: Mutex<String>,
     pub(crate) scheduler: Mutex<scheduler::Scheduler>,
+    pub(crate) redstone: Mutex<redstone::RedstoneCoalescer>,
 }
 
 impl Engine {
     fn new(requested_workers: u32, profile: u32) -> Engine {
         let available = thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-        let requested = if requested_workers == 0 {
-            available
-        } else {
-            requested_workers as usize
-        };
-        let max_workers = requested.clamp(1, 64);
-        let pool = Pool::new(max_workers);
+        let profile = profile.min(2);
+        let workers = cpu::cap_workers(available, requested_workers as usize, profile);
+        let pool = Pool::new(workers);
         let created = pool.worker_count().max(1);
         Engine {
             pool,
             max_workers: created,
-            profile: AtomicU32::new(profile.min(2)),
+            profile: AtomicU32::new(profile),
             completed_sections: AtomicU64::new(0),
             completed_batches: AtomicU64::new(0),
             last_active_workers: AtomicU32::new(1),
             last_error: Mutex::new(String::new()),
             scheduler: Mutex::new(scheduler::Scheduler::new(4, 32.0)),
+            redstone: Mutex::new(redstone::RedstoneCoalescer::new()),
         }
     }
 

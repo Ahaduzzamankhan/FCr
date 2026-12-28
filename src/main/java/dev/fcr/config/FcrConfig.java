@@ -145,16 +145,17 @@ public final class FcrConfig {
     }
 
     /**
-     * Worker thread budget for the native engine. Maximum Efficiency always stays on the caller
-     * thread; Balanced uses half of the available CPUs; Maximum Speed uses all allowed CPUs.
-     * An explicit {@code native.maxThreads} caps the result.
+     * Worker thread budget for the native engine, adaptive for every CPU size. Maximum Efficiency
+     * stays on the caller thread; Balanced reserves 25% (at least one core) for the render thread
+     * and integrated server; Maximum Speed uses all allowed CPUs. An explicit
+     * {@code native.maxThreads} caps the result.
      */
     public int effectiveNativeThreads(int availableProcessors) {
         int cores = Math.max(1, availableProcessors);
         int budget = switch (this.profile()) {
             case MAX_EFFICIENCY -> 1;
             case MAX_SPEED -> cores;
-            case BALANCED -> Math.max(1, (cores + 1) / 2);
+            case BALANCED -> Math.max(1, cores - Math.max(1, cores / 4));
         };
         int explicit = this.nativeMaxThreads();
         if (explicit > 0) {
@@ -163,10 +164,27 @@ public final class FcrConfig {
         return clamp(budget, 1, 64);
     }
 
-    /** Batch size used by native visibility jobs; bigger batches amortize worker wakeups. */
+    /** Batch size used by native visibility jobs; smaller batches on low-memory machines. */
     public int effectiveNativeBatchSize() {
         int base = this.nativeBatchSize();
+        long heapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L);
+        if (heapMb > 0 && heapMb < 768) {
+            base = Math.min(base, 8);
+        }
         return this.profile() == PerformanceProfile.MAX_EFFICIENCY ? Math.min(base, 8) : base;
+    }
+
+    /** Snapshot cache size lowered automatically on small Java heaps to protect RAM headroom. */
+    public int effectiveSnapshotCacheSize() {
+        int configured = this.snapshotCacheSize();
+        long heapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L);
+        if (heapMb > 0 && heapMb < 512) {
+            return Math.min(configured, 8);
+        }
+        if (heapMb > 0 && heapMb < 1024) {
+            return Math.min(configured, 12);
+        }
+        return configured;
     }
 
     public int effectiveSpinParkMicros() {

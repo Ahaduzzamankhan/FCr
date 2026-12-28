@@ -19,8 +19,15 @@ with a small Rust batch library and a pure-Java fallback.
 ## Rust modules (`native/src`)
 
 - `lib.rs` — engine handle, worker pool, ABI 1/2 visibility/math exports.
-- `api.rs` — companion ABI 4 exports: `fcr_sched_*`, `fcr_section_should_skip`,
-  `fcr_sort_translucent_quads`.
+- `api.rs` — companion ABI 5 exports: `fcr_sched_*`, `fcr_section_should_skip`,
+  `fcr_sort_translucent_quads`, `fcr_redstone_*`.
+- `cpu.rs` — CPU-size-agnostic worker budget; Balanced reserves 25% (at least one core) for the
+  render thread and integrated server.
+- `gpu.rs` — fixed CPU-side upload/frame budget policy. Sodium still owns all GPU work.
+- `memory.rs` — fixed native scratch accounting (visibility scratch plus redstone table).
+- `redstone.rs` — optional bounded burst table for repeated dirty-section marks. It is tested
+  through ABI 5 but not called on the Sodium scheduler hot path, so it adds no per-task overhead.
+  It never changes redstone logic or tick order.
 - `visibility.rs` — 4096-cell opaque bitset to 36-bit face mask.
 - `scheduler.rs` — task priority, deduplication, re-key, batch polling, time-based backpressure.
 - `frustum.rs`, `frame.rs`, `worker.rs`, `memory.rs`, `chunk.rs`, `section.rs` — kept reusable
@@ -33,20 +40,25 @@ Removed Rust modules: `renderer.rs`, `gpu.rs`, `render_pass.rs`, `shaders.rs`,
 
 - `SodiumChunkBuilderMixin` — caps Sodium's worker count to FCR's profile budget and tracks
   scheduled tasks. Does not alter Sodium rendering.
-- `FcrSodiumConfigEntrypoint` — registers the FCR page in Sodium's options GUI through
-  `sodium:config_api_user`, so the page uses Sodium's own style and controls. Sodium is a hard
-  dependency in `fabric.mod.json`.
+- `FcrSodiumConfigEntrypoint` — registers the only FCR settings page, inside Sodium's options
+  GUI through `sodium:config_api_user`. The old standalone screen and its F8/pause/ModMenu/command
+  entry points were removed. Sodium is a hard dependency in `fabric.mod.json`.
+- `FcrDebugEntry` + `FcrDebugEntriesMixin` — register FCR lines as a normal Minecraft F3 debug
+  entry, so they use vanilla's group, background, font scale and F3 toggle system.
 - `SodiumDirectionalVisGraphMixin` + `SodiumBitArrayAccessor` — reads Sodium's compact opaque map,
   calls Rust once per rebuilt section, and rebuilds the four Sodium `VisibilitySet` buckets from
   the returned mask. Any mismatch falls back to Sodium's Java resolver.
-- `SodiumRedstoneCoalescerMixin` — observes rebuild bursts with `RedstoneUpdateCoalescer`; never
-  drops the final Sodium rebuild job.
+- `SodiumRedstoneCoalescerMixin` — observes rebuild bursts with the small Java
+  `RedstoneUpdateCoalescer`; never drops the final Sodium rebuild job. The Rust redstone table is
+  an optional helper and is not invoked per task.
 - `SodiumSortingTaskMixin` — records large sorting jobs; Sodium's sorter remains authoritative.
-- `NativeEngine` / `NativeBindings` — slim FFM facade, ABI 4, Java fallback on any failure.
-- `FcrRuntime`, `FcrConfig`, `FcrConfigScreen`, `FcrCommands`, `FcrBridge` — no renderer-ownership
-  or takeover state. Companion toggles live under `optimization.sodium.*` and in the existing
-  Sodium-style settings screen.
-- `FcrDebugOverlayMixin` — optional minimal F3 companion lines; vanilla F3 is untouched.
+- `NativeEngine` / `NativeBindings` — slim FFM facade, ABI 5, Java fallback on any failure.
+- `FcrRuntime`, `FcrConfig`, `FcrCommands`, `FcrBridge` — no renderer-ownership state and no
+  standalone settings screen. Companion toggles live under `optimization.sodium.*` and only in
+  Sodium's options screen.
+- `SodiumDirectionalVisGraphMixin` — restricts the Rust 36-bit mask to the correct Sodium bucket
+  rows, so directional culling matches Sodium instead of over-drawing four full masks.
+- `FcrDebugEntriesMixin` — registers the vanilla-style FCR F3 entry in every default profile.
 
 Removed Java groups: the standalone renderer package, ownership/takeover package and helpers,
 custom terrain shaders, primary renderer mixins, and vanilla-only replacement mixins.

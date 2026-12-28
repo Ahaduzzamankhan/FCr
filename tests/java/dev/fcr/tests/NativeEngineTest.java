@@ -155,6 +155,17 @@ class NativeEngineTest {
                 assertEquals(6, NativeEngine.sortTranslucentQuads(sortKeys, order, 6));
                 assertArrayEquals(new int[]{3, 1, 2, 5, 0, 4}, order);
             }
+
+            // ABI 5 bounded redstone burst table: repeated marks fold, final mark passes.
+            if (NativeEngine.supportsRedstone()) {
+                assertEquals(1, NativeEngine.redstoneObserve(42L, 1_000L, 10_000L));
+                assertEquals(0, NativeEngine.redstoneObserve(42L, 2_000L, 10_000L));
+                assertEquals(1, NativeEngine.redstoneObserve(42L, 12_000L, 10_000L));
+                long[] stats = NativeEngine.redstoneStats();
+                assertTrue(stats != null && stats[0] >= 3 && stats[1] >= 1);
+                NativeEngine.redstoneReset();
+                assertEquals(1, NativeEngine.redstoneObserve(1L, 1L, 1L));
+            }
         }
 
         NativeEngine.setProfile(2);

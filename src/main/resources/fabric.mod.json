@@ -15,9 +15,6 @@
     "client": [
       "dev.fcr.integration.fabric.FcrMod"
     ],
-    "modmenu": [
-      "dev.fcr.integration.fabric.gui.FcrModMenuApi"
-    ],
     "sodium:config_api_user": [
       "dev.fcr.integration.fabric.gui.FcrSodiumConfigEntrypoint"
     ]

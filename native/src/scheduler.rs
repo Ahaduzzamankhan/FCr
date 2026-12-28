@@ -6,7 +6,7 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
-const DEFAULT_TARGET_FRAME_MS: f64 = 16.0;
+const DEFAULT_TARGET_FRAME_MS: f64 = crate::gpu::DEFAULT_TARGET_FRAME_MS;
 const DEFAULT_MAX_BATCH: u32 = 16;
 const MIN_BATCH: u32 = 1;
 const DEFAULT_UPLOAD_BUDGET_BYTES: usize = 2 * 1024 * 1024; // 2 MiB / frame ceiling
@@ -303,6 +303,12 @@ impl Scheduler {
         self.current_upload_budget_bytes = self
             .current_upload_budget_bytes
             .min(self.max_upload_budget_bytes);
+    }
+
+    /// Applies the profile's GPU-safe upload ceiling on top of the configured budget.
+    pub fn set_profile_pacing(&mut self, profile: u32, max_batch: u32, max_upload_budget_bytes: usize) {
+        let safe_upload = crate::gpu::upload_budget_bytes(profile, max_upload_budget_bytes);
+        self.set_pacing_limits(max_batch, safe_upload);
     }
 
     #[inline]

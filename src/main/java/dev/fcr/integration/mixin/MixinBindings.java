@@ -18,7 +18,7 @@ public final class MixinBindings {
             Map.entry("CompileTaskProfileMixin", OptimizationModule.PROFILING));
 
     /** UI mixins that stay active independently of optimization modules. */
-    private static final Set<String> ALWAYS_APPLIED = Set.of("PauseScreenMixin", "FcrDebugOverlayMixin");
+    private static final Set<String> ALWAYS_APPLIED = Set.of("FcrDebugEntriesMixin", "FcrDebugEntryListMixin");
 
     /** Sodium hooks: applied only when the Sodium family is loaded and the module is active. */
     private static final Set<String> SODIUM_COMPANION = Set.of(

@@ -37,7 +37,11 @@ public abstract class SodiumRedstoneCoalescerMixin {
                     | (((long) task.getRenderSection().getChunkY() & 0x1FFFFFL) << 21)
                     | ((long) task.getRenderSection().getChunkZ() & 0x1FFFFFL);
             double windowMs = Math.max(16.0, NativeEngine.pacer().ewmaFrameMs() * 0.75);
-            FCR_COALESCER.shouldSubmit(key, System.nanoTime(), (long) (windowMs * 1_000_000.0));
+            long now = System.nanoTime();
+            long window = (long) (windowMs * 1_000_000.0);
+            // Keep the tiny Java table on the hot Sodium path. The Rust burst table is an
+            // optional, separately tested helper and is not called per scheduled task.
+            FCR_COALESCER.shouldSubmit(key, now, window);
         } catch (Throwable ignored) {
             // Telemetry must never disrupt Sodium scheduling.
         }

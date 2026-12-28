@@ -80,7 +80,8 @@ public final class NativeEngine {
                 status = Status.LOADED;
                 detail = "loaded " + platformId + " (ABI " + abi + (createdBindings.supportsMathExtensions() ? ", math" : "")
                         + (createdBindings.supportsPacing() ? ", pacing" : "")
-                        + (createdBindings.supportsTranslucentSort() ? ", sorting" : "") + ") from " + result.detail();
+                        + (createdBindings.supportsTranslucentSort() ? ", sorting" : "")
+                        + (createdBindings.supportsRedstone() ? ", redstone" : "") + ") from " + result.detail();
             } catch (Throwable error) {
                 unavailable("native init failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
             }
@@ -211,6 +212,48 @@ public final class NativeEngine {
         } catch (Throwable error) {
             unavailable("native visibility call failed: " + error);
             return -1L;
+        }
+    }
+
+    /** 1 = submit rebuild, 0 = folded into a recent mark, -1 = native path unavailable. */
+    public static int redstoneObserve(long sectionKey, long nowNanos, long windowNanos) {
+        NativeBindings current = bindings;
+        MemorySegment handle = engine;
+        if (!available || current == null || handle.address() == 0L || !current.supportsRedstone()) {
+            return -1;
+        }
+        try {
+            return current.redstoneObserve(handle, sectionKey, nowNanos, windowNanos);
+        } catch (Throwable error) {
+            return -1;
+        }
+    }
+
+    public static void redstoneReset() {
+        NativeBindings current = bindings;
+        MemorySegment handle = engine;
+        if (!available || current == null || handle.address() == 0L || !current.supportsRedstone()) {
+            return;
+        }
+        try {
+            current.redstoneReset(handle);
+        } catch (Throwable ignored) {
+            // Java coalescer remains available on failure
+        }
+    }
+
+    /** Returns {seen, coalesced} from the native redstone burst table, or null when unavailable. */
+    public static long[] redstoneStats() {
+        NativeBindings current = bindings;
+        MemorySegment handle = engine;
+        if (!available || current == null || handle.address() == 0L || !current.supportsRedstone()) {
+            return null;
+        }
+        try {
+            long[] out = new long[2];
+            return current.redstoneStats(handle, out) ? out : null;
+        } catch (Throwable error) {
+            return null;
         }
     }
 
@@ -443,6 +486,12 @@ public final class NativeEngine {
     public static boolean supportsTranslucentSort() {
         synchronized (LOCK) {
             return available && abiVersion >= 4 && bindings != null && bindings.supportsTranslucentSort();
+        }
+    }
+
+    public static boolean supportsRedstone() {
+        synchronized (LOCK) {
+            return available && abiVersion >= 5 && bindings != null && bindings.supportsRedstone();
         }
     }
 

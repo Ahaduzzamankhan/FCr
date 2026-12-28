@@ -1,6 +1,7 @@
 package dev.fcr.tests;
 
 import dev.fcr.config.FcrConfig;
+import dev.fcr.config.PerformanceProfile;
 import dev.fcr.core.optimization.OptimizationModule;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -85,6 +86,20 @@ class FcrConfigTest {
         }
         assertEquals(first.recompileQuota(), second.recompileQuota());
         assertEquals(first.path(), second.path());
+    }
+
+    @Test
+    void workerBudgetScalesForAllCpuSizes(@TempDir Path dir) {
+        FcrConfig config = FcrConfig.load(dir.resolve("missing.properties"));
+        assertEquals(1, config.effectiveNativeThreads(1));
+        assertEquals(1, config.effectiveNativeThreads(2));
+        assertEquals(3, config.effectiveNativeThreads(4));
+        assertEquals(6, config.effectiveNativeThreads(8));
+        assertEquals(12, config.effectiveNativeThreads(16));
+        config.setProfile(PerformanceProfile.MAX_SPEED);
+        assertEquals(16, config.effectiveNativeThreads(16));
+        config.setProfile(PerformanceProfile.MAX_EFFICIENCY);
+        assertEquals(1, config.effectiveNativeThreads(16));
     }
 
     @Test
