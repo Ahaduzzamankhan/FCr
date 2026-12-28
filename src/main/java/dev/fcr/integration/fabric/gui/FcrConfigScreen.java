@@ -461,15 +461,16 @@ public final class FcrConfigScreen extends Screen {
         ModuleRegistry registry = FcrRuntime.registry();
 
         c.heading("PRIMARY RENDERER");
-        CycleButton<Boolean> primaryToggle = CycleButton.builder(
-                        (Boolean value) -> Component.literal("Use FCr as Primary Renderer: " + (value ? "ON" : "OFF")), config.primaryRenderer())
-                .withValues(Boolean.FALSE, Boolean.TRUE)
-                .create(c.x, c.y, c.w, 20, Component.literal("Use FCr as Primary Renderer"), (button, value) -> {
-                    String message = FcrRendererControl.setPrimaryRenderer(value);
-                    this.setStatus(message, AMBER);
-                });
+        ToggleWidget primaryToggle = new ToggleWidget(c.x, c.y, c.w, 22, this.font,
+                Component.literal("Use FCr as Primary Renderer"), config.primaryRenderer(), value -> {
+            String message = FcrRendererControl.setPrimaryRenderer(value);
+            this.setStatus(message, AMBER);
+        });
+        primaryToggle.setTooltip(Tooltip.create(Component.literal(
+                "ON: FCr owns terrain rendering after a restart (Sodium overlap bypassed via companion mod). "
+                        + "OFF: the previous renderer keeps ownership. Switching applies after a restart.")));
         this.register(primaryToggle);
-        c.y += 26;
+        c.y += 28;
         c.info("OFF (default): the previously selected renderer keeps ownership; FCR skips only "
                 + "colliding modules. ON: FCR verifies the ABI 3 native renderer, required modules "
                 + "and a verified Sodium/Embeddium takeover, then owns terrain compilation, "
@@ -934,6 +935,89 @@ public final class FcrConfigScreen extends Screen {
         String clipped = this.font.plainSubstrByWidth(text, maxW);
         g.text(this.font, Component.literal(clipped).withStyle(style -> style.withColor(color)),
                 this.panelX + 12, this.footerY + 6, color);
+    }
+
+    /**
+     * Pill switch widget (green ON with the knob left, soft-red OFF with the knob right, like
+     * mobile toggle switches). Holds its own value; the callback fires on click only.
+     */
+    private static final class ToggleWidget extends AbstractWidget {
+        private static final int PILL_W = 104;
+        private static final int PILL_ON = 0xFF4FAE7A;
+        private static final int PILL_OFF = 0xFFE05260;
+        private static final int KNOB_LIGHT = 0xFFF2F5F8;
+        private static final int KNOB_SHADE = 0xFFB9C4D0;
+
+        private final net.minecraft.client.gui.Font font;
+        private final java.util.function.Consumer<Boolean> onChange;
+        private boolean value;
+
+        ToggleWidget(int x, int y, int w, int h, net.minecraft.client.gui.Font font,
+                     Component label, boolean initial, java.util.function.Consumer<Boolean> onChange) {
+            super(x, y, w, h, label);
+            this.font = font;
+            this.value = initial;
+            this.onChange = onChange;
+        }
+
+        @Override
+        protected void extractWidgetRenderState(GuiGraphicsExtractor g) {
+            int textColor = this.active ? TEXT : MUTED;
+            g.text(this.font, this.getMessage(), this.getX() + 2, this.getY() + (this.height - 9) / 2, textColor);
+
+            int pillW = Math.min(PILL_W, Math.max(64, this.width / 3));
+            int pillH = Math.min(18, this.height);
+            int pillX = this.getX() + this.width - pillW;
+            int pillY = this.getY() + (this.height - pillH) / 2;
+            int pillColor = this.value ? PILL_ON : PILL_OFF;
+            // Pill body (border + fill + hover sheen)
+            g.fill(pillX, pillY, pillX + pillW, pillY + pillH, 0xFF0B1526);
+            g.fill(pillX + 1, pillY + 1, pillX + pillW - 1, pillY + pillH - 1, pillColor);
+            if (this.isHovered()) {
+                g.fill(pillX + 1, pillY + 1, pillX + pillW - 1, pillY + pillH - 1, 0x33FFFFFF);
+            }
+            // ON/OFF caption opposite the knob
+            String caption = this.value ? "ON" : "OFF";
+            int captionW = this.font.width(caption);
+            int captionX = this.value ? pillX + pillW - 12 - captionW : pillX + 12;
+            g.text(this.font, Component.literal(caption).withStyle(style -> style.withBold(true)),
+                    captionX, pillY + (pillH - 9) / 2, 0xFFFFFFFF);
+            // Silver knob disc (knob left when ON, right when OFF)
+            int r = Math.max(4, (pillH - 4) / 2);
+            int knobCx = this.value ? pillX + r + 3 : pillX + pillW - r - 3;
+            int knobCy = pillY + pillH / 2;
+            disc(g, knobCx, knobCy, r, KNOB_SHADE);
+            disc(g, knobCx, knobCy - 1, r - 1, KNOB_LIGHT);
+        }
+
+        private static void disc(GuiGraphicsExtractor g, int cx, int cy, int r, int color) {
+            for (int dy = -r; dy <= r; dy++) {
+                int half = (int) Math.sqrt(Math.max(0, r * r - dy * dy));
+                g.fill(cx - half, cy + dy, cx + half + 1, cy + dy + 1, color);
+            }
+        }
+
+        @Override
+        protected void updateWidgetNarration(net.minecraft.client.gui.narration.NarrationElementOutput output) {
+            this.defaultButtonNarrationText(output);
+        }
+
+        @Override
+        public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+            if (this.active && this.visible && event.isLeftMouse() && this.isMouseOver(event.x(), event.y())) {
+                this.value = !this.value;
+                try {
+                    var client = net.minecraft.client.Minecraft.getInstance();
+                    client.getSoundManager().play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(
+                            net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK, 1.0F, 1.0F));
+                } catch (Throwable ignored) {
+                    // click sound is decoration only
+                }
+                this.onChange.accept(this.value);
+                return true;
+            }
+            return false;
+        }
     }
 
     /** Rounded-corner-ish panel: border rect behind a slightly inset fill. */
