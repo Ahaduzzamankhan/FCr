@@ -10,10 +10,12 @@ import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
 
 /**
- * Facade over the Rust native engine with a safe Java fallback. Native code only receives primitive
- * buffers (a 4096-bit opaque map and an open-cell count); every result is the same 36-bit face
- * visibility mask as {@link VisibilityMaskFlood}. Any native failure switches to the Java engine
- * and records a readable reason, which the GUI, commands and logs show.
+ * Facade over the Rust companion engine with a safe Java fallback. Native code receives only
+ * primitive buffers: a 4096-bit opaque map, scheduler arrays, distance keys and index arrays.
+ * Any native failure switches to the Java path and records a readable reason.
+ *
+ * <p>FCR is a Sodium companion. This class no longer exposes mesh, shader, GPU buffer, or renderer
+ * draw calls.</p>
  */
 public final class NativeEngine {
     public enum Status {
@@ -39,7 +41,7 @@ public final class NativeEngine {
     private NativeEngine() {
     }
 
-    /** Loads the native library and creates an engine. Never throws; failures use the Java engine. */
+    /** Loads the native library and creates an engine. Never throws; failures use the Java path. */
     public static void initialize(Path configDir, boolean enabled, int maxThreads, int profileCode, int batchSize) {
         synchronized (LOCK) {
             shutdownLocked();
@@ -76,7 +78,9 @@ public final class NativeEngine {
                 engine = handle;
                 available = true;
                 status = Status.LOADED;
-                detail = "loaded " + platformId + " (ABI " + abi + (createdBindings.supportsMathExtensions() ? ", math" : "") + ") from " + result.detail();
+                detail = "loaded " + platformId + " (ABI " + abi + (createdBindings.supportsMathExtensions() ? ", math" : "")
+                        + (createdBindings.supportsPacing() ? ", pacing" : "")
+                        + (createdBindings.supportsTranslucentSort() ? ", sorting" : "") + ") from " + result.detail();
             } catch (Throwable error) {
                 unavailable("native init failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
             }
@@ -109,14 +113,12 @@ public final class NativeEngine {
         return available;
     }
 
-    /** Increments whenever a native engine instance is destroyed; stale mesh handles reject it. */
     public static long engineGeneration() {
         synchronized (LOCK) {
             return engineGeneration;
         }
     }
 
-    /** Loaded native library ABI version, or 0 when no native library is active. */
     public static int abiVersion() {
         synchronized (LOCK) {
             return abiVersion;
@@ -127,10 +129,6 @@ public final class NativeEngine {
         return available && abiVersion >= 2 && bindings != null && bindings.supportsMathExtensions();
     }
 
-    /**
-     * Native frustum AABB test. Returns -2 inside, -1 intersect, 0 outside, or
-     * {@link Integer#MIN_VALUE} when native math is not available (caller uses the Java path).
-     */
     public static int frustumTestAabb(float[] matrix, double minX, double minY, double minZ,
                                       double maxX, double maxY, double maxZ,
                                       double camX, double camY, double camZ) {
@@ -147,10 +145,6 @@ public final class NativeEngine {
         }
     }
 
-    /**
-     * Native batch task distance keys. Returns the number of keys written, or -1 when native
-     * math is not available (caller uses the Java path).
-     */
     public static int taskDistances(int[] origins, int count, double camX, double camY, double camZ, double[] out) {
         synchronized (LOCK) {
             if (!supportsMathLocked()) {
@@ -187,11 +181,6 @@ public final class NativeEngine {
         }
     }
 
-    /**
-     * Resolves one section visibility mask. Uses the native engine when loaded and silently uses
-     * the Java scratch resolver when native is unavailable or throws. The returned value is
-     * identical in both paths.
-     */
     public static long resolveVisibility(long[] opaqueWords, int openCells, VisibilityMaskFlood.Scratch javaScratch) {
         if (available) {
             MemorySegment handle = engine;
@@ -207,7 +196,6 @@ public final class NativeEngine {
         return javaScratch.resolve(opaqueWords, openCells);
     }
 
-    /** Native-only single resolve for tests and diagnostics. Returns -1 when native is not loaded. */
     public static long resolveNativeOnly(long[] opaqueWords, int openCells) {
         synchronized (LOCK) {
             if (!available || bindings == null) {
@@ -222,11 +210,6 @@ public final class NativeEngine {
         }
     }
 
-    /**
-     * Native batch resolve for independent sections.
-     *
-     * @return number of sections processed, or -1 when native is unavailable or the call failed
-     */
     public static int resolveVisibilityBatch(long[] opaqueWordsBatch, int[] openCells, long[] out, int count) {
         synchronized (LOCK) {
             if (!available || bindings == null) {
@@ -266,7 +249,6 @@ public final class NativeEngine {
         }
     }
 
-    /** Re-applies worker count and profile without extracting the library again. */
     public static void reconfigure(Path configDir, boolean enabled, int maxThreads, int profileCode, int batchSize) {
         synchronized (LOCK) {
             int threads = Math.max(1, maxThreads);
@@ -295,10 +277,6 @@ public final class NativeEngine {
         }
     }
 
-    /**
-     * Releases the engine (worker threads and native scratch) and creates a fresh one. Called on
-     * world changes and disconnect so no native state or memory survives across worlds.
-     */
     public static void onWorldChanged(Path configDir, boolean enabled, int maxThreads, int profileCode, int batchSize) {
         synchronized (LOCK) {
             if (!enabled || status == Status.FALLBACK_JAVA) {
@@ -344,7 +322,6 @@ public final class NativeEngine {
         unavailable(why);
     }
 
-    /** Test helper: true when the shared send buffer exists for the loaded library. */
     public static boolean hasNativeBindings() {
         synchronized (LOCK) {
             return bindings != null;
@@ -447,20 +424,27 @@ public final class NativeEngine {
         }
     }
 
-    // ---------------------------------------------------------------------------------------
-    // ABI 3: native chunk engine and GPU terrain renderer facade
-    // ---------------------------------------------------------------------------------------
+    /** Shared lightweight chunk pacer used alongside Sodium (always available, zero native dependency). */
+    public static SodiumChunkPacer pacer() {
+        return PACER;
+    }
 
-    /** True when the loaded native library exports the complete ABI 3 renderer surface. */
-    public static boolean supportsRenderer() {
+    public static boolean supportsPacing() {
         synchronized (LOCK) {
-            return available && abiVersion >= 3 && bindings != null && bindings.supportsRenderer();
+            return available && abiVersion >= 3 && bindings != null && bindings.supportsPacing();
         }
     }
 
-    private static NativeBindings rendererBindings() {
+    /** True when the loaded library exports the contiguous translucent quad sorter. */
+    public static boolean supportsTranslucentSort() {
         synchronized (LOCK) {
-            if (!available || abiVersion < 3 || bindings == null || !bindings.supportsRenderer()) {
+            return available && abiVersion >= 4 && bindings != null && bindings.supportsTranslucentSort();
+        }
+    }
+
+    private static NativeBindings pacingBindings() {
+        synchronized (LOCK) {
+            if (!available || abiVersion < 3 || bindings == null || !bindings.supportsPacing()) {
                 return null;
             }
             return bindings;
@@ -477,7 +461,7 @@ public final class NativeEngine {
     }
 
     public static void schedConfigure(int recompileQuota, double rekeyDistanceBlocks) {
-        NativeBindings b = rendererBindings();
+        NativeBindings b = pacingBindings();
         MemorySegment e = rendererEngine();
         if (b == null || e == null) {
             return;
@@ -486,7 +470,7 @@ public final class NativeEngine {
     }
 
     public static int schedAdd(long taskId, int x, int y, int z, boolean recompile) {
-        NativeBindings b = rendererBindings();
+        NativeBindings b = pacingBindings();
         MemorySegment e = rendererEngine();
         if (b == null || e == null) {
             return -1;
@@ -495,7 +479,7 @@ public final class NativeEngine {
     }
 
     public static int schedRemove(long taskId) {
-        NativeBindings b = rendererBindings();
+        NativeBindings b = pacingBindings();
         MemorySegment e = rendererEngine();
         if (b == null || e == null) {
             return 0;
@@ -504,7 +488,7 @@ public final class NativeEngine {
     }
 
     public static void schedSetCamera(double x, double y, double z) {
-        NativeBindings b = rendererBindings();
+        NativeBindings b = pacingBindings();
         MemorySegment e = rendererEngine();
         if (b == null || e == null) {
             return;
@@ -512,9 +496,8 @@ public final class NativeEngine {
         b.schedSetCamera(e, x, y, z);
     }
 
-    /** Returns the polled native task id, or -1 when empty/unavailable. */
     public static long schedPoll() {
-        NativeBindings b = rendererBindings();
+        NativeBindings b = pacingBindings();
         MemorySegment e = rendererEngine();
         if (b == null || e == null) {
             return -1L;
@@ -523,7 +506,7 @@ public final class NativeEngine {
     }
 
     public static int schedSize() {
-        NativeBindings b = rendererBindings();
+        NativeBindings b = pacingBindings();
         MemorySegment e = rendererEngine();
         if (b == null || e == null) {
             return 0;
@@ -532,33 +515,12 @@ public final class NativeEngine {
     }
 
     public static int schedClear() {
-        NativeBindings b = rendererBindings();
+        NativeBindings b = pacingBindings();
         MemorySegment e = rendererEngine();
         if (b == null || e == null) {
             return 0;
         }
         return b.schedClear(e);
-    }
-
-    /** Shared lightweight chunk pacer used alongside Sodium (always available, zero native dependency). */
-    public static SodiumChunkPacer pacer() {
-        return PACER;
-    }
-
-    /** True when the loaded native library exports the pacing, batch-poll, and pre-filter ABI. */
-    public static boolean supportsPacing() {
-        synchronized (LOCK) {
-            return available && abiVersion >= 3 && bindings != null && bindings.supportsPacing();
-        }
-    }
-
-    private static NativeBindings pacingBindings() {
-        synchronized (LOCK) {
-            if (!available || abiVersion < 3 || bindings == null || !bindings.supportsPacing()) {
-                return null;
-            }
-            return bindings;
-        }
     }
 
     public static void schedSetCameraMotion(double x, double y, double z,
@@ -635,8 +597,6 @@ public final class NativeEngine {
 
     /**
      * Pre-filters empty or fully opaque sections before meshing/uploading.
-     * Automatically updates {@link #pacer()} skip counters.
-     *
      * @return 0 = needs meshing, 1 = skip empty, 2 = skip fully opaque
      */
     public static int sectionShouldSkip(long[] opaqueWords, int nonAirBlocks) {
@@ -674,162 +634,20 @@ public final class NativeEngine {
         return 0;
     }
 
-    public static int modelRegister(int modelId, float[] positions, long[] uvs, int[] meta) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
+    /**
+     * Rust contiguous translucent quad-index sort (far to near). Returns the number of sorted
+     * indices, or -1 when the native sorter is unavailable (caller keeps Sodium's Java sorter).
+     */
+    public static int sortTranslucentQuads(float[] keys, int[] indices, int count) {
+        if (!available || abiVersion < 4 || bindings == null || count < 16) {
+            return -1;
         }
-        return b.modelRegister(e, modelId, positions, uvs, meta);
-    }
-
-    public static int fluidRegister(int fluidModelId, int layer, int colorArgb, float[] uvs) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
+        try {
+            int processed = bindings.sortTranslucentQuads(keys, indices, count);
+            return processed == count ? processed : -1;
+        } catch (Throwable error) {
+            markFailed("native translucent sort failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+            return -1;
         }
-        return b.fluidRegister(e, fluidModelId, layer, colorArgb, uvs);
-    }
-
-    public static long compileSection(int sx, int sy, int sz,
-                                      int[] modelIds, int[] fluidIds, int[] fluidColors, byte[] heights,
-                                      byte[] solid, short[] light, int[] tints) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0L;
-        }
-        return b.compileSection(e, sx, sy, sz, modelIds, fluidIds, fluidColors, heights, solid, light, tints);
-    }
-
-    public static long compileSectionWithOffsets(int sx, int sy, int sz,
-                                                 int[] modelIds, int[] fluidIds, int[] fluidColors, byte[] heights,
-                                                 byte[] solid, short[] light, int[] tints, float[] offsets) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0L;
-        }
-        return b.compileSectionWithOffsets(e, sx, sy, sz, modelIds, fluidIds, fluidColors, heights, solid, light, tints, offsets);
-    }
-
-    public static long compileSectionV2(int sx, int sy, int sz,
-                                        int[] modelIds, int[] fluidIds, int[] fluidColors, byte[] heights,
-                                        byte[] solid, short[] light, int[] tints, float[] offsets, byte[] cullMask) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0L;
-        }
-        return b.compileSectionV2(e, sx, sy, sz, modelIds, fluidIds, fluidColors, heights, solid, light, tints, offsets, cullMask);
-    }
-
-    public static int meshQuadCount(long mesh, int layer) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null || mesh == 0L) {
-            return 0;
-        }
-        return b.meshQuadCount(e, mesh, layer);
-    }
-
-    public static long meshVisibility(long mesh) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null || mesh == 0L) {
-            return 0L;
-        }
-        return b.meshVisibility(e, mesh);
-    }
-
-    public static byte[] meshLayerBytes(long mesh, int layer) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null || mesh == 0L) {
-            return null;
-        }
-        return b.meshLayerBytes(e, mesh, layer);
-    }
-
-    public static int meshDestroy(long mesh) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null || mesh == 0L) {
-            return 0;
-        }
-        return b.meshDestroy(e, mesh);
-    }
-
-    public static int rendererBeginFrame(float[] matrix, double x, double y, double z) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
-        }
-        return b.rendererBeginFrame(e, matrix, x, y, z);
-    }
-
-    public static int rendererAttach(long mesh, int x, int y, int z) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
-        }
-        return b.rendererAttach(e, mesh, x, y, z);
-    }
-
-    public static int rendererDetach(long mesh) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
-        }
-        return b.rendererDetach(e, mesh);
-    }
-
-    public static int rendererGpuCommand(long[] out) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
-        }
-        return b.rendererGpuCommand(e, out);
-    }
-
-    public static int rendererGpuReady(long resourceId, boolean ok) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
-        }
-        return b.rendererGpuReady(e, resourceId, ok);
-    }
-
-    public static int rendererBuildLayer(int layer) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
-        }
-        return b.rendererBuildLayer(e, layer);
-    }
-
-    public static boolean rendererDraw(int index, NativeBindings.DrawData out) {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return false;
-        }
-        return b.rendererDraw(e, index, out);
-    }
-
-    public static int rendererShutdown() {
-        NativeBindings b = rendererBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
-        }
-        return b.rendererShutdown(e);
     }
 }
