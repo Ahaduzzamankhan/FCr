@@ -269,6 +269,44 @@ public final class FcrBridge {
         FcrRuntime.reloadNative(LOGGER::info);
     }
 
+    /**
+     * Lines for the F3 debug overlay (appended under the vanilla left debug column by
+     * {@code FcrDebugOverlayMixin}; vanilla debug text is never replaced or hidden). Shows
+     * whether the native primary renderer is actually active — not just the toggle — why not
+     * when it refused ownership, native engine state, and chunk-render counters.
+     */
+    public static java.util.List<String> debugOverlayLines() {
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        var ownership = FcrRuntime.ownership();
+        boolean active = ownership != null && ownership.fcrActive() && NativeEngine.supportsRenderer();
+        boolean toggleOn = FcrRuntime.config().primaryRenderer();
+        if (active) {
+            lines.add("FCR primary renderer: ON (native ABI " + NativeEngine.abiVersion() + ")");
+        } else if (toggleOn) {
+            lines.add("FCR primary renderer: OFF (toggle ON — ownership refused)");
+            String detail = ownership == null ? "" : ownership.detail();
+            int cut = detail.indexOf("keeps ownership.");
+            String reason = cut >= 0 && cut + 16 < detail.length() ? detail.substring(cut + 16).trim() : detail;
+            if (!reason.isEmpty()) {
+                lines.add("FCR reason: " + reason);
+            }
+        } else {
+            lines.add("FCR primary renderer: OFF (toggle OFF)");
+        }
+        lines.add("FCR engine: " + NativeEngine.describe());
+        if (active) {
+            lines.add("FCR draws/frame: " + dev.fcr.integration.renderer.FcrNativeRenderer.lastFrameDraws()
+                    + " GPU buffers: " + dev.fcr.integration.renderer.FcrNativeRenderer.gpuBufferCount());
+        }
+        long compiles = FcrRuntime.counters().get(Counter.COMPILE_TASKS);
+        double avgMs = compiles > 0
+                ? FcrRuntime.counters().get(Counter.COMPILE_NANOS) / (double) compiles / 1_000_000.0 : 0.0;
+        lines.add(String.format(java.util.Locale.ROOT, "FCR compiles: %d (%.2f ms avg) queue +%d/-%d",
+                compiles, avgMs, FcrRuntime.counters().get(Counter.TASKS_ADDED),
+                FcrRuntime.counters().get(Counter.TASKS_CANCELLED_DROPPED)));
+        return lines;
+    }
+
     /** Starts writing a benchmark CSV. Returns the file, or null when it could not be created. */
     public static Path startBenchmarkRecording() {
         FcrRuntime.prepLatencies().clear();

@@ -36,8 +36,12 @@ public abstract class ChunkSectionsToRenderPrimaryMixin {
         if (!FcrNativeRenderer.primaryActive()) {
             return;
         }
-        FcrNativeRenderer.renderLayers(layers, sampler, pass, atlasView, lightmapView, improvedFog,
-                wireframe, oitStage, translucentSort, this.terrainTransformUBO);
-        ci.cancel();
+        // Only cancel the vanilla pass when the native pass actually ran. Fail-open: on any
+        // native/RenderPearl error the vanilla code below executes instead of the frame
+        // crashing or losing the terrain entirely.
+        if (FcrNativeRenderer.renderLayers(layers, sampler, pass, atlasView, lightmapView, improvedFog,
+                wireframe, oitStage, translucentSort, this.terrainTransformUBO)) {
+            ci.cancel();
+        }
     }
 }

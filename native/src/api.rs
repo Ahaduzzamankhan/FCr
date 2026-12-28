@@ -277,6 +277,47 @@ pub extern "C" fn fcr_section_compile(
     }
 }
 
+/// Copies one mesh layer's vertex bytes into a caller-owned buffer while holding the mesh
+/// store lock, so a concurrent `fcr_mesh_destroy` from a compile worker can never free the
+/// bytes mid-copy. This is the safe replacement for the raw-pointer export below (kept for
+/// ABI compatibility; Java must not read through it - the pointer and the lock were never
+/// held together, which was a use-after-free on the GPU upload path).
+/// Returns the number of bytes copied (the full layer length, or 0 when the mesh/layer is
+/// unknown or the output buffer is too small; `out_len` then receives the required size).
+#[no_mangle]
+pub extern "C" fn fcr_mesh_layer_copy(
+    engine_ptr: *mut Engine,
+    mesh_handle: u64,
+    layer: i32,
+    out_buf: *mut u8,
+    out_cap: u32,
+    out_len: *mut u32,
+) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if !(0..3).contains(&layer) || out_buf.is_null() {
+        return 0;
+    }
+    let Ok(store) = engine.meshes.lock() else {
+        return 0;
+    };
+    let Some(mesh) = store.get(&mesh_handle) else {
+        return 0;
+    };
+    let bytes = &mesh.layers[layer as usize].bytes;
+    unsafe {
+        if !out_len.is_null() {
+            *out_len = bytes.len() as u32;
+        }
+        if (out_cap as usize) < bytes.len() {
+            return 0;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
+    }
+    bytes.len() as u32
+}
+
 /// Returns the vertex bytes of one mesh layer. The pointer stays valid while the mesh handle is
 /// alive. Java copies the bytes into a RenderPearl buffer immediately on the render thread.
 #[no_mangle]
@@ -577,3 +618,85 @@ pub extern "C" fn fcr_renderer_stats(engine_ptr: *mut Engine, out: *mut u64) -> 
 // Keep the concrete SectionMesh type linked for tests and diagnostics.
 #[allow(dead_code)]
 fn _assert_mesh_type(_mesh: &SectionMesh) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mesh_layer_copy_copies_bytes_under_lock_and_reports_size() {
+        // Compile one tiny section through the C ABI, copy its layer bytes out, then destroy
+        // the mesh and verify the copy export reports the mesh as gone instead of crashing.
+        let engine = crate::fcr_engine_create(1, 0);
+        assert!(!engine.is_null());
+        let mut model_ids = vec![0u32; CELLS];
+        let mut fluid_ids = vec![0u32; CELLS];
+        let mut fluid_colors = vec![0u32; CELLS];
+        let mut heights = vec![0u8; CELLS];
+        let solid = vec![0u8; SIDE_CELLS];
+        let light = vec![0u16; SIDE_CELLS];
+        let tints = vec![0u32; TINTS];
+        // Register a one-quad model so the section compiles to a non-empty layer.
+        let positions: [f32; 12] = [
+            0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0,
+        ];
+        let uvs = [0i64; 4];
+        let meta = [1i32, 0, -1, 0, 1];
+        assert_eq!(
+            fcr_model_register(
+                engine,
+                9,
+                1,
+                positions.as_ptr(),
+                uvs.as_ptr(),
+                meta.as_ptr()
+            ),
+            1
+        );
+        model_ids[0] = 9;
+        let mut handle = 0u64;
+        let rc = fcr_section_compile(
+            engine,
+            &mut handle,
+            0,
+            0,
+            0,
+            model_ids.as_ptr(),
+            fluid_ids.as_ptr(),
+            fluid_colors.as_ptr(),
+            heights.as_ptr(),
+            solid.as_ptr(),
+            light.as_ptr(),
+            tints.as_ptr(),
+        );
+        assert_eq!(rc, 1, "section compile must succeed");
+        assert!(handle > 0);
+        fluid_ids.clear();
+        fluid_colors.clear();
+        heights.clear();
+
+        let mut len = 0u32;
+        let mut buf = vec![0u8; 4096];
+        let copied = fcr_mesh_layer_copy(engine, handle, 0, buf.as_mut_ptr(), buf.len() as u32, &mut len);
+        assert_eq!(copied, 160, "one quad packs to 160 bytes");
+        assert_eq!(len, 160);
+        assert!(buf[..160].iter().any(|b| *b != 0), "copied bytes are not blank");
+
+        // Too-small output buffer: reports the required size, copies nothing.
+        let mut small = [0u8; 8];
+        let mut needed = 0u32;
+        assert_eq!(
+            fcr_mesh_layer_copy(engine, handle, 0, small.as_mut_ptr(), small.len() as u32, &mut needed),
+            0
+        );
+        assert_eq!(needed, 160);
+
+        // After destroy the same call must fail cleanly (no dangling read).
+        assert_eq!(fcr_mesh_destroy(engine, handle), 1);
+        assert_eq!(
+            fcr_mesh_layer_copy(engine, handle, 0, buf.as_mut_ptr(), buf.len() as u32, &mut len),
+            0
+        );
+        crate::fcr_engine_destroy(engine);
+    }
+}

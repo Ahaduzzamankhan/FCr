@@ -91,6 +91,7 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle sectionCompile;
     private final MethodHandle meshLayerPtr;
     private final MethodHandle meshLayerLen;
+    private final MethodHandle meshLayerCopy;
     private final MethodHandle meshDestroy;
     private final MethodHandle meshVisibility;
     private final MethodHandle meshQuadCount;
@@ -177,6 +178,7 @@ public final class NativeBindings implements AutoCloseable {
         MethodHandle sectionCompile = null;
         MethodHandle meshLayerPtr = null;
         MethodHandle meshLayerLen = null;
+        MethodHandle meshLayerCopy = null;
         MethodHandle meshDestroy = null;
         MethodHandle meshVisibility = null;
         MethodHandle meshQuadCount = null;
@@ -221,6 +223,9 @@ public final class NativeBindings implements AutoCloseable {
                             ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
             meshLayerLen = optionalHandle(linker, lookup, "fcr_mesh_layer_len",
                     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT));
+            meshLayerCopy = optionalHandle(linker, lookup, "fcr_mesh_layer_copy",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
             meshDestroy = optionalHandle(linker, lookup, "fcr_mesh_destroy",
                     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
             meshVisibility = optionalHandle(linker, lookup, "fcr_mesh_visibility",
@@ -258,6 +263,7 @@ public final class NativeBindings implements AutoCloseable {
         this.sectionCompile = sectionCompile;
         this.meshLayerPtr = meshLayerPtr;
         this.meshLayerLen = meshLayerLen;
+        this.meshLayerCopy = meshLayerCopy;
         this.meshDestroy = meshDestroy;
         this.meshVisibility = meshVisibility;
         this.meshQuadCount = meshQuadCount;
@@ -301,6 +307,7 @@ public final class NativeBindings implements AutoCloseable {
                 && this.schedSetCamera != null && this.schedPoll != null && this.schedSize != null
                 && this.schedClear != null && this.modelRegister != null && this.fluidRegister != null
                 && this.sectionCompile != null && this.meshLayerPtr != null && this.meshLayerLen != null
+                && this.meshLayerCopy != null
                 && this.meshDestroy != null && this.meshVisibility != null && this.meshQuadCount != null
                 && this.rendererBeginFrame != null && this.rendererAttach != null
                 && this.rendererDetach != null && this.rendererGpuCommand != null
@@ -640,28 +647,33 @@ public final class NativeBindings implements AutoCloseable {
         }
     }
 
-    /** Copies one native mesh layer into a Java byte array (used once per GPU upload). */
+    /**
+     * Copies one native mesh layer into a Java byte array (used once per GPU upload). The copy
+     * happens inside Rust while the mesh-store lock is held ({@code fcr_mesh_layer_copy}), so a
+     * compile worker destroying the mesh concurrently can never free the bytes mid-copy. The
+     * older raw-pointer export ({@code fcr_mesh_layer_ptr}) is intentionally not used here: it
+     * returned a pointer after releasing the lock, which was a use-after-free.
+     */
     public byte[] meshLayerBytes(MemorySegment engine, long mesh, int layer) {
         try {
             require(this.meshLayerLen, "fcr_mesh_layer_len");
-            require(this.meshLayerPtr, "fcr_mesh_layer_ptr");
+            require(this.meshLayerCopy, "fcr_mesh_layer_copy");
             int length = (int) this.meshLayerLen.invokeExact(engine, mesh, layer);
             if (length <= 0) {
                 return null;
             }
             try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment buffer = scoped.allocate(length, 1);
                 MemorySegment lenOut = scoped.allocate(4, 4);
-                MemorySegment ptr = (MemorySegment) this.meshLayerPtr.invokeExact(engine, mesh, layer, lenOut);
-                if (ptr == null || ptr.address() == 0L) {
+                int copied = (int) this.meshLayerCopy.invokeExact(engine, mesh, layer, buffer, length, lenOut);
+                if (copied <= 0) {
+                    // Mesh destroyed (or replaced) between the length query and the copy:
+                    // report "no bytes" so the caller marks the GPU resource not-ready
+                    // instead of uploading a dangling buffer.
                     return null;
                 }
-                int size = lenOut.get(ValueLayout.JAVA_INT, 0);
-                if (size <= 0) {
-                    return null;
-                }
-                byte[] bytes = new byte[size];
-                MemorySegment source = MemorySegment.ofAddress(ptr.address()).reinterpret(size);
-                MemorySegment.copy(source, ValueLayout.JAVA_BYTE, 0, bytes, 0, size);
+                byte[] bytes = new byte[copied];
+                MemorySegment.copy(buffer, ValueLayout.JAVA_BYTE, 0, bytes, 0, copied);
                 return bytes;
             }
         } catch (Throwable t) {

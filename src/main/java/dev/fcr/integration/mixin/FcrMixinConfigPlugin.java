@@ -1,10 +1,10 @@
 package dev.fcr.integration.mixin;
 
-import dev.fcr.compatibility.detection.RendererCapabilities;
 import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.compatibility.ownership.OwnershipDecision;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.integration.fabric.FabricBootstrap;
+import dev.fcr.integration.fabric.FabricRendererTakeover;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -45,10 +45,16 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
             return true;
         }
         if (MixinBindings.isSodiumCompat(simple)) {
+            // The compat hook must be present whenever Sodium's core TextureAtlasMixin is
+            // bypassed, which is exactly the state where the generated companion override mod
+            // is loaded. Gating only on FCR ownership left a crash window: if ownership was
+            // refused for any reason after the companion had already disabled Sodium's core
+            // mixins, Sodium's FRAPI cast the vanilla atlas to ExtendedTextureAtlas on the
+            // first moving-block quad and the game crashed with ClassCastException.
             OwnershipDecision ownership = FcrRuntime.ownership();
-            RendererCapabilities capabilities = FcrRuntime.capabilities();
-            return ownership != null && ownership.fcrActive()
-                    && capabilities != null && capabilities.hasMod("sodium");
+            boolean fcrActive = ownership != null && ownership.fcrActive();
+            return (fcrActive || FabricRendererTakeover.companionLoadedNow())
+                    && FabricBootstrap.sodiumFamilyLoaded();
         }
         if (MixinBindings.isPrimaryOnly(simple)) {
             OwnershipDecision ownership = FcrRuntime.ownership();

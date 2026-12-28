@@ -1,12 +1,10 @@
 package dev.fcr.integration.mixin;
 
-import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.compatibility.vanilla.SectionTaskAccess;
 import dev.fcr.integration.renderer.FcrNativeRenderer;
 import dev.fcr.integration.renderer.FcrSectionCompiler;
 import dev.fcr.integration.renderer.FcrSectionMesh;
 import net.minecraft.client.renderer.SectionBufferBuilderPack;
-import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionMesh;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
@@ -52,7 +50,8 @@ public abstract class CompileTaskPrimaryMixin {
         try {
             mesh = FcrSectionCompiler.compile(pos, this.region, () -> ((SectionTaskAccess) this).fcr$isCancelled());
         } catch (Throwable error) {
-            System.err.println("[FCR] native section compile error: " + error);
+            fcr$failOpen("native section compile failed for " + pos, error);
+            return;
         }
         if (((SectionTaskAccess) this).fcr$isCancelled()) {
             if (mesh != null) {
@@ -61,22 +60,52 @@ public abstract class CompileTaskPrimaryMixin {
             cir.setReturnValue(SectionTaskResult.CANCELLED);
             return;
         }
-        SectionMesh newMesh = mesh != null ? mesh : CompiledSectionMesh.EMPTY;
-        SectionRenderAccessor section = (SectionRenderAccessor) (Object) this.this$1;
-        SectionRenderDispatcher dispatcher = section.fcr$dispatcher();
-        ReentrantLock copyLock = ((SectionRenderDispatcherAccessor) (Object) dispatcher).fcr$copyLock();
-        copyLock.lock();
+        if (mesh == null) {
+            // Native compile produced nothing (missing renderer export, cancelled extraction,
+            // failed allocation...). Do not install an empty mesh and do not cancel: let the
+            // vanilla compiler handle this section exactly once.
+            fcr$failOpen("native section compile returned no mesh for " + pos + "; vanilla compiler handles this section", null);
+            return;
+        }
         try {
-            SectionMesh old = section.fcr$setSectionMesh(newMesh);
-            if (mesh != null) {
+            SectionRenderAccessor section = (SectionRenderAccessor) (Object) this.this$1;
+            SectionRenderDispatcher dispatcher = section.fcr$dispatcher();
+            ReentrantLock copyLock = ((SectionRenderDispatcherAccessor) (Object) dispatcher).fcr$copyLock();
+            copyLock.lock();
+            try {
+                SectionMesh old = section.fcr$setSectionMesh(mesh);
                 FcrNativeRenderer.attachMesh(mesh);
+                if (old != null) {
+                    section.fcr$releaseSectionMesh(old);
+                }
+            } finally {
+                copyLock.unlock();
             }
-            if (old != null) {
-                section.fcr$releaseSectionMesh(old);
+        } catch (Throwable error) {
+            // Install failed part-way. Close our mesh (vanilla will replace/release anything
+            // partially installed through its own setSectionMesh path) and fall through to the
+            // vanilla compiler instead of propagating into the chunk-builder worker.
+            try {
+                mesh.close();
+            } catch (Throwable ignored) {
+                // already closed
             }
-        } finally {
-            copyLock.unlock();
+            fcr$failOpen("native section install failed for " + pos, error);
+            return;
         }
         cir.setReturnValue(SectionTaskResult.SUCCESSFUL);
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean FCR_FAIL_OPEN_WARNED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static void fcr$failOpen(String message, Throwable error) {
+        if (FCR_FAIL_OPEN_WARNED.compareAndSet(false, true)) {
+            if (error != null) {
+                dev.fcr.integration.fabric.FcrMod.LOGGER.error("[FCR] primary renderer: " + message, error);
+            } else {
+                dev.fcr.integration.fabric.FcrMod.LOGGER.error("[FCR] primary renderer: " + message);
+            }
+        }
     }
 }

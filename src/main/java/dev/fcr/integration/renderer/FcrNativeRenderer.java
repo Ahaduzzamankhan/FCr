@@ -43,6 +43,21 @@ public final class FcrNativeRenderer {
     private static final NativeBindings.DrawData DRAW = new NativeBindings.DrawData();
     private static boolean warned;
 
+    private static volatile int drawsThisFrame;
+    private static volatile int lastFrameDraws;
+
+    /** Draw calls submitted by the native pass in the previous completed frame (F3 overlay). */
+    public static int lastFrameDraws() {
+        return lastFrameDraws;
+    }
+
+    /** Live native GPU vertex buffers (one per non-empty section layer). */
+    public static int gpuBufferCount() {
+        synchronized (BUFFERS) {
+            return BUFFERS.size();
+        }
+    }
+
     private FcrNativeRenderer() {
     }
 
@@ -53,6 +68,8 @@ public final class FcrNativeRenderer {
     }
 
     public static void beginFrame(CameraRenderState cameraState) {
+        lastFrameDraws = drawsThisFrame;
+        drawsThisFrame = 0;
         if (!primaryActive()) {
             return;
         }
@@ -66,7 +83,7 @@ public final class FcrNativeRenderer {
             }
             flushGpuCommands();
         } catch (Throwable error) {
-            warnOnce("frame begin failed: " + error);
+            warnOnce(error);
         }
     }
 
@@ -78,18 +95,27 @@ public final class FcrNativeRenderer {
         try {
             NativeEngine.rendererAttach(mesh.handle(), mesh.sectionX(), mesh.sectionY(), mesh.sectionZ());
         } catch (Throwable error) {
-            warnOnce("attach failed: " + error);
+            warnOnce(error);
         }
     }
 
-    /** Executes one RenderPearl layer pass for the Rust-selected draw list. */
-    public static void renderLayers(ChunkSectionLayer[] layers, GpuSampler sampler, RenderPass pass,
-                                    GpuTextureView atlasView, GpuTextureView lightmapView,
-                                    ChunkSectionsToRender.ImprovedFogTextures improvedFog,
-                                    boolean wireframe, OitStage oitStage, boolean translucentSort,
-                                    GpuBufferSlice terrainTransformUBO) {
-        if (!primaryActive() || pass == null) {
-            return;
+    /**
+     * Executes one RenderPearl layer pass for the Rust-selected draw list.
+     *
+     * @return {@code true} when the native pass ran and the caller must cancel the vanilla
+     *         {@code renderLayers}; {@code false} on any failure, in which case the caller
+     *         lets the vanilla terrain pass run instead of cancelling it (fail-open: a broken
+     *         native pass must never leave the player staring at unrendered terrain or crash
+     *         the frame - vanilla draws nothing for native meshes, so the worst case is
+     *         missing sections for one frame, not a crash).
+     */
+    public static boolean renderLayers(ChunkSectionLayer[] layers, GpuSampler sampler, RenderPass pass,
+                                       GpuTextureView atlasView, GpuTextureView lightmapView,
+                                       ChunkSectionsToRender.ImprovedFogTextures improvedFog,
+                                       boolean wireframe, OitStage oitStage, boolean translucentSort,
+                                       GpuBufferSlice terrainTransformUBO) {
+        if (!primaryActive() || pass == null || atlasView == null || lightmapView == null || sampler == null) {
+            return false;
         }
         try {
             flushGpuCommands();
@@ -155,6 +181,7 @@ public final class FcrNativeRenderer {
                     infos = java.util.Arrays.copyOf(infos, count);
                 }
                 GpuBufferSlice[] slices = RenderSystem.getDynamicUniforms().writeChunkSections(infos);
+                drawsThisFrame += count;
                 for (int i = 0; i < count; i++) {
                     if (!NativeEngine.rendererDraw(i, DRAW)) {
                         break;
@@ -163,13 +190,18 @@ public final class FcrNativeRenderer {
                     if (vertexBuffer == null || vertexBuffer.isClosed()) {
                         continue;
                     }
-                    pass.setUniform("TerrainVertexBuffer", vertexBuffer);
+                    // Vanilla DrawSeparate binds the whole allocation as a GpuBufferSlice;
+                    // mirror that exactly (the OpenGL backend resolves texel-buffer bindings
+                    // from the slice, and the whole-buffer overload is not what vanilla uses).
+                    pass.setUniform("TerrainVertexBuffer", vertexBuffer.slice());
                     pass.setUniform("ChunkSection", slices[i]);
                     pass.drawIndexed(DRAW.indexCount, 1, 0, 0, 0);
                 }
             }
+            return true;
         } catch (Throwable error) {
-            warnOnce("render failed: " + error);
+            warnOnce(error);
+            return false;
         }
     }
 
@@ -184,7 +216,7 @@ public final class FcrNativeRenderer {
             try {
                 op = NativeEngine.rendererGpuCommand(COMMAND);
             } catch (Throwable error) {
-                warnOnce("gpu command poll failed: " + error);
+                warnOnce(error);
                 return;
             }
             if (op == 0) {
@@ -230,7 +262,7 @@ public final class FcrNativeRenderer {
             }
             return true;
         } catch (Throwable error) {
-            warnOnce("gpu buffer create failed: " + error);
+            warnOnce(error);
             return false;
         }
     }
@@ -282,10 +314,10 @@ public final class FcrNativeRenderer {
         FcrSectionCompiler.resetCaches();
     }
 
-    private static void warnOnce(String message) {
+    private static void warnOnce(Throwable error) {
         if (!warned) {
             warned = true;
-            System.err.println("[FCR] native renderer: " + message);
+            dev.fcr.integration.fabric.FcrMod.LOGGER.error("[FCR] native renderer: primary pass failed; falling back to vanilla terrain rendering for this frame", error);
         }
     }
 }

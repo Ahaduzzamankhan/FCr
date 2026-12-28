@@ -22,4 +22,14 @@ public final class FabricBootstrap {
         FcrRuntime.setTakeoverHandler(FabricRendererTakeover.INSTANCE);
         FcrRuntime.bootstrap(configDir, new FabricModLookup(), logger);
     }
+
+    /** True when Sodium or Embeddium is loaded (checked through Fabric Loader mod ids only). */
+    public static boolean sodiumFamilyLoaded() {
+        try {
+            var loader = FabricLoader.getInstance();
+            return loader.isModLoaded("sodium") || loader.isModLoaded("embeddium");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 }

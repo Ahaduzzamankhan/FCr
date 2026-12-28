@@ -21,6 +21,7 @@
     "CompileTaskProfileMixin",
     "LevelRendererFrameMixin",
     "PauseScreenMixin",
+    "FcrDebugOverlayMixin",
     "SodiumTextureAtlasCompatMixin",
     "CompileTaskPrimaryMixin",
     "ChunkSectionsToRenderPrimaryMixin",

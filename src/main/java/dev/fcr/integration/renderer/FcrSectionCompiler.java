@@ -142,10 +142,14 @@ public final class FcrSectionCompiler {
                         }
                     }
 
-                    int base = cell * 3;
-                    tints[base] = tintColor(blockColors, state, 0, region, cursor);
-                    tints[base + 1] = tintColor(blockColors, state, 1, region, cursor);
-                    tints[base + 2] = tintColor(blockColors, state, 2, region, cursor);
+                    // Tint lookup is per-cell work with three source resolutions; cells without
+                    // any geometry emit no faces, so skip it for air/empty cells entirely.
+                    if (modelIds[cell] != 0 || fluidIds[cell] != 0) {
+                        int base = cell * 3;
+                        tints[base] = tintColor(blockColors, state, 0, region, cursor);
+                        tints[base + 1] = tintColor(blockColors, state, 1, region, cursor);
+                        tints[base + 2] = tintColor(blockColors, state, 2, region, cursor);
+                    }
 
                     if (state.hasBlockEntity()) {
                         BlockEntity blockEntity = region.getBlockEntity(cursor);

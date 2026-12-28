@@ -25,7 +25,7 @@ public final class MixinBindings {
             Map.entry("LevelRendererFrameMixin", OptimizationModule.PROFILING));
 
     /** Mixins that are part of the UI and stay active for engine operation independence. */
-    private static final Set<String> ALWAYS_APPLIED = Set.of("PauseScreenMixin");
+    private static final Set<String> ALWAYS_APPLIED = Set.of("PauseScreenMixin", "FcrDebugOverlayMixin");
 
     /** Sodium compatibility mixins, applied only while FCR owns rendering and Sodium is bypassed. */
     private static final Set<String> SODIUM_COMPAT = Set.of("SodiumTextureAtlasCompatMixin");

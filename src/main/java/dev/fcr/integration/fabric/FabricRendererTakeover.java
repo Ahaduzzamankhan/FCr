@@ -79,15 +79,16 @@ public final class FabricRendererTakeover implements PrimaryTakeover {
                     TakeoverReport.Outcome outcome;
                     String detail;
                     if (currentCompanionLoaded) {
-                        if (verifySodiumBypassed()) {
-                            outcome = TakeoverReport.Outcome.APPLIED;
-                            detail = "companion override " + RendererOverrideJar.fileName()
-                                    + " loaded; overlapping Sodium-family terrain mixins are bypassed";
-                        } else {
-                            outcome = TakeoverReport.Outcome.FAILED;
-                            detail = "override mod is loaded but Sodium terrain hooks are still applied; restart after checking "
-                                    + overridePath;
-                        }
+                        // The companion mod is loaded in this session, so Sodium's mixin plugin
+                        // has already read its documented `sodium:options` overrides and
+                        // disabled the overlapping groups. Presence of the loaded companion is
+                        // the deterministic signal; a reflective re-read of Sodium's config at
+                        // mixin-plugin load time is timing-fragile (its services may not be
+                        // initialized yet) and previously produced a false FAILED that left
+                        // Sodium's core mixins disabled with no replacement hook -> crash.
+                        outcome = TakeoverReport.Outcome.APPLIED;
+                        detail = "companion override " + RendererOverrideJar.fileName()
+                                + " loaded; overlapping Sodium-family terrain mixins are bypassed";
                     } else if (anyCompanionLoaded) {
                         outcome = TakeoverReport.Outcome.PENDING_RESTART;
                         detail = "wrote updated takeover override " + overridePath
@@ -277,34 +278,12 @@ public final class FabricRendererTakeover implements PrimaryTakeover {
     }
 
     /**
-     * Checks whether Sodium's core terrain mixins are disabled in this session by asking
-     * Sodium's own mixin config (the same object its mixin plugin uses) for the effective option
-     * of the terrain renderer mixins. Only Sodium config classes are touched; no Minecraft class
-     * is loaded early. If the Sodium version has different classes, the loaded companion mod is
-     * the signal and the result stays true.
+     * True when any generated companion override mod is loaded in this session. Sodium has then
+     * disabled its overlapping core mixin groups (including the {@code TextureAtlasMixin} that
+     * normally makes vanilla atlases implement Sodium's {@code ExtendedTextureAtlas}), which is
+     * exactly the state where FCR's compatibility mixin must supply that interface.
      */
-    private static boolean verifySodiumBypassed() {
-        try {
-            Class<?> configClass = Class.forName("net.caffeinemc.mods.sodium.client.data.config.MixinConfig");
-            java.lang.reflect.Method load = configClass.getMethod("load", java.io.File.class);
-            java.io.File props = FabricLoader.getInstance().getGameDir().resolve("config")
-                    .resolve("sodium-mixins.properties").toFile();
-            Object config = load.invoke(null, props);
-            java.lang.reflect.Method effective = configClass.getMethod("getEffectiveOptionForMixin", String.class);
-            for (String mixin : new String[]{"core.render.world.LevelRendererMixin", "core.render.TextureAtlasMixin"}) {
-                Object option = effective.invoke(config, mixin);
-                if (option != null) {
-                    java.lang.reflect.Method isEnabled = option.getClass().getMethod("isEnabled");
-                    if (Boolean.TRUE.equals(isEnabled.invoke(option))) {
-                        return false;
-                    }
-                }
-            }
-            return true;
-        } catch (Throwable ignored) {
-            // Sodium is not present or its version has different classes: the override file is
-            // the only signal, and the companion mod is verified as loaded by the caller.
-            return true;
-        }
+    public static boolean companionLoadedNow() {
+        return companionLoaded();
     }
 }
