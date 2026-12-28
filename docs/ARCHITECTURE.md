@@ -33,6 +33,9 @@ Removed Rust modules: `renderer.rs`, `gpu.rs`, `render_pass.rs`, `shaders.rs`,
 
 - `SodiumChunkBuilderMixin` — caps Sodium's worker count to FCR's profile budget and tracks
   scheduled tasks. Does not alter Sodium rendering.
+- `FcrSodiumConfigEntrypoint` — registers the FCR page in Sodium's options GUI through
+  `sodium:config_api_user`, so the page uses Sodium's own style and controls. Sodium is a hard
+  dependency in `fabric.mod.json`.
 - `SodiumDirectionalVisGraphMixin` + `SodiumBitArrayAccessor` — reads Sodium's compact opaque map,
   calls Rust once per rebuilt section, and rebuilds the four Sodium `VisibilitySet` buckets from
   the returned mask. Any mismatch falls back to Sodium's Java resolver.

@@ -19,13 +19,16 @@ Source code: <https://github.com/Ahaduzzamankhan/FCr>
 ## What FCR does not do
 
 - It does not replace Sodium or own terrain shaders, vertex formats, GPU buffers, or draw passes.
+- It does not load without Sodium.
 - It does not use a primary-renderer takeover, companion override jar, or renderer ownership.
 - It does not replace or redesign the vanilla F3 screen.
 
 ## Configuration and GUI
 
-Config is `config/fcr.properties`. Press **F8**, use the pause menu button, run `/fcr gui`, or use
-ModMenu to open the settings screen. Companion toggles include:
+Sodium is a required dependency; FCR does not load without Sodium 0.9.4 or newer. FCR adds an
+**FCR** mod page to Sodium's options screen with Sodium's own widgets, colors and search. Config is
+`config/fcr.properties`. Press **F8**, use the pause menu button, run `/fcr gui`, or use ModMenu to
+open the standalone FCR screen. Companion toggles include:
 
 - `optimization.sodium.directionalVisGraph`
 - `optimization.sodium.workerPacing`

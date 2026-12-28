@@ -17,6 +17,9 @@
     ],
     "modmenu": [
       "dev.fcr.integration.fabric.gui.FcrModMenuApi"
+    ],
+    "sodium:config_api_user": [
+      "dev.fcr.integration.fabric.gui.FcrSodiumConfigEntrypoint"
     ]
   },
   "mixins": [
@@ -28,10 +31,10 @@
     "fabricloader": ">=0.20.1",
     "minecraft": "~26.4.1",
     "java": ">=25",
-    "fabric-api": "*"
+    "fabric-api": "*",
+    "sodium": ">=0.9.4"
   },
   "suggests": {
-    "sodium": ">=0.9.4",
     "lithium": "*",
     "modmenu": "*",
     "sodium-extra": "*",
