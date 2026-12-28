@@ -16,6 +16,7 @@
     "SodiumDirectionalVisGraphMixin",
     "SodiumSortingTaskMixin",
     "SodiumBitArrayAccessor",
+    "VisibilitySetAccessor",
     "SodiumTextureAtlasCompatMixin"
   ],
   "injectors": {

@@ -29,9 +29,9 @@ public final class NativeEngine {
     private static Status status = Status.NOT_INITIALIZED;
     private static String detail = "not initialised";
     private static String platformId = "";
-    private static NativeBindings bindings;
-    private static MemorySegment engine = MemorySegment.NULL;
-    private static boolean available;
+    private static volatile NativeBindings bindings;
+    private static volatile MemorySegment engine = MemorySegment.NULL;
+    private static volatile boolean available;
     private static int abiVersion;
     private static int configuredThreads = 1;
     private static int configuredProfile;
@@ -196,17 +196,21 @@ public final class NativeEngine {
         return javaScratch.resolve(opaqueWords, openCells);
     }
 
+    /**
+     * Lock-free visibility call for Sodium worker threads. The Rust engine is thread-safe and
+     * uses per-thread scratch buffers, so concurrent section resolves must not serialize here.
+     */
     public static long resolveNativeOnly(long[] opaqueWords, int openCells) {
-        synchronized (LOCK) {
-            if (!available || bindings == null) {
-                return -1L;
-            }
-            try {
-                return bindings.visibilityOne(engine, opaqueWords, openCells);
-            } catch (Throwable error) {
-                unavailable("native visibility call failed: " + error);
-                return -1L;
-            }
+        NativeBindings current = bindings;
+        MemorySegment handle = engine;
+        if (!available || current == null || handle.address() == 0L) {
+            return -1L;
+        }
+        try {
+            return current.visibilityOne(handle, opaqueWords, openCells);
+        } catch (Throwable error) {
+            unavailable("native visibility call failed: " + error);
+            return -1L;
         }
     }
 

@@ -6,7 +6,6 @@ import dev.fcr.integration.fabric.FcrBridge;
 import net.caffeinemc.mods.sodium.client.render.chunk.occlusion.DirectionalVisGraph;
 import net.caffeinemc.mods.sodium.client.util.collections.BitArray;
 import net.minecraft.client.renderer.chunk.VisibilitySet;
-import net.minecraft.core.Direction;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -43,6 +42,19 @@ public abstract class SodiumDirectionalVisGraphMixin {
             if (words == null || words.length < 64) {
                 return;
             }
+            // Match Sodium's two fast paths without crossing into native code.
+            if (this.filled >= 4096) {
+                VisibilitySet none = new VisibilitySet();
+                none.setAll(false);
+                cir.setReturnValue(new VisibilitySet[] { none });
+                return;
+            }
+            if (this.filled < 256) {
+                VisibilitySet all = new VisibilitySet();
+                all.setAll(true);
+                cir.setReturnValue(new VisibilitySet[] { all });
+                return;
+            }
             int openCells = Math.max(0, 4096 - this.filled);
             long mask = NativeEngine.resolveNativeOnly(words, openCells);
             if (mask < 0L) {
@@ -54,12 +66,12 @@ public abstract class SodiumDirectionalVisGraphMixin {
             VisibilitySet[] result = new VisibilitySet[4];
             for (int bucket = 0; bucket < result.length; bucket++) {
                 VisibilitySet set = new VisibilitySet();
-                for (int from = 0; from < 6; from++) {
-                    for (int to = 0; to < 6; to++) {
-                        if ((mask & (1L << (from + to * 6))) != 0L) {
-                            set.set(Direction.from3DDataValue(from), Direction.from3DDataValue(to), true);
-                        }
-                    }
+                java.util.BitSet bits = ((VisibilitySetAccessor) set).fcr$data();
+                bits.clear();
+                long remaining = mask & 0xFFFFFFFFFL;
+                while (remaining != 0L) {
+                    bits.set(Long.numberOfTrailingZeros(remaining));
+                    remaining &= remaining - 1L;
                 }
                 result[bucket] = set;
             }

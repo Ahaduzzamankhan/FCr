@@ -195,6 +195,9 @@ impl Scratch {
                     }
                 }
             }
+            if pair_mask == ALL_PAIRS {
+                return ALL_PAIRS;
+            }
         }
         pair_mask
     }
