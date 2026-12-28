@@ -458,7 +458,7 @@ public final class FcrNativeRenderer {
                 }
             }
             if (lightmapView instanceof com.mojang.renderpearl.backend.opengl.GlTextureView glLm) {
-                int lmId = glLm.texture().glId();
+                int lmId = glLm.glId();
                 int prevTex = org.lwjgl.opengl.GL33C.glGetInteger(org.lwjgl.opengl.GL33C.GL_TEXTURE_BINDING_2D);
                 org.lwjgl.opengl.GL33C.glBindTexture(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, lmId);
                 int w = org.lwjgl.opengl.GL33C.glGetTexLevelParameteri(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL33C.GL_TEXTURE_WIDTH);
@@ -480,7 +480,7 @@ public final class FcrNativeRenderer {
                         String.format("%08X", p015), String.format("%08X", p1515));
             }
             if (atlasView instanceof com.mojang.renderpearl.backend.opengl.GlTextureView glAt) {
-                int atId = glAt.texture().glId();
+                int atId = glAt.glId();
                 int prevTex = org.lwjgl.opengl.GL33C.glGetInteger(org.lwjgl.opengl.GL33C.GL_TEXTURE_BINDING_2D);
                 org.lwjgl.opengl.GL33C.glBindTexture(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, atId);
                 int w = org.lwjgl.opengl.GL33C.glGetTexLevelParameteri(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL33C.GL_TEXTURE_WIDTH);
