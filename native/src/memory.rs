@@ -1,12 +1,7 @@
-//! CPU-side native mesh memory accounting. Rust owns every section mesh byte buffer; this module
-//! reports the memory held by the resident store for diagnostics and reuse decisions.
+//! CPU-side native memory accounting kept for compatibility with the companion engine.
+//! The standalone mesh store was removed; this module now only reports fixed scratch sizes.
 
-use crate::section::SectionMesh;
-
-pub fn mesh_bytes(mesh: &SectionMesh) -> u64 {
-    mesh.bytes() as u64
-}
-
-pub fn mesh_meta_bytes(mesh: &SectionMesh) -> u64 {
-    (std::mem::size_of::<SectionMesh>() + mesh.layers.len() * std::mem::size_of::<Vec<u8>>()) as u64
+pub fn scratch_bytes(max_workers: u64) -> u64 {
+    let per_worker = (crate::OPAQUE_WORDS * 8 + crate::CELLS * 2) as u64;
+    per_worker * (max_workers + 1)
 }

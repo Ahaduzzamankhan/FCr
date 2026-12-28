@@ -1,36 +1,30 @@
-//! FCR native chunk engine and GPU terrain renderer.
+//! FCR native companion engine.
 //!
 //! Pure Rust standard library, C ABI, no JNI types. Java calls these functions through the
 //! Foreign Function & Memory API (`java.lang.foreign`) with plain primitive arrays. No Java
 //! object is moved into Rust: callers pass primitive buffers only.
 //!
-//! Rust owns the chunk scheduler, model/mesh storage, section mesher (face culling, AO, smooth
-//! lighting, packing), visibility/frustum culling, resident draw selection and GPU resource
-//! lifecycle commands. Java is the thin Minecraft/Fabric bridge and RenderPearl call executor.
+//! This crate is a CPU batch layer beside Sodium. It contains the 4096-cell visibility BFS,
+//! task scheduler/pacing, section pre-filter, frustum/distance math, and translucent quad
+//! index sorting. It intentionally owns no renderer, shader, mesh, or GPU state.
 
 pub mod api;
 pub mod chunk;
 pub mod frame;
 pub mod frustum;
-pub mod gpu;
 pub mod memory;
-pub mod mesh;
-pub mod region_arena;
-pub mod render_pass;
-pub mod renderer;
 pub mod scheduler;
 pub mod section;
-pub mod shaders;
 pub mod visibility;
 pub mod worker;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 pub const GRID: usize = 16;
 pub const CELLS: usize = GRID * GRID * GRID;
 pub const FACINGS: usize = 6;
@@ -417,11 +411,7 @@ pub struct Engine {
     completed_batches: AtomicU64,
     last_active_workers: AtomicU32,
     last_error: Mutex<String>,
-    pub(crate) models: RwLock<mesh::ModelStore>,
-    pub(crate) meshes: Mutex<HashMap<u64, Arc<section::SectionMesh>>>,
-    pub(crate) next_mesh: AtomicU64,
     pub(crate) scheduler: Mutex<scheduler::Scheduler>,
-    pub(crate) renderer: Mutex<renderer::Renderer>,
 }
 
 impl Engine {
@@ -443,11 +433,7 @@ impl Engine {
             completed_batches: AtomicU64::new(0),
             last_active_workers: AtomicU32::new(1),
             last_error: Mutex::new(String::new()),
-            models: RwLock::new(mesh::ModelStore::default()),
-            meshes: Mutex::new(HashMap::new()),
-            next_mesh: AtomicU64::new(1),
             scheduler: Mutex::new(scheduler::Scheduler::new(4, 32.0)),
-            renderer: Mutex::new(renderer::Renderer::default()),
         }
     }
 
@@ -472,14 +458,7 @@ impl Engine {
     }
 
     fn native_bytes(&self) -> u64 {
-        let per_worker = (OPAQUE_WORDS * 8 + CELLS * 2) as u64;
-        let base = per_worker * (self.max_workers as u64 + 1);
-        let mesh_bytes: u64 = self
-            .meshes
-            .lock()
-            .map(|map| map.values().map(|m| memory::mesh_bytes(m) + memory::mesh_meta_bytes(m)).sum())
-            .unwrap_or(0);
-        base + mesh_bytes
+        memory::scratch_bytes(self.max_workers as u64)
     }
 }
 
