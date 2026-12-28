@@ -5,38 +5,25 @@ import dev.fcr.core.optimization.OptimizationModule;
 import java.util.Map;
 import java.util.Set;
 
-/** Maps each mixin class to the module that owns it. The mixin config plugin uses this table. */
+/** Maps each remaining mixin class to the module that owns it. */
 public final class MixinBindings {
     private static final Map<String, OptimizationModule> BINDINGS = Map.ofEntries(
-            Map.entry("SectionTaskDynamicQueueMixin", OptimizationModule.SCHEDULER_QUEUE),
-            Map.entry("SectionTaskAccessMixin", OptimizationModule.SCHEDULER_QUEUE),
-            Map.entry("CompileTaskSpinMixin", OptimizationModule.SPIN_BACKOFF),
-            Map.entry("ResortTaskSpinMixin", OptimizationModule.SPIN_BACKOFF),
-            Map.entry("SectionOcclusionGraphFrustumMixin", OptimizationModule.FRUSTUM_REUSE),
-            Map.entry("LevelExtractorFrustumMixin", OptimizationModule.FRUSTUM_REUSE),
+            Map.entry("SodiumChunkBuilderMixin", OptimizationModule.SODIUM_WORKER_PACING),
+            Map.entry("SodiumRedstoneCoalescerMixin", OptimizationModule.SODIUM_REDSTONE_COALESCING),
+            Map.entry("SodiumDirectionalVisGraphMixin", OptimizationModule.SODIUM_DIRECTIONAL_VISGRAPH),
+            Map.entry("SodiumSortingTaskMixin", OptimizationModule.SODIUM_TRANSLUCENT_SORTING),
             Map.entry("FrustumVisibilityMixin", OptimizationModule.FRUSTUM_REUSE),
-            Map.entry("VisGraphMixin", OptimizationModule.VISGRAPH_FAST),
-            Map.entry("VisibilitySetMixin", OptimizationModule.VISGRAPH_FAST),
-            Map.entry("CompiledSectionMeshMixin", OptimizationModule.MESH_FAST_LOOKUP),
-            Map.entry("LevelRendererLayerArrayMixin", OptimizationModule.LAYER_ARRAY_CACHE),
             Map.entry("SectionCopySnapshotMixin", OptimizationModule.BLOCK_ENTITY_SNAPSHOT),
             Map.entry("RenderRegionCacheEpochMixin", OptimizationModule.BLOCK_ENTITY_SNAPSHOT),
-            Map.entry("CompileTaskProfileMixin", OptimizationModule.PROFILING),
-            Map.entry("LevelRendererFrameMixin", OptimizationModule.PROFILING));
+            Map.entry("CompileTaskProfileMixin", OptimizationModule.PROFILING));
 
-    /** Mixins that are part of the UI and stay active for engine operation independence. */
+    /** UI mixins that stay active independently of optimization modules. */
     private static final Set<String> ALWAYS_APPLIED = Set.of("PauseScreenMixin", "FcrDebugOverlayMixin");
 
-    /** Sodium compatibility mixins, applied only while FCR owns rendering and Sodium is bypassed. */
-    private static final Set<String> SODIUM_COMPAT = Set.of("SodiumTextureAtlasCompatMixin");
-
-    /** Sodium pacing/telemetry mixins, applied only when Sodium is loaded and owns terrain rendering. */
-    private static final Set<String> SODIUM_COOP = Set.of("SodiumChunkBuilderMixin");
-
-    /** Primary-renderer integration mixins, applied only while FCR owns the primary renderer. */
-    private static final Set<String> PRIMARY_ONLY = Set.of(
-            "CompileTaskPrimaryMixin", "ChunkSectionsToRenderPrimaryMixin", "SectionRenderAccessor",
-            "SectionRenderDispatcherAccessor");
+    /** Sodium hooks: applied only when the Sodium family is loaded and the module is active. */
+    private static final Set<String> SODIUM_COMPANION = Set.of(
+            "SodiumChunkBuilderMixin", "SodiumRedstoneCoalescerMixin",
+            "SodiumDirectionalVisGraphMixin", "SodiumSortingTaskMixin");
 
     private MixinBindings() {
     }
@@ -45,16 +32,8 @@ public final class MixinBindings {
         return ALWAYS_APPLIED.contains(mixinSimpleName);
     }
 
-    public static boolean isSodiumCompat(String mixinSimpleName) {
-        return SODIUM_COMPAT.contains(mixinSimpleName);
-    }
-
-    public static boolean isSodiumCoop(String mixinSimpleName) {
-        return SODIUM_COOP.contains(mixinSimpleName);
-    }
-
-    public static boolean isPrimaryOnly(String mixinSimpleName) {
-        return PRIMARY_ONLY.contains(mixinSimpleName);
+    public static boolean isSodiumCompanion(String mixinSimpleName) {
+        return SODIUM_COMPANION.contains(mixinSimpleName);
     }
 
     public static OptimizationModule moduleFor(String mixinSimpleName) {

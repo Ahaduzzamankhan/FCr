@@ -77,6 +77,38 @@ public enum OptimizationModule {
             true,
             "Collects frame, GC, latency and FCR counters for /fcr stats, the GUI and benchmark CSV files.",
             List.of(),
+            Set.of()),
+    SODIUM_DIRECTIONAL_VISGRAPH(
+            "optimization.sodium.directionalVisGraph",
+            "Sodium occlusion offload",
+            Category.VISIBILITY,
+            true,
+            "Sends Sodium's DirectionalVisGraph opaque bitset to the Rust BFS and returns the 6x6 face mask.",
+            List.of(),
+            Set.of()),
+    SODIUM_WORKER_PACING(
+            "optimization.sodium.workerPacing",
+            "Sodium worker pacing",
+            Category.SCHEDULER,
+            true,
+            "Caps Sodium's chunk-builder workers to FCR's profile budget and tracks rebuild pacing.",
+            List.of(),
+            Set.of()),
+    SODIUM_REDSTONE_COALESCING(
+            "optimization.sodium.redstoneCoalescing",
+            "Sodium rebuild coalescing",
+            Category.SCHEDULER,
+            true,
+            "Coalesces rapid repeated dirty-section rebuild marks from redstone bursts.",
+            List.of(),
+            Set.of()),
+    SODIUM_TRANSLUCENT_SORTING(
+            "optimization.sodium.translucentSorting",
+            "Sodium translucent sorting",
+            Category.CHUNK_RENDERING,
+            true,
+            "Uses the Rust contiguous index sorter for large translucent batches beside Sodium.",
+            List.of(),
             Set.of());
 
     public enum Category {
@@ -135,16 +167,4 @@ public enum OptimizationModule {
         return this.conflictingCapabilities;
     }
 
-    /**
-     * True for modules that implement an FCr-owned rendering capability. All of them must be
-     * enabled before FCr may take primary-renderer ownership; a partial takeover is not allowed.
-     * Profiling and the upload-wait backoff do not own a rendered result and are not required.
-     */
-    public boolean primaryRendererRequired() {
-        return switch (this) {
-            case SCHEDULER_QUEUE, FRUSTUM_REUSE, VISGRAPH_FAST, MESH_FAST_LOOKUP, LAYER_ARRAY_CACHE,
-                 BLOCK_ENTITY_SNAPSHOT -> true;
-            default -> false;
-        };
-    }
 }

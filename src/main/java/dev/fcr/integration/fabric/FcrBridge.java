@@ -145,18 +145,6 @@ public final class FcrBridge {
         return javaScratch.resolve(opaqueWords, openCells);
     }
 
-    /** Frame boundary start from the level renderer. Counts frames owned by FCr when primary. */
-    public static void onFrameRenderBegin() {
-        try {
-            dev.fcr.compatibility.ownership.OwnershipDecision ownership = FcrRuntime.ownership();
-            if (ownership != null && ownership.fcrActive()) {
-                FcrRuntime.counters().increment(Counter.PRIMARY_FRAMES);
-            }
-        } catch (Throwable ignored) {
-            // instrumentation must never affect rendering
-        }
-    }
-
     /** Frame boundary from the level renderer. Feeds FPS/1% low stats and the benchmark recorder. */
     public static void onFrameRendered() {
         if (!FcrRuntime.active(OptimizationModule.PROFILING)) {
@@ -273,37 +261,15 @@ public final class FcrBridge {
     }
 
     /**
-     * Lines for the F3 debug overlay (appended under the vanilla left debug column by
-     * {@code FcrDebugOverlayMixin}; vanilla debug text is never replaced or hidden). Shows
-     * whether the native primary renderer is actually active — not just the toggle — why not
-     * when it refused ownership, native engine state, and chunk-render counters.
+     * Minimal optional lines for the F3 debug overlay. Vanilla F3 text is never replaced or hidden.
      */
     public static java.util.List<String> debugOverlayLines() {
         java.util.List<String> lines = new java.util.ArrayList<>();
-        var ownership = FcrRuntime.ownership();
-        boolean active = ownership != null && ownership.fcrActive() && NativeEngine.supportsRenderer();
-        boolean toggleOn = FcrRuntime.config().primaryRenderer();
-        if (active) {
-            lines.add("FCR primary: ON (native ABI " + NativeEngine.abiVersion() + ")");
-        } else if (toggleOn) {
-            lines.add("FCR primary: OFF (refused)");
-            String detail = ownership == null ? "" : ownership.detail();
-            int cut = detail.indexOf("keeps ownership.");
-            String reason = cut >= 0 && cut + 16 < detail.length() ? detail.substring(cut + 16).trim() : detail;
-            if (!reason.isEmpty()) {
-                lines.add("FCR off reason: " + reason);
-            }
-        } else {
-            lines.add("FCR primary: OFF (toggle OFF)");
-        }
         lines.add(NativeEngine.loaded()
-                ? "FCR engine: Rust ABI " + NativeEngine.abiVersion() + ", workers "
+                ? "FCR companion: Rust ABI " + NativeEngine.abiVersion() + ", workers "
                         + NativeEngine.activeWorkers() + "/" + NativeEngine.maxWorkers()
-                : "FCR engine: Java fallback");
-        if (active) {
-            lines.add("FCR draws/frame: " + dev.fcr.integration.renderer.FcrNativeRenderer.lastFrameDraws()
-                    + ", GPU buffers: " + dev.fcr.integration.renderer.FcrNativeRenderer.gpuBufferCount());
-        }
+                        + (NativeEngine.supportsTranslucentSort() ? ", sort" : "")
+                : "FCR companion: Java fallback");
         long compiles = FcrRuntime.counters().get(Counter.COMPILE_TASKS);
         double avgMs = compiles > 0
                 ? FcrRuntime.counters().get(Counter.COMPILE_NANOS) / (double) compiles / 1_000_000.0 : 0.0;

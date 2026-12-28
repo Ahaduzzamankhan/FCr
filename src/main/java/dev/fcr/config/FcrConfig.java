@@ -26,8 +26,11 @@ public final class FcrConfig {
     private static final List<String> COMMENTS = new ArrayList<>();
 
     static {
-        add("renderer.primary", "false", "Use FCr as the primary renderer (ON/OFF). Default OFF. Requires a Minecraft restart; falls back if takeover is not possible.");
         add("optimization.scheduler.queue", "true", "Replace the linear chunk task scan with a binary heap queue.");
+        add("optimization.sodium.directionalVisGraph", "true", "Offload Sodium 0.9.4 DirectionalVisGraph occlusion BFS to the Rust batch kernel.");
+        add("optimization.sodium.workerPacing", "true", "Apply FCR's adaptive chunk-builder worker cap and rebuild pacing beside Sodium.");
+        add("optimization.sodium.redstoneCoalescing", "true", "Coalesce rapid repeated dirty-section rebuild marks from redstone bursts.");
+        add("optimization.sodium.translucentSorting", "true", "Use the Rust contiguous translucent quad-index sort for large batches beside Sodium.");
         add("optimization.scheduler.spinBackoff", "true", "Park briefly in the terrain upload retry loop instead of burning CPU.");
         add("optimization.visibility.frustumReuse", "true", "Reuse the offset cull frustum instead of allocating one per frame.");
         add("optimization.visibility.visgraphFast", "true", "Resolve section face visibility with a primitive bitmask flood fill.");
@@ -112,11 +115,6 @@ public final class FcrConfig {
 
     public Path path() {
         return this.path;
-    }
-
-    /** True when the user selected FCr as the primary renderer. Defaults to false. */
-    public boolean primaryRenderer() {
-        return this.getBoolean("renderer.primary", false);
     }
 
     public boolean moduleEnabled(OptimizationModule module) {

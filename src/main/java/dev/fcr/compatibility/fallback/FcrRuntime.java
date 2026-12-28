@@ -4,12 +4,7 @@ import dev.fcr.compatibility.detection.ModLookup;
 import dev.fcr.compatibility.detection.RendererCapabilities;
 import dev.fcr.compatibility.detection.RendererDetector;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
-import dev.fcr.compatibility.ownership.OwnershipDecision;
-import dev.fcr.compatibility.ownership.PrimaryTakeover;
-import dev.fcr.compatibility.ownership.RendererOwnership;
-import dev.fcr.compatibility.ownership.TakeoverReport;
 import dev.fcr.config.FcrConfig;
-import dev.fcr.integration.renderer.FcrNativeRenderer;
 import dev.fcr.core.optimization.ModuleState;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.core.profiling.BenchmarkRecorder;
@@ -39,24 +34,13 @@ public final class FcrRuntime {
 
     private static volatile FcrConfig config;
     private static volatile RendererCapabilities capabilities;
-    private static volatile RendererCapabilities effectiveCapabilities;
     private static volatile ModuleRegistry registry;
     private static volatile Path configDir;
-    private static volatile OwnershipDecision ownership;
-    private static volatile String pendingRestartReason;
-    private static volatile PrimaryTakeover takeover = PrimaryTakeover.none();
 
     private FcrRuntime() {
     }
 
-    /** Installs the platform takeover hook. Must be called before {@link #bootstrap}. */
-    public static void setTakeoverHandler(PrimaryTakeover handler) {
-        if (handler != null) {
-            takeover = handler;
-        }
-    }
-
-    /** Loads config, detects mods, resolves renderer ownership, computes module states and starts the native engine. */
+    /** Loads config, detects mods, computes module states and starts the native engine. */
     public static synchronized void bootstrap(Path configDirectory, ModLookup lookup, Consumer<String> logger) {
         if (registry != null) {
             return;
@@ -65,21 +49,8 @@ public final class FcrRuntime {
         FcrConfig loadedConfig = FcrConfig.load(file);
         RendererCapabilities detected = RendererDetector.detect(lookup);
 
-        // Renderer ownership is resolved once, before any mixin or module decision. The takeover
-        // hook prepares or verifies the bypass of competing renderers and never throws.
-        List<TakeoverReport> takeoverReports = List.of();
-        try {
-            takeoverReports = takeover.prepare(loadedConfig.primaryRenderer(), detected, configDirectory, logger);
-        } catch (Throwable error) {
-            loggerNoThrow(logger, "[FCR] renderer takeover hook failed: " + error);
-        }
         startNative(configDirectory, loadedConfig, logger);
-        OwnershipDecision decision = RendererOwnership.decide(loadedConfig.primaryRenderer(), detected,
-                loadedConfig::moduleEnabled, takeoverReports, NativeEngine.supportsRenderer());
-        RendererCapabilities effective = decision.fcrActive()
-                ? detected.withFcrOwnership(RendererOwnership.FCR_ID)
-                : detected;
-        ModuleRegistry registry = ModuleRegistry.compute(loadedConfig::moduleEnabled, effective,
+        ModuleRegistry registry = ModuleRegistry.compute(loadedConfig::moduleEnabled, detected,
                 loadedConfig.respectOtherRenderers(), loadedConfig.safeFallback(), logger);
         if (file != null) {
             loadedConfig.save();
@@ -87,16 +58,9 @@ public final class FcrRuntime {
         configDir = configDirectory;
         config = loadedConfig;
         capabilities = detected;
-        effectiveCapabilities = effective;
-        ownership = decision;
         FcrRuntime.registry = registry;
         if (logger != null) {
             logger.accept("[FCR] " + detected.describe());
-            logger.accept("[FCR] renderer ownership: " + decision.describe());
-            logger.accept("[FCR] " + decision.detail());
-            for (String note : decision.notes()) {
-                logger.accept("[FCR] takeover: " + note);
-            }
             for (String error : detected.adapterErrors()) {
                 logger.accept("[FCR] adapter probe failed (other adapters unaffected): " + error);
             }
@@ -142,25 +106,6 @@ public final class FcrRuntime {
 
     public static RendererCapabilities capabilities() {
         return capabilities;
-    }
-
-    /** Capabilities after ownership resolution (FCr owns primary capabilities when active). */
-    public static RendererCapabilities effectiveCapabilities() {
-        return effectiveCapabilities;
-    }
-
-    /** The startup ownership decision; null before bootstrap. */
-    public static OwnershipDecision ownership() {
-        return ownership;
-    }
-
-    /** Marks that a renderer-ownership config change needs a restart to take effect. */
-    public static void markRestartRequired(String reason) {
-        pendingRestartReason = reason;
-    }
-
-    public static String pendingRestartReason() {
-        return pendingRestartReason;
     }
 
     public static ModuleRegistry registry() {
@@ -215,11 +160,6 @@ public final class FcrRuntime {
 
     /** Re-applies native settings from the current config (used after the GUI changes them). */
     public static synchronized void reloadNative(Consumer<String> logger) {
-        if (FcrNativeRenderer.primaryActive()) {
-            markRestartRequired("Native settings changed while the Rust primary renderer is active; restart Minecraft to apply them.");
-            loggerNoThrow(logger, "[FCR] native settings need a restart while the Rust primary renderer is active");
-            return;
-        }
         FcrConfig current = config();
         try {
             NativeEngine.reconfigure(configDir, current.nativeEnabled(),
@@ -235,11 +175,6 @@ public final class FcrRuntime {
     public static synchronized void releaseWorldResources() {
         FcrConfig current = config();
         try {
-            FcrNativeRenderer.shutdown();
-        } catch (Throwable ignored) {
-            // renderer already released
-        }
-        try {
             NativeEngine.onWorldChanged(configDir, current.nativeEnabled(),
                     current.effectiveNativeThreads(Runtime.getRuntime().availableProcessors()),
                     current.profile().nativeCode(), current.effectiveNativeBatchSize());
@@ -251,11 +186,6 @@ public final class FcrRuntime {
     }
 
     public static synchronized void shutdown() {
-        try {
-            FcrNativeRenderer.shutdown();
-        } catch (Throwable ignored) {
-            // renderer already released
-        }
         try {
             NativeEngine.shutdown();
         } catch (Throwable ignored) {
