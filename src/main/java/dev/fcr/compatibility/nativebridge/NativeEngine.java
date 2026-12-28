@@ -639,7 +639,7 @@ public final class NativeEngine {
      * indices, or -1 when the native sorter is unavailable (caller keeps Sodium's Java sorter).
      */
     public static int sortTranslucentQuads(float[] keys, int[] indices, int count) {
-        if (!available || abiVersion < 4 || bindings == null || count < 16) {
+        if (!available || abiVersion < 4 || bindings == null || count <= 0) {
             return -1;
         }
         try {

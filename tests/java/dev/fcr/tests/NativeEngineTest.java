@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -132,7 +133,7 @@ class NativeEngineTest {
         }
 
         if (NativeEngine.abiVersion() >= 3) {
-            assertTrue(NativeEngine.supportsRenderer(), NativeEngine.detail());
+            assertTrue(NativeEngine.supportsPacing(), NativeEngine.detail());
 
             // Native chunk scheduler: deduplication, priority order, camera and clear.
             NativeEngine.schedConfigure(2, 32.0);
@@ -147,50 +148,13 @@ class NativeEngineTest {
             assertEquals(1, NativeEngine.schedAdd(13L, 0, 0, 0, true));
             assertEquals(1, NativeEngine.schedClear());
 
-            // Native mesher and renderer: model register -> compile -> mesh storage -> GPU
-            // command lifecycle -> draw list. This validates the ABI 3 FFM signatures and layout.
-            float[] positions = {0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0};
-            long[] uvs = new long[4];
-            int[] meta = {1, 0, -1, 0, 1};
-            assertEquals(1, NativeEngine.modelRegister(9, positions, uvs, meta));
-            int[] modelIds = new int[4096];
-            modelIds[0] = 9;
-            int[] fluidIds = new int[4096];
-            int[] fluidColors = new int[4096];
-            byte[] heights = new byte[4096];
-            byte[] solid = new byte[18 * 18 * 18];
-            short[] light = new short[18 * 18 * 18];
-            int[] tints = new int[4096 * 3];
-            java.util.Arrays.fill(tints, 0xFFFFFFFF);
-            long mesh = NativeEngine.compileSection(0, 0, 0, modelIds, fluidIds, fluidColors,
-                    heights, solid, light, tints);
-            assertTrue(mesh > 0L, "native section compile returns a mesh handle");
-            assertEquals(1, NativeEngine.meshQuadCount(mesh, 0));
-            byte[] layerBytes = NativeEngine.meshLayerBytes(mesh, 0);
-            assertEquals(32 + 128, layerBytes.length);
-            assertTrue(NativeEngine.meshVisibility(mesh) != 0L);
-
-            float[] identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-            assertEquals(1, NativeEngine.rendererBeginFrame(identity, 0.0, 0.0, 0.0));
-            assertEquals(1, NativeEngine.rendererAttach(mesh, 0, 0, 0));
-            long[] command = new long[5];
-            assertEquals(1, NativeEngine.rendererGpuCommand(command));
-            assertEquals(1L, command[0]);
-            assertEquals(mesh, command[3]);
-            assertEquals(32 + 128, (int) command[4]);
-            assertEquals(0, NativeEngine.rendererBuildLayer(0), "draw waits for GPU readiness");
-            assertEquals(1, NativeEngine.rendererGpuReady(command[2], true));
-            assertEquals(1, NativeEngine.rendererBuildLayer(0));
-            NativeBindings.DrawData draw = new NativeBindings.DrawData();
-            assertTrue(NativeEngine.rendererDraw(0, draw));
-            assertEquals(6, draw.indexCount);
-            assertEquals(1, draw.quadCount);
-            assertEquals(2, draw.bakedBufferOffset);
-            assertEquals(0, draw.bufferStartOffset);
-            assertEquals(1, NativeEngine.rendererShutdown());
-            assertEquals(2, NativeEngine.rendererGpuCommand(command));
-            assertEquals(2L, command[0]);
-            assertEquals(1, NativeEngine.meshDestroy(mesh));
+            // Direct ABI 4 translucent sorter: far-to-near contiguous index order.
+            if (NativeEngine.supportsTranslucentSort()) {
+                float[] sortKeys = {1.0f, 9.0f, 4.0f, 16.0f, 0.5f, 2.0f};
+                int[] order = {0, 1, 2, 3, 4, 5};
+                assertEquals(6, NativeEngine.sortTranslucentQuads(sortKeys, order, 6));
+                assertArrayEquals(new int[]{3, 1, 2, 5, 0, 4}, order);
+            }
         }
 
         NativeEngine.setProfile(2);

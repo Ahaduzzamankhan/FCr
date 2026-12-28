@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "fcr",
   "version": "${version}",
-  "name": "FCR - Fast Chunk Renderer",
-  "description": "Rust-powered primary renderer for Minecraft 26.4.1 (default OFF, restart to apply): owns chunk scheduling, visibility, section processing and mesh lookup, with a native Rust visibility engine, Java fallback, explicit Sodium/Embeddium takeover and an in-game settings GUI.",
+  "name": "FCR - Fast Chunk Renderer Companion",
+  "description": "Rust-powered chunk-preparation companion for Sodium 0.9.4 on Minecraft 26.4.1. Sodium remains the sole renderer; FCR accelerates visibility BFS, rebuild pacing, update coalescing and translucent sorting with a Java fallback and an in-game settings GUI.",
   "authors": [
     "FCR"
   ],
@@ -31,15 +31,10 @@
     "fabric-api": "*"
   },
   "suggests": {
-    "sodium": "*",
+    "sodium": ">=0.9.4",
     "lithium": "*",
     "modmenu": "*",
     "sodium-extra": "*",
-    "iris": "*",
-    "embeddium": "*",
-    "c2me": "*",
-    "immediatelyfast": "*",
-    "vulkanmod": "*",
-    "canvas": "*"
+    "iris": "*"
   }
 }

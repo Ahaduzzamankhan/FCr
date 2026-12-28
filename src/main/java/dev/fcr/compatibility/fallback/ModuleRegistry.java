@@ -2,7 +2,6 @@ package dev.fcr.compatibility.fallback;
 
 import dev.fcr.compatibility.detection.RendererCapabilities;
 import dev.fcr.compatibility.detection.RendererDetector;
-import dev.fcr.compatibility.ownership.RendererOwnership;
 import dev.fcr.compatibility.renderers.RendererCapability;
 import dev.fcr.compatibility.renderers.VanillaRendererIntegration;
 import dev.fcr.core.optimization.ModuleState;
@@ -75,8 +74,7 @@ public final class ModuleRegistry {
         }
         for (RendererCapability capability : module.conflictingCapabilities()) {
             String owner = capabilities.ownerOf(capability);
-            if (owner != null && !VanillaRendererIntegration.ID.equals(owner)
-                    && !RendererOwnership.FCR_ID.equals(owner)) {
+            if (owner != null && !VanillaRendererIntegration.ID.equals(owner)) {
                 return "capability " + capability + " is owned by loaded mod '" + owner + "'";
             }
         }

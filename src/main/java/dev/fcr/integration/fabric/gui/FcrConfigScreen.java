@@ -4,7 +4,6 @@ import dev.fcr.compatibility.detection.RendererCapabilities;
 import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.compatibility.fallback.ModuleRegistry;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
-import dev.fcr.compatibility.ownership.OwnershipDecision;
 import dev.fcr.config.FcrConfig;
 import dev.fcr.config.PerformanceProfile;
 import dev.fcr.core.optimization.ModuleState;
@@ -16,7 +15,6 @@ import dev.fcr.core.profiling.FrameStats;
 import dev.fcr.core.profiling.GcStats;
 import dev.fcr.core.scheduler.SodiumChunkPacer;
 import dev.fcr.integration.fabric.FcrBridge;
-import dev.fcr.integration.fabric.FcrRendererControl;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -49,9 +47,9 @@ import java.util.function.IntConsumer;
  * Redesigned FCR configuration interface — dark charcoal surfaces, subtle cyan accents,
  * responsive sidebar dashboard, real-time performance monitor, and zero-overhead rendering.
  *
- * <p>Preserves 100% of existing {@link FcrConfig} options and {@link FcrRendererControl}
- * behavior. Only real, measured metrics are displayed; unavailable hardware metrics are marked
- * explicitly rather than simulated.</p>
+ * <p>Preserves existing {@link FcrConfig} options and Sodium companion toggles. Only real,
+ * measured metrics are displayed; unavailable hardware metrics are marked explicitly rather than
+ * simulated.</p>
  */
 public final class FcrConfigScreen extends Screen {
     // Minimalist Dark Charcoal + Cyan Accent Palette
@@ -305,7 +303,6 @@ public final class FcrConfigScreen extends Screen {
         Counters counters = FcrRuntime.counters();
         ModuleRegistry registry = FcrRuntime.registry();
         SodiumChunkPacer pacer = NativeEngine.pacer();
-        OwnershipDecision ownership = FcrRuntime.ownership();
         FcrConfig config = FcrRuntime.config();
 
         int activeModules = 0;
@@ -355,11 +352,7 @@ public final class FcrConfigScreen extends Screen {
                         + NativeEngine.activeWorkers() + "/" + NativeEngine.maxWorkers()
                         + (NativeEngine.supportsPacing() ? " · pacing ABI ready" : "")
                 : "Java fallback active — " + NativeEngine.detail();
-        String rendererSummary = ownership == null
-                ? "Renderer: initialising..."
-                : ownership.fcrActive()
-                        ? "Renderer: FCR primary active"
-                        : "Renderer: " + ownership.activeRendererId() + " (FCR supporting)";
+        String rendererSummary = "Renderer: Sodium (sole renderer; FCR companion active)";
         long compiles = counters.get(Counter.COMPILE_TASKS);
         double compileAvg = compiles > 0
                 ? counters.get(Counter.COMPILE_NANOS) / (double) compiles / 1_000_000.0 : 0.0;
@@ -588,50 +581,26 @@ public final class FcrConfigScreen extends Screen {
                     config.setInt("native.batchSize", val);
                     this.markDirty("Native batch size: " + val, true);
                 });
-        c.info("Press Apply (or Done) to reload native settings immediately without restarting (unless primary mode is active).");
+        c.info("Press Apply (or Done) to reload native settings immediately without restarting.");
     }
 
     private void buildCompatibility(Cursor c) {
-        FcrConfig config = FcrRuntime.config();
         RendererCapabilities caps = FcrRuntime.capabilities();
-        OwnershipDecision ownership = FcrRuntime.ownership();
         ModuleRegistry registry = FcrRuntime.registry();
 
-        c.heading("PRIMARY RENDERER OWNERSHIP");
-        ToggleWidget primaryToggle = new ToggleWidget(c.x, c.y, c.w, 22, this.font,
-                Component.literal("Use FCr as Primary Renderer"), config.primaryRenderer(), value -> {
-            String message = FcrRendererControl.setPrimaryRenderer(value);
-            this.setStatus(message, AMBER);
-            this.rebuildPending = true;
-        });
-        primaryToggle.setTooltip(Tooltip.create(Component.literal(
-                "ON: FCR takes over terrain rendering after restart (Sodium overlap bypassed via companion mod). "
-                        + "OFF: existing renderer (e.g., Sodium) keeps ownership.")));
-        this.register(primaryToggle);
-        c.y += 28;
-
-        c.heading("DETECTED RENDERERS & STATUS");
+        c.heading("SODIUM COMPANION STATUS");
         StringBuilder sb = new StringBuilder();
-        if (caps == null || ownership == null) {
+        sb.append("Renderer: Sodium (sole renderer; FCR never takes over rendering)\n");
+        if (caps == null) {
             sb.append("Compatibility planner not initialised yet.");
         } else {
-            sb.append("Active renderer: ").append(ownership.activeRendererId()).append('\n');
-            sb.append("FCR primary: ").append(ownership.fcrActive() ? "ACTIVE" : "OFF")
-                    .append("  ·  Previous: ").append(ownership.previousRendererId()).append('\n');
-            String restart = FcrRuntime.pendingRestartReason();
-            if (restart != null || ownership.restartRequired()) {
-                sb.append("Restart required: ").append(restart == null ? ownership.detail() : restart).append('\n');
-            }
             sb.append("Adapters: ").append(caps.activeAdapters().isEmpty() ? "none" : String.join(", ", caps.activeAdapters())).append('\n');
-            sb.append("Decision: ").append(ownership.detail());
-            for (String note : ownership.notes()) {
-                sb.append('\n').append("Takeover: ").append(note);
-            }
+            sb.append("Detected: ").append(caps.describe());
             if (!caps.adapterErrors().isEmpty()) {
                 sb.append('\n').append("Adapter errors: ").append(String.join("; ", caps.adapterErrors()));
             }
         }
-        c.infoBox(sb.toString(), (ownership != null && ownership.restartRequired()) ? AMBER : ACCENT_BLUE, CARD_BG);
+        c.infoBox(sb.toString(), ACCENT_BLUE, CARD_BG);
 
         if (registry != null) {
             StringBuilder inactive = new StringBuilder();
@@ -731,7 +700,7 @@ public final class FcrConfigScreen extends Screen {
         c.y += 28;
 
         c.heading("RESET TO DEFAULTS");
-        c.info("Restores every FCR option to its conservative default value. Does not touch your primary-renderer companion jar until you toggle it in Compatibility.");
+        c.info("Restores every FCR option to its conservative default value. Sodium remains the renderer.");
 
         if (!this.confirmReset) {
             c.button(c.w, "Reset All Settings to Default...", btn -> {
@@ -759,6 +728,10 @@ public final class FcrConfigScreen extends Screen {
         config.setProfile(PerformanceProfile.BALANCED);
         config.setBoolean("optimization.scheduler.queue", true);
         config.setBoolean("optimization.scheduler.spinBackoff", true);
+        config.setBoolean("optimization.sodium.directionalVisGraph", true);
+        config.setBoolean("optimization.sodium.workerPacing", true);
+        config.setBoolean("optimization.sodium.redstoneCoalescing", true);
+        config.setBoolean("optimization.sodium.translucentSorting", true);
         config.setBoolean("optimization.visibility.frustumReuse", true);
         config.setBoolean("optimization.visibility.visgraphFast", true);
         config.setBoolean("optimization.chunk.meshFastLookup", true);
