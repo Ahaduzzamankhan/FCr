@@ -436,7 +436,12 @@ public final class FcrNativeRenderer {
                     lightmapView.baseMipLevel(), lightmapView.mipLevels(),
                     info.x(), info.y(), info.z(), info.visibility(), info.bufferStartOffset(), info.bakedBufferOffset());
             var rm = net.minecraft.client.Minecraft.getInstance().getResourceManager();
-            for (String path : new String[]{"shaders/core/terrain.vsh", "shaders/core/terrain.fsh"}) {
+            for (String path : new String[]{
+                    "shaders/include/sample_lightmap.glsl",
+                    "shaders/include/terrainglobals.glsl",
+                    "shaders/include/chunksection.glsl",
+                    "shaders/include/texture_sampling.glsl"
+            }) {
                 var id = net.minecraft.resources.Identifier.withDefaultNamespace(path);
                 var opt = rm.getResource(id);
                 if (opt.isPresent()) {
@@ -451,6 +456,37 @@ public final class FcrNativeRenderer {
                 } else {
                     dev.fcr.integration.fabric.FcrMod.LOGGER.info("[FCR-DIAG] {} not found in ResourceManager", path);
                 }
+            }
+            if (lightmapView instanceof com.mojang.renderpearl.backend.opengl.GlTextureView glLm) {
+                int lmId = glLm.texture().glId();
+                int prevTex = org.lwjgl.opengl.GL33C.glGetInteger(org.lwjgl.opengl.GL33C.GL_TEXTURE_BINDING_2D);
+                org.lwjgl.opengl.GL33C.glBindTexture(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, lmId);
+                int w = org.lwjgl.opengl.GL33C.glGetTexLevelParameteri(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL33C.GL_TEXTURE_WIDTH);
+                int h = org.lwjgl.opengl.GL33C.glGetTexLevelParameteri(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL33C.GL_TEXTURE_HEIGHT);
+                ByteBuffer lmBuf = ByteBuffer.allocateDirect(16 * 16 * 4);
+                org.lwjgl.opengl.GL33C.glGetTexImage(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL33C.GL_RGBA, org.lwjgl.opengl.GL33C.GL_UNSIGNED_BYTE, lmBuf);
+                org.lwjgl.opengl.GL33C.glBindTexture(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, prevTex);
+                int p00 = ((lmBuf.get(0) & 0xFF) << 24) | ((lmBuf.get(1) & 0xFF) << 16) | ((lmBuf.get(2) & 0xFF) << 8) | (lmBuf.get(3) & 0xFF);
+                int o015 = (15 * 16) * 4;
+                int p015 = ((lmBuf.get(o015) & 0xFF) << 24) | ((lmBuf.get(o015 + 1) & 0xFF) << 16) | ((lmBuf.get(o015 + 2) & 0xFF) << 8) | (lmBuf.get(o015 + 3) & 0xFF);
+                int o150 = 15 * 4;
+                int p150 = ((lmBuf.get(o150) & 0xFF) << 24) | ((lmBuf.get(o150 + 1) & 0xFF) << 16) | ((lmBuf.get(o150 + 2) & 0xFF) << 8) | (lmBuf.get(o150 + 3) & 0xFF);
+                int o1515 = (15 * 16 + 15) * 4;
+                int p1515 = ((lmBuf.get(o1515) & 0xFF) << 24) | ((lmBuf.get(o1515 + 1) & 0xFF) << 16) | ((lmBuf.get(o1515 + 2) & 0xFF) << 8) | (lmBuf.get(o1515 + 3) & 0xFF);
+                dev.fcr.integration.fabric.FcrMod.LOGGER.info(
+                        "[FCR-DIAG] lightmap GL id={} glSize={}x{} px(0,0)={} px(15,0)={} px(0,15)={} px(15,15)={}",
+                        lmId, w, h,
+                        String.format("%08X", p00), String.format("%08X", p150),
+                        String.format("%08X", p015), String.format("%08X", p1515));
+            }
+            if (atlasView instanceof com.mojang.renderpearl.backend.opengl.GlTextureView glAt) {
+                int atId = glAt.texture().glId();
+                int prevTex = org.lwjgl.opengl.GL33C.glGetInteger(org.lwjgl.opengl.GL33C.GL_TEXTURE_BINDING_2D);
+                org.lwjgl.opengl.GL33C.glBindTexture(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, atId);
+                int w = org.lwjgl.opengl.GL33C.glGetTexLevelParameteri(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL33C.GL_TEXTURE_WIDTH);
+                int h = org.lwjgl.opengl.GL33C.glGetTexLevelParameteri(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL33C.GL_TEXTURE_HEIGHT);
+                org.lwjgl.opengl.GL33C.glBindTexture(org.lwjgl.opengl.GL33C.GL_TEXTURE_2D, prevTex);
+                dev.fcr.integration.fabric.FcrMod.LOGGER.info("[FCR-DIAG] atlas GL id={} glSize={}x{}", atId, w, h);
             }
         } catch (Throwable ignored) {
             // diagnostics must never break rendering
