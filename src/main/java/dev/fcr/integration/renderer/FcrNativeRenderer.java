@@ -430,9 +430,9 @@ public final class FcrNativeRenderer {
                             "atlas={}x{} fmt={} mip={}+{} | lightmap={}x{} fmt={} mip={}+{} | " +
                             "section=({},{},{}) vis={} startOff={} bakedOff={}",
                     pipeline.getLocation(), fog, clouds, wireframe, oitStage, translucentSort, indexType, indexCount, glErr,
-                    atlasView.getWidth(0), atlasView.getHeight(0), atlasView.getFormat(),
+                    atlasView.getWidth(0), atlasView.getHeight(0), atlasView.texture().getFormat(),
                     atlasView.baseMipLevel(), atlasView.mipLevels(),
-                    lightmapView.getWidth(0), lightmapView.getHeight(0), lightmapView.getFormat(),
+                    lightmapView.getWidth(0), lightmapView.getHeight(0), lightmapView.texture().getFormat(),
                     lightmapView.baseMipLevel(), lightmapView.mipLevels(),
                     info.x(), info.y(), info.z(), info.visibility(), info.bufferStartOffset(), info.bakedBufferOffset());
             var rm = net.minecraft.client.Minecraft.getInstance().getResourceManager();
