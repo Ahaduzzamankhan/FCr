@@ -23,6 +23,7 @@
     "PauseScreenMixin",
     "FcrDebugOverlayMixin",
     "SodiumTextureAtlasCompatMixin",
+    "SodiumChunkBuilderMixin",
     "CompileTaskPrimaryMixin",
     "ChunkSectionsToRenderPrimaryMixin",
     "SectionRenderAccessor",

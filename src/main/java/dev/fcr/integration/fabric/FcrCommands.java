@@ -110,6 +110,15 @@ public final class FcrCommands {
                 " visibility path: native %d, native fallbacks %d; profile %s",
                 counters.get(Counter.NATIVE_VISIBILITY), counters.get(Counter.NATIVE_FALLBACKS),
                 FcrRuntime.config().profile().displayName())));
+        var pacer = NativeEngine.pacer();
+        source.sendFeedback(Component.literal(String.format(Locale.ROOT,
+                " pacer: batch %d, upload %.0f KiB/f, skipped empty %d / opaque %d, coalesced %d, ttv %.2f ms",
+                pacer.allowedTasksThisFrame(),
+                pacer.uploadBudgetBytesThisFrame() / 1024.0,
+                pacer.skippedEmptyCount(),
+                pacer.skippedOpaqueCount(),
+                pacer.coalescedCount(),
+                pacer.ewmaTimeToVisibleMs())));
         return 1;
     }
 

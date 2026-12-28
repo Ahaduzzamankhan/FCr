@@ -173,6 +173,8 @@ public final class FcrBridge {
             return;
         }
         FcrRuntime.frameStats().addFrame(delta);
+        double frameMs = delta / 1_000_000.0;
+        NativeEngine.schedReportFrameTime(frameMs, 16.0);
         SampleExtras extras = new SampleExtras(FcrRuntime.prepLatencies(), FcrRuntime.queueLatencies(),
                 FcrRuntime.cpuSampler()::processCpuNanos, NativeEngine::nativeBytes, null);
         FcrRuntime.recorder().onFrame(delta, FcrRuntime.frameStats(), FcrRuntime.gcStats(), FcrRuntime.counters(), extras);
@@ -261,6 +263,7 @@ public final class FcrBridge {
         lastFrameNanos = 0L;
         FcrRuntime.releaseWorldResources();
         FcrRuntime.nextEpoch();
+        NativeEngine.pacer().resetCounters();
         LOGGER.info("[FCR] world changed; native engine: {}", NativeEngine.describe());
     }
 
@@ -307,6 +310,14 @@ public final class FcrBridge {
         lines.add(String.format(java.util.Locale.ROOT, "FCR compiles: %d (%.2f ms) queue +%d/-%d",
                 compiles, avgMs, FcrRuntime.counters().get(Counter.TASKS_ADDED),
                 FcrRuntime.counters().get(Counter.TASKS_CANCELLED_DROPPED)));
+        var pacer = NativeEngine.pacer();
+        lines.add(String.format(java.util.Locale.ROOT,
+                "FCR pace: %d/f %.0f KiB skip %d/%d ttv %.2f ms",
+                pacer.allowedTasksThisFrame(),
+                pacer.uploadBudgetBytesThisFrame() / 1024.0,
+                pacer.skippedEmptyCount(),
+                pacer.skippedOpaqueCount(),
+                pacer.ewmaTimeToVisibleMs()));
         return lines;
     }
 

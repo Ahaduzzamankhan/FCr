@@ -30,6 +30,9 @@ public final class MixinBindings {
     /** Sodium compatibility mixins, applied only while FCR owns rendering and Sodium is bypassed. */
     private static final Set<String> SODIUM_COMPAT = Set.of("SodiumTextureAtlasCompatMixin");
 
+    /** Sodium pacing/telemetry mixins, applied only when Sodium is loaded and owns terrain rendering. */
+    private static final Set<String> SODIUM_COOP = Set.of("SodiumChunkBuilderMixin");
+
     /** Primary-renderer integration mixins, applied only while FCR owns the primary renderer. */
     private static final Set<String> PRIMARY_ONLY = Set.of(
             "CompileTaskPrimaryMixin", "ChunkSectionsToRenderPrimaryMixin", "SectionRenderAccessor",
@@ -44,6 +47,10 @@ public final class MixinBindings {
 
     public static boolean isSodiumCompat(String mixinSimpleName) {
         return SODIUM_COMPAT.contains(mixinSimpleName);
+    }
+
+    public static boolean isSodiumCoop(String mixinSimpleName) {
+        return SODIUM_COOP.contains(mixinSimpleName);
     }
 
     public static boolean isPrimaryOnly(String mixinSimpleName) {

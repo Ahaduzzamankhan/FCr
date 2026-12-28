@@ -39,6 +39,16 @@ public final class NativeBindings implements AutoCloseable {
         public float visibility;
     }
 
+    /** Plain data mirror of native scheduler pacing stats. */
+    public static final class SchedulerStats {
+        public long queued;
+        public long deduplicated;
+        public long polled;
+        public int recommendedBatch;
+        public int uploadBudgetBytes;
+        public double ewmaFrameMs;
+    }
+
     /** Thrown when a native call cannot complete. */
     public static final class NativeCallException extends RuntimeException {
         public NativeCallException(String message, Throwable cause) {
@@ -78,7 +88,7 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle frustumTestAabb;
     private final MethodHandle taskDistances;
 
-    // ABI 3: native scheduler, mesher, renderer.
+    // ABI 3: native scheduler, pacing, mesher, renderer.
     private final MethodHandle schedConfigure;
     private final MethodHandle schedAdd;
     private final MethodHandle schedRemove;
@@ -86,9 +96,16 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle schedPoll;
     private final MethodHandle schedSize;
     private final MethodHandle schedClear;
+    private final MethodHandle schedSetCameraMotion;
+    private final MethodHandle schedReportFrameTime;
+    private final MethodHandle schedSetPacingLimits;
+    private final MethodHandle schedPollBatch;
+    private final MethodHandle schedStats;
+    private final MethodHandle sectionShouldSkip;
     private final MethodHandle modelRegister;
     private final MethodHandle fluidRegister;
     private final MethodHandle sectionCompile;
+    private final MethodHandle sectionCompileWithOffsets;
     private final MethodHandle meshLayerPtr;
     private final MethodHandle meshLayerLen;
     private final MethodHandle meshLayerCopy;
@@ -173,9 +190,16 @@ public final class NativeBindings implements AutoCloseable {
         MethodHandle schedPoll = null;
         MethodHandle schedSize = null;
         MethodHandle schedClear = null;
+        MethodHandle schedSetCameraMotion = null;
+        MethodHandle schedReportFrameTime = null;
+        MethodHandle schedSetPacingLimits = null;
+        MethodHandle schedPollBatch = null;
+        MethodHandle schedStats = null;
+        MethodHandle sectionShouldSkip = null;
         MethodHandle modelRegister = null;
         MethodHandle fluidRegister = null;
         MethodHandle sectionCompile = null;
+        MethodHandle sectionCompileWithOffsets = null;
         MethodHandle meshLayerPtr = null;
         MethodHandle meshLayerLen = null;
         MethodHandle meshLayerCopy = null;
@@ -207,6 +231,25 @@ public final class NativeBindings implements AutoCloseable {
                     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
             schedClear = optionalHandle(linker, lookup, "fcr_sched_clear",
                     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            schedSetCameraMotion = optionalHandle(linker, lookup, "fcr_sched_set_camera_motion",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS,
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE,
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE,
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE));
+            schedReportFrameTime = optionalHandle(linker, lookup, "fcr_sched_report_frame_time",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE));
+            schedSetPacingLimits = optionalHandle(linker, lookup, "fcr_sched_set_pacing_limits",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+            schedPollBatch = optionalHandle(linker, lookup, "fcr_sched_poll_batch",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+            schedStats = optionalHandle(linker, lookup, "fcr_sched_stats",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            sectionShouldSkip = optionalHandle(linker, lookup, "fcr_section_should_skip",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
             modelRegister = optionalHandle(linker, lookup, "fcr_model_register",
                     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
                             ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
@@ -218,6 +261,11 @@ public final class NativeBindings implements AutoCloseable {
                             ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
                             ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
                             ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            sectionCompileWithOffsets = optionalHandle(linker, lookup, "fcr_section_compile_with_offsets",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                            ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             meshLayerPtr = optionalHandle(linker, lookup, "fcr_mesh_layer_ptr",
                     FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
                             ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
@@ -258,9 +306,16 @@ public final class NativeBindings implements AutoCloseable {
         this.schedPoll = schedPoll;
         this.schedSize = schedSize;
         this.schedClear = schedClear;
+        this.schedSetCameraMotion = schedSetCameraMotion;
+        this.schedReportFrameTime = schedReportFrameTime;
+        this.schedSetPacingLimits = schedSetPacingLimits;
+        this.schedPollBatch = schedPollBatch;
+        this.schedStats = schedStats;
+        this.sectionShouldSkip = sectionShouldSkip;
         this.modelRegister = modelRegister;
         this.fluidRegister = fluidRegister;
         this.sectionCompile = sectionCompile;
+        this.sectionCompileWithOffsets = sectionCompileWithOffsets;
         this.meshLayerPtr = meshLayerPtr;
         this.meshLayerLen = meshLayerLen;
         this.meshLayerCopy = meshLayerCopy;
@@ -298,6 +353,17 @@ public final class NativeBindings implements AutoCloseable {
     /** True when the loaded library exports the optional frustum and task math functions. */
     public boolean supportsMathExtensions() {
         return this.frustumTestAabb != null && this.taskDistances != null;
+    }
+
+    /** True when the loaded library exports the Sodium pacing/batching/pre-filter ABI functions. */
+    public boolean supportsPacing() {
+        return this.abi >= 3
+                && this.schedSetCameraMotion != null
+                && this.schedReportFrameTime != null
+                && this.schedSetPacingLimits != null
+                && this.schedPollBatch != null
+                && this.schedStats != null
+                && this.sectionShouldSkip != null;
     }
 
     /** True when the loaded library exports the complete ABI 3 renderer surface. */
@@ -552,6 +618,103 @@ public final class NativeBindings implements AutoCloseable {
         }
     }
 
+    public void schedSetCameraMotion(MemorySegment engine,
+                                     double x, double y, double z,
+                                     double lookX, double lookY, double lookZ,
+                                     double velX, double velY, double velZ) {
+        try {
+            require(this.schedSetCameraMotion, "fcr_sched_set_camera_motion");
+            this.schedSetCameraMotion.invokeExact(engine, x, y, z, lookX, lookY, lookZ, velX, velY, velZ);
+        } catch (Throwable t) {
+            throw new NativeCallException("scheduler camera motion failed", t);
+        }
+    }
+
+    public int schedReportFrameTime(MemorySegment engine, double frameMs, double targetFrameMs) {
+        try {
+            require(this.schedReportFrameTime, "fcr_sched_report_frame_time");
+            return (int) this.schedReportFrameTime.invokeExact(engine, frameMs, targetFrameMs);
+        } catch (Throwable t) {
+            throw new NativeCallException("scheduler report frame time failed", t);
+        }
+    }
+
+    public void schedSetPacingLimits(MemorySegment engine, int maxBatch, int maxUploadBudgetBytes) {
+        try {
+            require(this.schedSetPacingLimits, "fcr_sched_set_pacing_limits");
+            this.schedSetPacingLimits.invokeExact(engine, maxBatch, maxUploadBudgetBytes);
+        } catch (Throwable t) {
+            throw new NativeCallException("scheduler pacing limits failed", t);
+        }
+    }
+
+    public int schedPollBatch(MemorySegment engine, long[] outIds, int[] outRecompile, int maxCount, boolean respectBudget) {
+        try {
+            require(this.schedPollBatch, "fcr_sched_poll_batch");
+            int count = Math.min(maxCount, Math.min(outIds.length, outRecompile.length));
+            if (count <= 0) {
+                return 0;
+            }
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment idsSeg = scoped.allocate(ValueLayout.JAVA_LONG, count);
+                MemorySegment recSeg = scoped.allocate(ValueLayout.JAVA_INT, count);
+                int polled = (int) this.schedPollBatch.invokeExact(engine, idsSeg, recSeg, count, respectBudget ? 1 : 0);
+                if (polled > 0) {
+                    MemorySegment.copy(idsSeg, ValueLayout.JAVA_LONG, 0, outIds, 0, polled);
+                    MemorySegment.copy(recSeg, ValueLayout.JAVA_INT, 0, outRecompile, 0, polled);
+                }
+                return polled;
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("scheduler poll batch failed", t);
+        }
+    }
+
+    public boolean schedStats(MemorySegment engine, SchedulerStats out) {
+        try {
+            require(this.schedStats, "fcr_sched_stats");
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment queued = scoped.allocate(8, 8);
+                MemorySegment dedup = scoped.allocate(8, 8);
+                MemorySegment polled = scoped.allocate(8, 8);
+                MemorySegment batch = scoped.allocate(4, 4);
+                MemorySegment budget = scoped.allocate(4, 4);
+                MemorySegment ewma = scoped.allocate(8, 8);
+                int ok = (int) this.schedStats.invokeExact(engine, queued, dedup, polled, batch, budget, ewma);
+                if (ok == 0) {
+                    return false;
+                }
+                out.queued = queued.get(ValueLayout.JAVA_LONG, 0);
+                out.deduplicated = dedup.get(ValueLayout.JAVA_LONG, 0);
+                out.polled = polled.get(ValueLayout.JAVA_LONG, 0);
+                out.recommendedBatch = batch.get(ValueLayout.JAVA_INT, 0);
+                out.uploadBudgetBytes = budget.get(ValueLayout.JAVA_INT, 0);
+                out.ewmaFrameMs = ewma.get(ValueLayout.JAVA_DOUBLE, 0);
+                return true;
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("scheduler stats failed", t);
+        }
+    }
+
+    /** Returns 0 = mesh, 1 = skip empty, 2 = skip fully opaque. */
+    public int sectionShouldSkip(long[] opaqueWords, int nonAirBlocks) {
+        try {
+            require(this.sectionShouldSkip, "fcr_section_should_skip");
+            if (nonAirBlocks == 0) {
+                return 1;
+            }
+            if (opaqueWords == null || opaqueWords.length < OPAQUE_WORDS) {
+                return 0;
+            }
+            MemorySegment input = this.singleInput.get();
+            MemorySegment.copy(opaqueWords, 0, input, ValueLayout.JAVA_LONG, 0, OPAQUE_WORDS);
+            return (int) this.sectionShouldSkip.invokeExact(input, nonAirBlocks);
+        } catch (Throwable t) {
+            throw new NativeCallException("section skip pre-filter failed", t);
+        }
+    }
+
     // ---------------------------------------------------------------------------------------
     // ABI 3: mesher and mesh storage
     // ---------------------------------------------------------------------------------------
@@ -617,6 +780,43 @@ public final class NativeBindings implements AutoCloseable {
             }
         } catch (Throwable t) {
             throw new NativeCallException("section compile failed", t);
+        }
+    }
+
+    public long compileSectionWithOffsets(MemorySegment engine, int sx, int sy, int sz,
+                                          int[] modelIds, int[] fluidIds, int[] fluidColors, byte[] heights,
+                                          byte[] solid, short[] light, int[] tints, float[] offsets) {
+        if (this.sectionCompileWithOffsets == null || offsets == null || offsets.length < 4096 * 3) {
+            return compileSection(engine, sx, sy, sz, modelIds, fluidIds, fluidColors, heights, solid, light, tints);
+        }
+        try {
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment out = scoped.allocate(8, 8);
+                MemorySegment modelsSeg = scoped.allocate(4096L * 4, 8);
+                MemorySegment fluidsSeg = scoped.allocate(4096L * 4, 8);
+                MemorySegment colorsSeg = scoped.allocate(4096L * 4, 8);
+                MemorySegment heightsSeg = scoped.allocate(4096, 4);
+                MemorySegment solidSeg = scoped.allocate(5832, 4);
+                MemorySegment lightSeg = scoped.allocate(5832L * 2, 8);
+                MemorySegment tintsSeg = scoped.allocate(4096L * 3 * 4, 8);
+                MemorySegment offsetsSeg = scoped.allocate(4096L * 3 * 4, 8);
+                MemorySegment.copy(modelIds, 0, modelsSeg, ValueLayout.JAVA_INT, 0, 4096);
+                MemorySegment.copy(fluidIds, 0, fluidsSeg, ValueLayout.JAVA_INT, 0, 4096);
+                MemorySegment.copy(fluidColors, 0, colorsSeg, ValueLayout.JAVA_INT, 0, 4096);
+                MemorySegment.copy(heights, 0, heightsSeg, ValueLayout.JAVA_BYTE, 0, 4096);
+                MemorySegment.copy(solid, 0, solidSeg, ValueLayout.JAVA_BYTE, 0, 5832);
+                MemorySegment.copy(light, 0, lightSeg, ValueLayout.JAVA_SHORT, 0, 5832);
+                MemorySegment.copy(tints, 0, tintsSeg, ValueLayout.JAVA_INT, 0, 4096 * 3);
+                MemorySegment.copy(offsets, 0, offsetsSeg, ValueLayout.JAVA_FLOAT, 0, 4096 * 3);
+                int ok = (int) this.sectionCompileWithOffsets.invokeExact(engine, out, sx, sy, sz,
+                        modelsSeg, fluidsSeg, colorsSeg, heightsSeg, solidSeg, lightSeg, tintsSeg, offsetsSeg);
+                if (ok <= 0) {
+                    return 0L;
+                }
+                return out.get(ValueLayout.JAVA_LONG, 0);
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("section compile with offsets failed", t);
         }
     }
 

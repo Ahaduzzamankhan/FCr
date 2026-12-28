@@ -1,10 +1,25 @@
 .gradle/
 build/
 run/
+logs/
 *.log
-.idea/
-*.iml
+decompiled/
 native/target/
 native-dist/
 native-test.log
 run-client-*.log
+
+# IDE & local tooling
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+.freebuff/
+
+# OS & temp files
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak

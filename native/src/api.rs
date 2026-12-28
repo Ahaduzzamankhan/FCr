@@ -139,6 +139,153 @@ pub extern "C" fn fcr_sched_clear(engine_ptr: *mut Engine) -> u32 {
         .unwrap_or(0)
 }
 
+#[no_mangle]
+pub extern "C" fn fcr_sched_set_camera_motion(
+    engine_ptr: *mut Engine,
+    x: f64,
+    y: f64,
+    z: f64,
+    look_x: f64,
+    look_y: f64,
+    look_z: f64,
+    vel_x: f64,
+    vel_y: f64,
+    vel_z: f64,
+) {
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
+    if let Ok(mut scheduler) = engine.scheduler.lock() {
+        scheduler.set_camera_motion(x, y, z, look_x, look_y, look_z, vel_x, vel_y, vel_z);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_sched_report_frame_time(
+    engine_ptr: *mut Engine,
+    frame_ms: f64,
+    target_frame_ms: f64,
+) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 1;
+    };
+    match engine.scheduler.lock() {
+        Ok(mut scheduler) => {
+            scheduler.report_frame_time_ms(frame_ms, target_frame_ms);
+            scheduler.recommended_batch()
+        }
+        Err(_) => 1,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_sched_set_pacing_limits(
+    engine_ptr: *mut Engine,
+    max_batch: u32,
+    max_upload_budget_bytes: u32,
+) {
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
+    if let Ok(mut scheduler) = engine.scheduler.lock() {
+        scheduler.set_pacing_limits(max_batch, max_upload_budget_bytes as usize);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_sched_poll_batch(
+    engine_ptr: *mut Engine,
+    out_ids: *mut u64,
+    out_recompile: *mut u32,
+    max_count: u32,
+    respect_budget: u32,
+) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if out_ids.is_null() || out_recompile.is_null() || max_count == 0 {
+        return 0;
+    }
+    let n = max_count as usize;
+    let Ok(mut scheduler) = engine.scheduler.lock() else {
+        return 0;
+    };
+    let ids = unsafe { std::slice::from_raw_parts_mut(out_ids, n) };
+    let rec = unsafe { std::slice::from_raw_parts_mut(out_recompile, n) };
+    scheduler.poll_batch(ids, rec, respect_budget != 0) as u32
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_sched_stats(
+    engine_ptr: *mut Engine,
+    out_queued: *mut u64,
+    out_dedup: *mut u64,
+    out_polled: *mut u64,
+    out_recommended_batch: *mut u32,
+    out_upload_budget_bytes: *mut u32,
+    out_ewma_frame_ms: *mut f64,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    let Ok(scheduler) = engine.scheduler.lock() else {
+        return 0;
+    };
+    let st = scheduler.stats();
+    unsafe {
+        if !out_queued.is_null() {
+            *out_queued = st.queued;
+        }
+        if !out_dedup.is_null() {
+            *out_dedup = st.deduplicated;
+        }
+        if !out_polled.is_null() {
+            *out_polled = st.polled;
+        }
+        if !out_recommended_batch.is_null() {
+            *out_recommended_batch = st.recommended_batch;
+        }
+        if !out_upload_budget_bytes.is_null() {
+            *out_upload_budget_bytes = st.upload_budget_bytes;
+        }
+        if !out_ewma_frame_ms.is_null() {
+            *out_ewma_frame_ms = st.ewma_frame_ms;
+        }
+    }
+    1
+}
+
+/// Microsecond pre-filter for empty or fully opaque sections before meshing/uploading.
+/// Returns:
+///   0 = needs meshing
+///   1 = skip (completely empty)
+///   2 = skip (completely opaque interior, zero visible air faces)
+#[no_mangle]
+pub extern "C" fn fcr_section_should_skip(
+    opaque_words: *const u64,
+    non_air_blocks: u32,
+) -> u32 {
+    if non_air_blocks == 0 {
+        return 1;
+    }
+    if opaque_words.is_null() {
+        return 0;
+    }
+    let words = unsafe { std::slice::from_raw_parts(opaque_words, crate::OPAQUE_WORDS) };
+    let mut all_opaque = true;
+    for &w in words {
+        if w != u64::MAX {
+            all_opaque = false;
+            break;
+        }
+    }
+    if all_opaque {
+        2
+    } else {
+        0
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Model templates
 // ---------------------------------------------------------------------------------------------
@@ -274,6 +421,91 @@ pub extern "C" fn fcr_section_compile(
         }
         Ok(Err(message)) => fail(Some(engine), &message),
         Err(_) => fail(Some(engine), "section_compile: panic"),
+    }
+}
+
+/// Compiles one section mesh with per-cell `blockState.getOffset(pos)` floats (`4096 * 3`).
+/// Keeps `fcr_section_compile` intact for backwards compatibility with older callers.
+#[no_mangle]
+pub extern "C" fn fcr_section_compile_with_offsets(
+    engine_ptr: *mut Engine,
+    out_handle: *mut u64,
+    _sx: i32,
+    _sy: i32,
+    _sz: i32,
+    model_ids: *const u32,
+    fluid_ids: *const u32,
+    fluid_colors: *const u32,
+    heights: *const u8,
+    solid: *const u8,
+    light: *const u16,
+    tints: *const u32,
+    offsets: *const f32,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if out_handle.is_null() {
+        return fail(Some(engine), "section_compile_with_offsets: null output handle");
+    }
+    if model_ids.is_null()
+        || fluid_ids.is_null()
+        || fluid_colors.is_null()
+        || heights.is_null()
+        || solid.is_null()
+        || light.is_null()
+        || tints.is_null()
+    {
+        return fail(Some(engine), "section_compile_with_offsets: null input buffer");
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<u64, String> {
+        let model_ids = unsafe { std::slice::from_raw_parts(model_ids, CELLS) };
+        let fluid_ids = unsafe { std::slice::from_raw_parts(fluid_ids, CELLS) };
+        let fluid_colors = unsafe { std::slice::from_raw_parts(fluid_colors, CELLS) };
+        let heights = unsafe { std::slice::from_raw_parts(heights, CELLS) };
+        let solid = unsafe { std::slice::from_raw_parts(solid, SIDE_CELLS) };
+        let light = unsafe { std::slice::from_raw_parts(light, SIDE_CELLS) };
+        let tints = unsafe { std::slice::from_raw_parts(tints, TINTS) };
+        let offsets_slice = if offsets.is_null() {
+            None
+        } else {
+            Some(unsafe { std::slice::from_raw_parts(offsets, TINTS) })
+        };
+        let (models, fluids) = engine
+            .models
+            .read()
+            .map_err(|_| "section_compile_with_offsets: model lock poisoned".to_string())?
+            .snapshot();
+        let section = mesh::compile_section_with_offsets(
+            &models,
+            &fluids,
+            model_ids,
+            fluid_ids,
+            fluid_colors,
+            heights,
+            solid,
+            light,
+            tints,
+            offsets_slice,
+        )?;
+        let handle = engine.next_mesh.fetch_add(1, Ordering::Relaxed).max(1);
+        let mut store = engine
+            .meshes
+            .lock()
+            .map_err(|_| "section_compile_with_offsets: mesh lock poisoned".to_string())?;
+        store.insert(handle, Arc::new(section));
+        Ok(handle)
+    }));
+    match result {
+        Ok(Ok(handle)) => {
+            unsafe {
+                *out_handle = handle;
+            }
+            engine.completed_sections.fetch_add(1, Ordering::Relaxed);
+            1
+        }
+        Ok(Err(message)) => fail(Some(engine), &message),
+        Err(_) => fail(Some(engine), "section_compile_with_offsets: panic"),
     }
 }
 

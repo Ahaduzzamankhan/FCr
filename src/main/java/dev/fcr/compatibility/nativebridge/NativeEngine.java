@@ -1,5 +1,6 @@
 package dev.fcr.compatibility.nativebridge;
 
+import dev.fcr.core.scheduler.SodiumChunkPacer;
 import dev.fcr.core.visibility.VisibilityMaskFlood;
 import dev.fcr.nativeengine.NativeBindings;
 import dev.fcr.nativeengine.NativeLibraryLoader;
@@ -22,6 +23,7 @@ public final class NativeEngine {
     }
 
     private static final Object LOCK = new Object();
+    private static final SodiumChunkPacer PACER = new SodiumChunkPacer();
     private static Status status = Status.NOT_INITIALIZED;
     private static String detail = "not initialised";
     private static String platformId = "";
@@ -538,6 +540,140 @@ public final class NativeEngine {
         return b.schedClear(e);
     }
 
+    /** Shared lightweight chunk pacer used alongside Sodium (always available, zero native dependency). */
+    public static SodiumChunkPacer pacer() {
+        return PACER;
+    }
+
+    /** True when the loaded native library exports the pacing, batch-poll, and pre-filter ABI. */
+    public static boolean supportsPacing() {
+        synchronized (LOCK) {
+            return available && abiVersion >= 3 && bindings != null && bindings.supportsPacing();
+        }
+    }
+
+    private static NativeBindings pacingBindings() {
+        synchronized (LOCK) {
+            if (!available || abiVersion < 3 || bindings == null || !bindings.supportsPacing()) {
+                return null;
+            }
+            return bindings;
+        }
+    }
+
+    public static void schedSetCameraMotion(double x, double y, double z,
+                                            double lookX, double lookY, double lookZ,
+                                            double velX, double velY, double velZ) {
+        NativeBindings b = pacingBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return;
+        }
+        try {
+            b.schedSetCameraMotion(e, x, y, z, lookX, lookY, lookZ, velX, velY, velZ);
+        } catch (Throwable error) {
+            markFailed("native camera motion failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+        }
+    }
+
+    public static int schedReportFrameTime(double frameMs, double targetFrameMs) {
+        PACER.onFrameEnd(frameMs);
+        NativeBindings b = pacingBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return PACER.allowedTasksThisFrame();
+        }
+        try {
+            return b.schedReportFrameTime(e, frameMs, targetFrameMs);
+        } catch (Throwable error) {
+            markFailed("native frame time report failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+            return PACER.allowedTasksThisFrame();
+        }
+    }
+
+    public static void schedSetPacingLimits(double targetFrameMs, int maxBatch, int maxUploadBudgetBytes) {
+        PACER.configure(targetFrameMs, maxBatch, maxUploadBudgetBytes);
+        NativeBindings b = pacingBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return;
+        }
+        try {
+            b.schedSetPacingLimits(e, maxBatch, maxUploadBudgetBytes);
+        } catch (Throwable error) {
+            markFailed("native pacing limits failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+        }
+    }
+
+    public static int schedPollBatch(long[] outIds, int[] outRecompile, int maxCount, boolean respectBudget) {
+        NativeBindings b = pacingBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        try {
+            return b.schedPollBatch(e, outIds, outRecompile, maxCount, respectBudget);
+        } catch (Throwable error) {
+            markFailed("native batch poll failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+            return 0;
+        }
+    }
+
+    public static boolean schedStats(NativeBindings.SchedulerStats out) {
+        NativeBindings b = pacingBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null || out == null) {
+            return false;
+        }
+        try {
+            return b.schedStats(e, out);
+        } catch (Throwable error) {
+            markFailed("native scheduler stats failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Pre-filters empty or fully opaque sections before meshing/uploading.
+     * Automatically updates {@link #pacer()} skip counters.
+     *
+     * @return 0 = needs meshing, 1 = skip empty, 2 = skip fully opaque
+     */
+    public static int sectionShouldSkip(long[] opaqueWords, int nonAirBlocks) {
+        if (nonAirBlocks == 0) {
+            PACER.recordSkippedEmpty();
+            return 1;
+        }
+        NativeBindings b = pacingBindings();
+        if (b != null) {
+            try {
+                int decision = b.sectionShouldSkip(opaqueWords, nonAirBlocks);
+                if (decision == 1) {
+                    PACER.recordSkippedEmpty();
+                } else if (decision == 2) {
+                    PACER.recordSkippedOpaque();
+                }
+                return decision;
+            } catch (Throwable error) {
+                markFailed("native section skip failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+            }
+        }
+        if (opaqueWords != null && opaqueWords.length >= 64) {
+            boolean allOpaque = true;
+            for (int i = 0; i < 64; i++) {
+                if (opaqueWords[i] != -1L) {
+                    allOpaque = false;
+                    break;
+                }
+            }
+            if (allOpaque) {
+                PACER.recordSkippedOpaque();
+                return 2;
+            }
+        }
+        return 0;
+    }
+
     public static int modelRegister(int modelId, float[] positions, long[] uvs, int[] meta) {
         NativeBindings b = rendererBindings();
         MemorySegment e = rendererEngine();
@@ -565,6 +701,17 @@ public final class NativeEngine {
             return 0L;
         }
         return b.compileSection(e, sx, sy, sz, modelIds, fluidIds, fluidColors, heights, solid, light, tints);
+    }
+
+    public static long compileSectionWithOffsets(int sx, int sy, int sz,
+                                                 int[] modelIds, int[] fluidIds, int[] fluidColors, byte[] heights,
+                                                 byte[] solid, short[] light, int[] tints, float[] offsets) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0L;
+        }
+        return b.compileSectionWithOffsets(e, sx, sy, sz, modelIds, fluidIds, fluidColors, heights, solid, light, tints, offsets);
     }
 
     public static int meshQuadCount(long mesh, int layer) {

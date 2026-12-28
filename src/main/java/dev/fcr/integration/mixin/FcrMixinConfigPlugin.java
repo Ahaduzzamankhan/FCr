@@ -56,6 +56,12 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
             return (fcrActive || FabricRendererTakeover.companionLoadedNow())
                     && FabricBootstrap.sodiumFamilyLoaded();
         }
+        if (MixinBindings.isSodiumCoop(simple)) {
+            OwnershipDecision ownership = FcrRuntime.ownership();
+            boolean fcrActive = ownership != null && ownership.fcrActive();
+            return !fcrActive && !FabricRendererTakeover.companionLoadedNow()
+                    && FabricBootstrap.sodiumFamilyLoaded();
+        }
         if (MixinBindings.isPrimaryOnly(simple)) {
             OwnershipDecision ownership = FcrRuntime.ownership();
             return ownership != null && ownership.fcrActive();

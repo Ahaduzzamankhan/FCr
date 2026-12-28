@@ -41,10 +41,15 @@ public final class FcrNativeRenderer {
     private static final long[] COMMAND = new long[5];
     private static final float[] VIEW_MATRIX = new float[16];
     private static final NativeBindings.DrawData DRAW = new NativeBindings.DrawData();
+    private static long[] drawResourceIds = new long[256];
+    private static int[] drawIndexCounts = new int[256];
     private static boolean warned;
 
     private static volatile int drawsThisFrame;
     private static volatile int lastFrameDraws;
+    private static final boolean[] DIAG_LAYER_LOGGED = new boolean[3];
+    private static final boolean[] DIAG_DRAW_LOGGED = new boolean[3];
+    private static final Map<Long, byte[]> DIAG_SAMPLE_BYTES = new HashMap<>();
 
     /** Draw calls submitted by the native pass in the previous completed frame (F3 overlay). */
     public static int lastFrameDraws() {
@@ -118,23 +123,16 @@ public final class FcrNativeRenderer {
             return false;
         }
         try {
-            flushGpuCommands();
-
-            pass.setUniform("TerrainUniform", terrainTransformUBO);
-            pass.setUniform("Sampler0", atlasView, sampler);
-            pass.setUniform("Sampler2", lightmapView,
-                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
-
+            // NOTE: no flushGpuCommands() here. Creating GPU buffers inside an active
+            // RenderPass (glNamedBufferStorage while the backend is recording the pass into
+            // this very pass) corrupted the recorded sampler bindings in testing — terrains
+            // rendered pure black despite correct vertex data (white color, sky light 13-15).
+            // Buffer creates/destroys are flushed once per frame in beginFrame(), outside any
+            // pass; resources created since then simply become draw-ready next frame.
             boolean fog = improvedFog != null;
             boolean clouds = fog && improvedFog.cloudsView() != null;
             GpuSampler clampNearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-            if (fog) {
-                pass.setUniform("SkySampler", improvedFog.skyView(), clampNearest);
-                if (clouds) {
-                    pass.setUniform("CloudsSampler", improvedFog.cloudsView(), clampNearest);
-                    pass.setUniform("CloudsDepthSampler", improvedFog.cloudsDepthView(), clampNearest);
-                }
-            }
+            GpuSampler lightmapSampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
 
             for (ChunkSectionLayer layer : layers) {
                 if (layer == null) {
@@ -142,60 +140,97 @@ public final class FcrNativeRenderer {
                 }
                 RenderPipeline pipeline = layer.pipeline(false, fog, clouds, wireframe, oitStage, translucentSort);
                 pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
+                // Bind shared uniforms AFTER setPipeline (per layer, like vanilla DrawSeparate
+                // binds its per-group uniforms after setting the pipeline): sampler bindings
+                // recorded before the first pipeline switch were lost on the OpenGL backend,
+                // which zeroed the lightmap sample and rendered terrain black.
+                pass.setUniform("TerrainUniform", terrainTransformUBO);
+                pass.setUniform("Sampler0", atlasView, sampler);
+                pass.setUniform("Sampler2", lightmapView, lightmapSampler);
+                if (fog) {
+                    pass.setUniform("SkySampler", improvedFog.skyView(), clampNearest);
+                    if (clouds) {
+                        pass.setUniform("CloudsSampler", improvedFog.cloudsView(), clampNearest);
+                        pass.setUniform("CloudsDepthSampler", improvedFog.cloudsDepthView(), clampNearest);
+                    }
+                }
 
                 int count = NativeEngine.rendererBuildLayer(layer.ordinal());
                 if (count <= 0) {
                     continue;
                 }
-                // Read the native draw list once to size the shared quad index buffer.
+                if (drawResourceIds.length < count) {
+                    int grown = Math.max(count, drawResourceIds.length * 2);
+                    drawResourceIds = new long[grown];
+                    drawIndexCounts = new int[grown];
+                }
+                // Single FFM pass over the native draw list: size index buffer, cache draw
+                // metadata, and build ChunkSectionInfo[] in one loop instead of three.
                 int maxIndices = 0;
-                for (int i = 0; i < count; i++) {
-                    if (NativeEngine.rendererDraw(i, DRAW)) {
-                        maxIndices = Math.max(maxIndices, DRAW.indexCount);
-                    }
-                }
-                if (maxIndices <= 0) {
-                    continue;
-                }
-                var sequential = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
-                GpuBuffer indexBuffer = sequential.getBuffer(maxIndices);
-                IndexType indexType = sequential.type();
-                pass.setIndexBuffer(indexBuffer, indexType);
-
                 DynamicGpuData.ChunkSectionInfo[] infos = new DynamicGpuData.ChunkSectionInfo[count];
                 int infoCount = 0;
                 for (int i = 0; i < count; i++) {
                     if (!NativeEngine.rendererDraw(i, DRAW)) {
                         break;
                     }
-                    infos[i] = new DynamicGpuData.ChunkSectionInfo(
+                    drawResourceIds[infoCount] = DRAW.resourceId;
+                    drawIndexCounts[infoCount] = DRAW.indexCount;
+                    if (DRAW.indexCount > maxIndices) {
+                        maxIndices = DRAW.indexCount;
+                    }
+                    infos[infoCount] = new DynamicGpuData.ChunkSectionInfo(
                             DRAW.sectionX, DRAW.sectionY, DRAW.sectionZ, DRAW.visibility,
                             DRAW.bufferStartOffset, DRAW.bakedBufferOffset);
                     infoCount++;
                 }
+                if (infoCount == 0 || maxIndices <= 0) {
+                    continue;
+                }
                 if (infoCount < count) {
                     count = infoCount;
-                    if (count == 0) {
-                        continue;
-                    }
                     infos = java.util.Arrays.copyOf(infos, count);
                 }
+                var sequential = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+                GpuBuffer indexBuffer = sequential.getBuffer(maxIndices);
+                IndexType indexType = sequential.type();
+                pass.setIndexBuffer(indexBuffer, indexType);
+
                 GpuBufferSlice[] slices = RenderSystem.getDynamicUniforms().writeChunkSections(infos);
                 drawsThisFrame += count;
                 for (int i = 0; i < count; i++) {
-                    if (!NativeEngine.rendererDraw(i, DRAW)) {
-                        break;
-                    }
-                    GpuBuffer vertexBuffer = BUFFERS.get(DRAW.resourceId);
+                    long rid = drawResourceIds[i];
+                    GpuBuffer vertexBuffer = BUFFERS.get(rid);
                     if (vertexBuffer == null || vertexBuffer.isClosed()) {
                         continue;
+                    }
+                    int li = layer.ordinal();
+                    if (li >= 0 && li < 3 && !DIAG_DRAW_LOGGED[li]) {
+                        byte[] sample = DIAG_SAMPLE_BYTES.remove(rid);
+                        if (sample != null) {
+                            DIAG_DRAW_LOGGED[li] = true;
+                            int quadCount = drawIndexCounts[i] / 6;
+                            int bakedByte = quadCount * 32;
+                            String bakedSummary = "oob";
+                            if (bakedByte + 20 <= sample.length) {
+                                ByteBuffer bb = ByteBuffer.wrap(sample).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                                float px = bb.getFloat(bakedByte);
+                                float py = bb.getFloat(bakedByte + 4);
+                                float pz = bb.getFloat(bakedByte + 8);
+                                float u = bb.getFloat(bakedByte + 12);
+                                float v = bb.getFloat(bakedByte + 16);
+                                bakedSummary = String.format("pos=(%.3f,%.3f,%.3f) uv=(%.4f,%.4f)", px, py, pz, u, v);
+                            }
+                            dev.fcr.integration.fabric.FcrMod.LOGGER.info(
+                                    "[FCR-DIAG] layer {} draw: rid={} idx={} quads={} bakedByte={}B size={}B v0={}",
+                                    li, rid, drawIndexCounts[i], quadCount, bakedByte, sample.length, bakedSummary);
+                        }
                     }
                     // Vanilla DrawSeparate binds the whole allocation as a GpuBufferSlice;
                     // mirror that exactly (the OpenGL backend resolves texel-buffer bindings
                     // from the slice, and the whole-buffer overload is not what vanilla uses).
                     pass.setUniform("TerrainVertexBuffer", vertexBuffer.slice());
                     pass.setUniform("ChunkSection", slices[i]);
-                    pass.drawIndexed(DRAW.indexCount, 1, 0, 0, 0);
+                    pass.drawIndexed(drawIndexCounts[i], 1, 0, 0, 0);
                 }
             }
             return true;
@@ -249,9 +284,29 @@ public final class FcrNativeRenderer {
                 return false;
             }
             GpuDevice device = RenderSystem.getDevice();
+            // CRITICAL: the buffer handed to RenderPearl must be DIRECT. The OpenGL backend
+            // forwards it to glNamedBufferStorage via LWJGL's MemoryUtil.memAddress(), which
+            // returns 16 (not a real address) for heap buffers like ByteBuffer.wrap(...) —
+            // the Intel driver then dereferenced address ~0xC and crashed the JVM
+            // (hs_err in ig9icd64.dll). Vanilla never hits this because it creates terrain
+            // buffers size-only and uploads through a staging buffer. A direct buffer's
+            // address is real native memory the driver can read during the upload call.
+            ByteBuffer data = ByteBuffer.allocateDirect(size);
+            data.put(bytes, 0, size);
+            data.flip();
             GpuBuffer buffer = device.createBuffer(() -> "FCr terrain section",
-                    GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER,
-                    ByteBuffer.wrap(bytes, 0, size));
+                    GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER, data);
+            if (layer >= 0 && layer < 3 && !DIAG_LAYER_LOGGED[layer]) {
+                DIAG_LAYER_LOGGED[layer] = true;
+                DIAG_SAMPLE_BYTES.put(resourceId, bytes.clone());
+                StringBuilder hex = new StringBuilder();
+                for (int i = 0; i < Math.min(32, bytes.length); i++) {
+                    hex.append(String.format("%02X ", bytes[i]));
+                }
+                dev.fcr.integration.fabric.FcrMod.LOGGER.info(
+                        "[FCR-DIAG] layer {} first GPU buffer: rid={} size={} bytes, face0={}",
+                        layer, resourceId, size, hex);
+            }
             GpuBuffer previous = BUFFERS.put(resourceId, buffer);
             if (previous != null) {
                 try {

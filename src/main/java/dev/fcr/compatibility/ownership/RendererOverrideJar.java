@@ -40,12 +40,24 @@ public final class RendererOverrideJar {
 
     static {
         Map<String, Boolean> options = new LinkedHashMap<>();
+        // Required: Sodium 0.9.4 has no granular mixin.core.render.world rule; mixin.core is the
+        // smallest switch that disables LevelRendererMixin / LevelExtractorMixin / ViewAreaMixin.
         options.put("mixin.core", false);
+        // Dependent on mixin.core terrain/world hooks and immediate vertex-writer interfaces:
         options.put("mixin.features.render.world", false);
         options.put("mixin.features.render.entity", false);
         options.put("mixin.features.render.immediate", false);
         options.put("mixin.features.render.particle", false);
-        options.put("mixin.features.render.gui", false);
+        // Sodium's Video Settings screen breaks when mixin.core (core.gui.* accessors) is disabled,
+        // so disable the OptionsScreen hook too and let Minecraft's working vanilla screen open.
+        options.put("mixin.features.gui.hooks.settings", false);
+        // Unconflicted Sodium features left ENABLED:
+        // - mixin.features.gui.hooks.debug / console (F3 info, console hooks)
+        // - mixin.features.render.gui (GUI font/outline rendering)
+        // - mixin.features.render.model (item model generator)
+        // - mixin.features.textures.animations / scan (animated texture tracking)
+        // - mixin.features.world.biome (biome lookup optimization)
+        // - mixin.workarounds.* (GL context, event loop, minimized window workarounds)
         OPTIONS = Collections.unmodifiableMap(options);
     }
 
@@ -119,10 +131,14 @@ public final class RendererOverrideJar {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream(1024);
             try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-                zip.putNextEntry(new ZipEntry("fabric.mod.json"));
+                ZipEntry modJson = new ZipEntry("fabric.mod.json");
+                modJson.setTime(0L);
+                zip.putNextEntry(modJson);
                 zip.write(fabricModJson().getBytes(StandardCharsets.UTF_8));
                 zip.closeEntry();
-                zip.putNextEntry(new ZipEntry("META-INF/MANIFEST.MF"));
+                ZipEntry manifest = new ZipEntry("META-INF/MANIFEST.MF");
+                manifest.setTime(0L);
+                zip.putNextEntry(manifest);
                 zip.write(("Manifest-Version: 1.0\nImplementation-Title: FCR Primary Renderer Override\n"
                         + "Implementation-Version: " + VERSION + "\n").getBytes(StandardCharsets.UTF_8));
                 zip.closeEntry();

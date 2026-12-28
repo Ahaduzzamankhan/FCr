@@ -23,6 +23,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -93,6 +94,7 @@ public final class FcrSectionCompiler {
         int[] fluidColors = new int[CELLS];
         byte[] heights = new byte[CELLS];
         int[] tints = new int[CELLS * 3];
+        float[] offsets = new float[CELLS * 3];
         byte[] solid = new byte[SIDE_CELLS];
         short[] light = new short[SIDE_CELLS];
         List<BlockEntity> blockEntities = new ArrayList<>();
@@ -149,6 +151,12 @@ public final class FcrSectionCompiler {
                         tints[base] = tintColor(blockColors, state, 0, region, cursor);
                         tints[base + 1] = tintColor(blockColors, state, 1, region, cursor);
                         tints[base + 2] = tintColor(blockColors, state, 2, region, cursor);
+                        if (modelIds[cell] != 0) {
+                            Vec3 offset = state.getOffset(cursor);
+                            offsets[base] = (float) offset.x;
+                            offsets[base + 1] = (float) offset.y;
+                            offsets[base + 2] = (float) offset.z;
+                        }
                     }
 
                     if (state.hasBlockEntity()) {
@@ -163,11 +171,12 @@ public final class FcrSectionCompiler {
         if (cancelled.getAsBoolean()) {
             return null;
         }
+        logExtractionDiagnostics(solid, light, tints, modelIds);
 
         long handle;
         try {
-            handle = NativeEngine.compileSection(originX >> 4, originY >> 4, originZ >> 4,
-                    modelIds, fluidIds, fluidColors, heights, solid, light, tints);
+            handle = NativeEngine.compileSectionWithOffsets(originX >> 4, originY >> 4, originZ >> 4,
+                    modelIds, fluidIds, fluidColors, heights, solid, light, tints, offsets);
         } catch (Throwable error) {
             System.err.println("[FCR] native section compile failed: " + error);
             return null;
@@ -185,6 +194,44 @@ public final class FcrSectionCompiler {
         }
         long visibility = NativeEngine.meshVisibility(handle);
         return new FcrSectionMesh(handle, visibility, quadCounts, originX >> 4, originY >> 4, originZ >> 4, blockEntities);
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger DIAG_COMPILES =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** One-time log of extracted light/tint averages (diagnoses black primary terrain). */
+    private static void logExtractionDiagnostics(byte[] solid, short[] light, int[] tints, int[] modelIds) {
+        int count = DIAG_COMPILES.incrementAndGet();
+        if (count > 3) {
+            return;
+        }
+        long skySum = 0;
+        long blockSum = 0;
+        int skyNonzero = 0;
+        for (short value : light) {
+            int sky = value & 0xFF;
+            int block = (value >> 8) & 0xFF;
+            skySum += sky;
+            blockSum += block;
+            if (sky > 0) {
+                skyNonzero++;
+            }
+        }
+        int tintNonzero = 0;
+        int modelCells = 0;
+        for (int cell = 0; cell < CELLS; cell++) {
+            if (modelIds[cell] != 0) {
+                modelCells++;
+                if (tints[cell * 3] != 0 && tints[cell * 3] != 0xFFFFFFFF) {
+                    tintNonzero++;
+                }
+            }
+        }
+        System.err.println("[FCR-DIAG] compile #" + count
+                + " avgSky=" + (skySum / (double) light.length)
+                + " avgBlock=" + (blockSum / (double) light.length)
+                + " skyNonzero=" + skyNonzero + "/" + light.length
+                + " modelCells=" + modelCells + " tintedCells=" + tintNonzero);
     }
 
     private static int sideIndex(int x, int y, int z) {
@@ -229,6 +276,8 @@ public final class FcrSectionCompiler {
                 for (Direction direction : directions) {
                     quadCount += part.getQuads(direction).size();
                 }
+                // Match vanilla ModelBlockRenderer: include unculled quads (bamboo, grass, flowers, torches, etc.).
+                quadCount += part.getQuads(null).size();
             }
             if (quadCount == 0) {
                 return 0;
@@ -240,35 +289,42 @@ public final class FcrSectionCompiler {
             for (BlockStateModelPart part : parts) {
                 int aoFlag = part.useAmbientOcclusion() ? 1 : 0;
                 for (Direction direction : directions) {
-                    List<BakedQuad> quads = part.getQuads(direction);
-                    for (BakedQuad quad : quads) {
-                        for (int corner = 0; corner < 4; corner++) {
-                            var p = quad.position(corner);
-                            int base = q * 12 + corner * 3;
-                            positions[base] = p.x();
-                            positions[base + 1] = p.y();
-                            positions[base + 2] = p.z();
-                            uvs[q * 4 + corner] = quad.packedUV(corner);
-                        }
-                        var info = quad.materialInfo();
-                        Direction quadDir = quad.direction();
-                        int dir = (quadDir == null ? direction : quadDir).ordinal();
-                        int layer = info.layer().ordinal();
-                        int m = q * MODEL_META_STRIDE;
-                        meta[m] = dir;
-                        meta[m + 1] = layer;
-                        meta[m + 2] = info.tintIndex();
-                        meta[m + 3] = info.lightEmission();
-                        meta[m + 4] = aoFlag;
-                        q++;
-                    }
+                    q = appendQuads(part.getQuads(direction), direction, aoFlag, positions, uvs, meta, q);
                 }
+                q = appendQuads(part.getQuads(null), null, aoFlag, positions, uvs, meta, q);
             }
             return NativeEngine.modelRegister(modelId, positions, uvs, meta) > 0 ? 1 : 0;
         } catch (Throwable error) {
             System.err.println("[FCR] model extraction failed for " + state + ": " + error);
             return 0;
         }
+    }
+
+    private static int appendQuads(List<BakedQuad> quads, Direction direction, int aoFlag,
+                                   float[] positions, long[] uvs, int[] meta, int q) {
+        for (BakedQuad quad : quads) {
+            for (int corner = 0; corner < 4; corner++) {
+                var p = quad.position(corner);
+                int base = q * 12 + corner * 3;
+                positions[base] = p.x();
+                positions[base + 1] = p.y();
+                positions[base + 2] = p.z();
+                uvs[q * 4 + corner] = quad.packedUV(corner);
+            }
+            var info = quad.materialInfo();
+            Direction quadDir = quad.direction();
+            // dir == 6 is the Rust mesher's sentinel for unculled quads (no face-culling normal).
+            int dir = direction == null ? 6 : (quadDir == null ? direction : quadDir).ordinal();
+            int layer = info.layer().ordinal();
+            int m = q * MODEL_META_STRIDE;
+            meta[m] = dir;
+            meta[m + 1] = layer;
+            meta[m + 2] = info.tintIndex();
+            meta[m + 3] = info.lightEmission();
+            meta[m + 4] = aoFlag;
+            q++;
+        }
+        return q;
     }
 
     private static int fluidModelId(FluidStateModelSet fluidSet, FluidState fluidState) {
@@ -288,15 +344,26 @@ public final class FcrSectionCompiler {
                 if (model == null || model.stillMaterial() == null) {
                     return 0;
                 }
-                TextureAtlasSprite sprite = model.stillMaterial().sprite();
-                if (sprite == null) {
+                TextureAtlasSprite stillSprite = model.stillMaterial().sprite();
+                if (stillSprite == null) {
                     return 0;
                 }
-                float u0 = sprite.getU0();
-                float u1 = sprite.getU1();
-                float v0 = sprite.getV0();
-                float v1 = sprite.getV1();
-                float[] uvs = {u0, v0, u1, v1, u0, v0, u1, v1};
+                float u0 = stillSprite.getU0();
+                float u1 = stillSprite.getU1();
+                float v0 = stillSprite.getV0();
+                float v1 = stillSprite.getV1();
+                // Match vanilla FluidRenderer: side faces use the flowing sprite cropped to [0..0.5].
+                TextureAtlasSprite sideSprite = model.flowingMaterial() != null
+                        ? model.flowingMaterial().sprite()
+                        : stillSprite;
+                if (sideSprite == null) {
+                    sideSprite = stillSprite;
+                }
+                float su0 = sideSprite.getU(0.0f);
+                float su1 = sideSprite.getU(0.5f);
+                float sv0 = sideSprite.getV(0.0f);
+                float sv1 = sideSprite.getV(0.5f);
+                float[] uvs = {u0, v0, u1, v1, su0, sv0, su1, sv1};
                 int color = 0xFFFFFFFF;
                 try {
                     BlockTintSource tint = model.tintSource();

@@ -155,6 +155,7 @@ struct Context<'a> {
     solid: &'a [u8],
     light: &'a [u16],
     tints: &'a [u32],
+    offsets: Option<&'a [f32]>,
 }
 
 impl<'a> Context<'a> {
@@ -258,10 +259,16 @@ impl<'a> Context<'a> {
         }
         let (light, brightness) = self.quad_light_and_brightness(quad, x, y, z);
         let color = self.tint_color(cell, quad.tint_index);
+        let (ox, oy, oz) = if let Some(offsets) = self.offsets {
+            let base = cell * 3;
+            (offsets[base], offsets[base + 1], offsets[base + 2])
+        } else {
+            (0.0, 0.0, 0.0)
+        };
         let built = &mut layers[layer];
         let baked = built.template_id(quad);
         built.faces.push(FaceRec {
-            pos_packed: pack_position(x as f32, y as f32, z as f32),
+            pos_packed: pack_position(x as f32 + ox, y as f32 + oy, z as f32 + oz),
             color_argb: color,
             brightness,
             light,
@@ -347,17 +354,16 @@ impl<'a> Context<'a> {
                     let base_color = if cell_color == 0 { fm.color_argb } else { cell_color };
                     let color = if base_color == 0 { 0xFFFF_FFFF } else { base_color };
                     let [u0, v0, u1, v1] = fm.top_rect;
-                    let fx = x as f32;
-                    let fy = y as f32;
-                    let fz = z as f32;
                     let above_solid = solid_at(self.solid, x, y + 1, z);
                     let above_same = y < 15 && self.fluid_ids[cell + 256] == fid;
                     if !above_solid && !above_same {
+                        // Vertices must be block-local [0..1]; emit_fluid_quad packs (x, y, z)
+                        // into FaceRec.pos_packed. Adding fx/fy/fz here doubled fluid offsets.
                         let pos = [
-                            [fx, fy + h, fz],
-                            [fx, fy + h, fz + 1.0],
-                            [fx + 1.0, fy + h, fz + 1.0],
-                            [fx + 1.0, fy + h, fz],
+                            [0.0, h, 0.0],
+                            [0.0, h, 1.0],
+                            [1.0, h, 1.0],
+                            [1.0, h, 0.0],
                         ];
                         let uv = [[u0, v0], [u0, v1], [u1, v1], [u1, v0]];
                         self.emit_fluid_quad(layers, fm.layer, 1, pos, uv, color, x, y, z, h)?;
@@ -382,10 +388,10 @@ impl<'a> Context<'a> {
                         -1,
                         2,
                         [
-                            [fx + 1.0, fy, fz],
-                            [fx, fy, fz],
-                            [fx, fy + h, fz],
-                            [fx + 1.0, fy + h, fz],
+                            [1.0, 0.0, 0.0],
+                            [0.0, 0.0, 0.0],
+                            [0.0, h, 0.0],
+                            [1.0, h, 0.0],
                         ],
                     )?;
                     try_side(
@@ -393,10 +399,10 @@ impl<'a> Context<'a> {
                         1,
                         3,
                         [
-                            [fx, fy, fz + 1.0],
-                            [fx + 1.0, fy, fz + 1.0],
-                            [fx + 1.0, fy + h, fz + 1.0],
-                            [fx, fy + h, fz + 1.0],
+                            [0.0, 0.0, 1.0],
+                            [1.0, 0.0, 1.0],
+                            [1.0, h, 1.0],
+                            [0.0, h, 1.0],
                         ],
                     )?;
                     try_side(
@@ -404,10 +410,10 @@ impl<'a> Context<'a> {
                         0,
                         4,
                         [
-                            [fx, fy, fz],
-                            [fx, fy, fz + 1.0],
-                            [fx, fy + h, fz + 1.0],
-                            [fx, fy + h, fz],
+                            [0.0, 0.0, 0.0],
+                            [0.0, 0.0, 1.0],
+                            [0.0, h, 1.0],
+                            [0.0, h, 0.0],
                         ],
                     )?;
                     try_side(
@@ -415,10 +421,10 @@ impl<'a> Context<'a> {
                         0,
                         5,
                         [
-                            [fx + 1.0, fy, fz + 1.0],
-                            [fx + 1.0, fy, fz],
-                            [fx + 1.0, fy + h, fz],
-                            [fx + 1.0, fy + h, fz + 1.0],
+                            [1.0, 0.0, 1.0],
+                            [1.0, 0.0, 0.0],
+                            [1.0, h, 0.0],
+                            [1.0, h, 1.0],
                         ],
                     )?;
                 }
@@ -494,7 +500,7 @@ fn serialize_layer(built: &BuiltLayer) -> Result<LayerMesh, String> {
     })
 }
 
-/// Compiles one section mesh from extracted Minecraft data.
+/// Compiles one section mesh from extracted Minecraft data (without per-cell block offsets).
 #[allow(clippy::too_many_arguments)]
 pub fn compile_section(
     models: &HashMap<u32, Arc<Model>>,
@@ -507,6 +513,35 @@ pub fn compile_section(
     light: &[u16],
     tints: &[u32],
 ) -> Result<SectionMesh, String> {
+    compile_section_with_offsets(
+        models,
+        fluids,
+        model_ids,
+        fluid_ids,
+        fluid_colors,
+        heights,
+        solid,
+        light,
+        tints,
+        None,
+    )
+}
+
+/// Compiles one section mesh with optional per-cell block offsets (`blockState.getOffset(pos)`),
+/// matching vanilla `ModelBlockRenderer` placement for bamboo, grass, flowers, and hanging plants.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_section_with_offsets(
+    models: &HashMap<u32, Arc<Model>>,
+    fluids: &HashMap<u32, FluidModel>,
+    model_ids: &[u32],
+    fluid_ids: &[u32],
+    fluid_colors: &[u32],
+    heights: &[u8],
+    solid: &[u8],
+    light: &[u16],
+    tints: &[u32],
+    offsets: Option<&[f32]>,
+) -> Result<SectionMesh, String> {
     if model_ids.len() < 4096
         || fluid_ids.len() < 4096
         || fluid_colors.len() < 4096
@@ -514,6 +549,7 @@ pub fn compile_section(
         || solid.len() < crate::visibility::SIDE_CELLS
         || light.len() < crate::visibility::SIDE_CELLS
         || tints.len() < 4096 * 3
+        || offsets.is_some_and(|o| o.len() < 4096 * 3)
     {
         return Err("section compile: input buffers are smaller than the section layout".to_string());
     }
@@ -527,6 +563,7 @@ pub fn compile_section(
         solid,
         light,
         tints,
+        offsets,
     };
     let mut layers: [BuiltLayer; LAYERS] = std::array::from_fn(|_| BuiltLayer::default());
     ctx.mesh_fluids(&mut layers)?;
@@ -734,10 +771,12 @@ mod tests {
         let (models, fluids) = store.snapshot();
         let model_ids = vec![0u32; 4096];
         let mut fluid_ids = vec![0u32; 4096];
-        fluid_ids[cell_index(0, 0, 0)] = 3;
+        // Place fluid away from origin (5, 3, 7) to ensure baked template vertices stay block-local [0..1]
+        // and are not double-offset by FaceRec.pos_packed.
+        fluid_ids[cell_index(5, 3, 7)] = 3;
         let fluid_colors = vec![0u32; 4096];
         let mut heights = vec![0u8; 4096];
-        heights[0] = 16;
+        heights[cell_index(5, 3, 7)] = 16;
         let solid = vec![0u8; crate::visibility::SIDE_CELLS];
         let light = vec![0u16; crate::visibility::SIDE_CELLS];
         let tints = vec![0xFFFF_FFFFu32; 4096 * 3];
@@ -756,5 +795,12 @@ mod tests {
         // Top + four horizontal sides.
         assert_eq!(mesh.quads[2], 5);
         assert_eq!(mesh.quads[0], 0);
+        // Verify baked vertices are block-local (0.0..=1.0), not offset by (5, 3, 7).
+        let bytes = &mesh.layers[2].bytes;
+        let baked_start = 5 * FACE_SIZE;
+        let vx = f32::from_le_bytes(bytes[baked_start..baked_start + 4].try_into().unwrap());
+        let vy = f32::from_le_bytes(bytes[baked_start + 4..baked_start + 8].try_into().unwrap());
+        let vz = f32::from_le_bytes(bytes[baked_start + 8..baked_start + 12].try_into().unwrap());
+        assert!((0.0..=1.0).contains(&vx) && (0.0..=1.0).contains(&vy) && (0.0..=1.0).contains(&vz));
     }
 }

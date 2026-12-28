@@ -75,28 +75,25 @@ public final class FabricRendererTakeover implements PrimaryTakeover {
 
             if (eligible) {
                 try {
-                    boolean changed = writeOverrideJar();
                     TakeoverReport.Outcome outcome;
                     String detail;
                     if (currentCompanionLoaded) {
-                        // The companion mod is loaded in this session, so Sodium's mixin plugin
-                        // has already read its documented `sodium:options` overrides and
-                        // disabled the overlapping groups. Presence of the loaded companion is
-                        // the deterministic signal; a reflective re-read of Sodium's config at
-                        // mixin-plugin load time is timing-fragile (its services may not be
-                        // initialized yet) and previously produced a false FAILED that left
-                        // Sodium's core mixins disabled with no replacement hook -> crash.
+                        // Already loaded by Fabric Loader in this session; never attempt to
+                        // overwrite the open jar on Windows (it is locked by the running JVM).
                         outcome = TakeoverReport.Outcome.APPLIED;
                         detail = "companion override " + RendererOverrideJar.fileName()
                                 + " loaded; overlapping Sodium-family terrain mixins are bypassed";
-                    } else if (anyCompanionLoaded) {
-                        outcome = TakeoverReport.Outcome.PENDING_RESTART;
-                        detail = "wrote updated takeover override " + overridePath
-                                + "; restart Minecraft to activate it";
                     } else {
-                        outcome = TakeoverReport.Outcome.PENDING_RESTART;
-                        detail = "wrote " + overridePath + (changed ? "" : " (unchanged)")
-                                + "; restart Minecraft to apply the takeover";
+                        boolean changed = writeOverrideJar();
+                        if (anyCompanionLoaded) {
+                            outcome = TakeoverReport.Outcome.PENDING_RESTART;
+                            detail = "wrote updated takeover override " + overridePath
+                                    + "; restart Minecraft to activate it";
+                        } else {
+                            outcome = TakeoverReport.Outcome.PENDING_RESTART;
+                            detail = "wrote " + overridePath + (changed ? "" : " (unchanged)")
+                                    + "; restart Minecraft to apply the takeover";
+                        }
                     }
                     for (String owner : required) {
                         reports.add(new TakeoverReport(owner, outcome, detail));
