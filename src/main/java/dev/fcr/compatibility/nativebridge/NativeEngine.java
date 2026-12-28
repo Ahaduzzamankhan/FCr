@@ -32,6 +32,7 @@ public final class NativeEngine {
     private static int configuredThreads = 1;
     private static int configuredProfile;
     private static int configuredBatch = 16;
+    private static long engineGeneration;
 
     private NativeEngine() {
     }
@@ -86,6 +87,7 @@ public final class NativeEngine {
         status = Status.FALLBACK_JAVA;
         detail = why;
         engine = MemorySegment.NULL;
+        engineGeneration++;
         closeBindings();
     }
 
@@ -103,6 +105,13 @@ public final class NativeEngine {
 
     public static boolean loaded() {
         return available;
+    }
+
+    /** Increments whenever a native engine instance is destroyed; stale mesh handles reject it. */
+    public static long engineGeneration() {
+        synchronized (LOCK) {
+            return engineGeneration;
+        }
     }
 
     /** Loaded native library ABI version, or 0 when no native library is active. */
@@ -318,6 +327,7 @@ public final class NativeEngine {
         }
         available = false;
         engine = MemorySegment.NULL;
+        engineGeneration++;
         closeBindings();
     }
 
@@ -433,5 +443,235 @@ public final class NativeEngine {
         } catch (Throwable ignored) {
             return 0L;
         }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // ABI 3: native chunk engine and GPU terrain renderer facade
+    // ---------------------------------------------------------------------------------------
+
+    /** True when the loaded native library exports the complete ABI 3 renderer surface. */
+    public static boolean supportsRenderer() {
+        synchronized (LOCK) {
+            return available && abiVersion >= 3 && bindings != null && bindings.supportsRenderer();
+        }
+    }
+
+    private static NativeBindings rendererBindings() {
+        synchronized (LOCK) {
+            if (!available || abiVersion < 3 || bindings == null || !bindings.supportsRenderer()) {
+                return null;
+            }
+            return bindings;
+        }
+    }
+
+    private static MemorySegment rendererEngine() {
+        synchronized (LOCK) {
+            if (!available || engine == null || engine.address() == 0L) {
+                return null;
+            }
+            return engine;
+        }
+    }
+
+    public static void schedConfigure(int recompileQuota, double rekeyDistanceBlocks) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return;
+        }
+        b.schedConfigure(e, Math.max(0, recompileQuota), rekeyDistanceBlocks);
+    }
+
+    public static int schedAdd(long taskId, int x, int y, int z, boolean recompile) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return -1;
+        }
+        return b.schedAdd(e, taskId, x, y, z, recompile);
+    }
+
+    public static int schedRemove(long taskId) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        return b.schedRemove(e, taskId);
+    }
+
+    public static void schedSetCamera(double x, double y, double z) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return;
+        }
+        b.schedSetCamera(e, x, y, z);
+    }
+
+    /** Returns the polled native task id, or -1 when empty/unavailable. */
+    public static long schedPoll() {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return -1L;
+        }
+        return b.schedPoll(e);
+    }
+
+    public static int schedSize() {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        return b.schedSize(e);
+    }
+
+    public static int schedClear() {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        return b.schedClear(e);
+    }
+
+    public static int modelRegister(int modelId, float[] positions, long[] uvs, int[] meta) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        return b.modelRegister(e, modelId, positions, uvs, meta);
+    }
+
+    public static int fluidRegister(int fluidModelId, int layer, int colorArgb, float[] uvs) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        return b.fluidRegister(e, fluidModelId, layer, colorArgb, uvs);
+    }
+
+    public static long compileSection(int sx, int sy, int sz,
+                                      int[] modelIds, int[] fluidIds, int[] fluidColors, byte[] heights,
+                                      byte[] solid, short[] light, int[] tints) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0L;
+        }
+        return b.compileSection(e, sx, sy, sz, modelIds, fluidIds, fluidColors, heights, solid, light, tints);
+    }
+
+    public static int meshQuadCount(long mesh, int layer) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null || mesh == 0L) {
+            return 0;
+        }
+        return b.meshQuadCount(e, mesh, layer);
+    }
+
+    public static long meshVisibility(long mesh) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null || mesh == 0L) {
+            return 0L;
+        }
+        return b.meshVisibility(e, mesh);
+    }
+
+    public static byte[] meshLayerBytes(long mesh, int layer) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null || mesh == 0L) {
+            return null;
+        }
+        return b.meshLayerBytes(e, mesh, layer);
+    }
+
+    public static int meshDestroy(long mesh) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null || mesh == 0L) {
+            return 0;
+        }
+        return b.meshDestroy(e, mesh);
+    }
+
+    public static int rendererBeginFrame(float[] matrix, double x, double y, double z) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        return b.rendererBeginFrame(e, matrix, x, y, z);
+    }
+
+    public static int rendererAttach(long mesh, int x, int y, int z) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        return b.rendererAttach(e, mesh, x, y, z);
+    }
+
+    public static int rendererDetach(long mesh) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        return b.rendererDetach(e, mesh);
+    }
+
+    public static int rendererGpuCommand(long[] out) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        return b.rendererGpuCommand(e, out);
+    }
+
+    public static int rendererGpuReady(long resourceId, boolean ok) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        return b.rendererGpuReady(e, resourceId, ok);
+    }
+
+    public static int rendererBuildLayer(int layer) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        return b.rendererBuildLayer(e, layer);
+    }
+
+    public static boolean rendererDraw(int index, NativeBindings.DrawData out) {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return false;
+        }
+        return b.rendererDraw(e, index, out);
+    }
+
+    public static int rendererShutdown() {
+        NativeBindings b = rendererBindings();
+        MemorySegment e = rendererEngine();
+        if (b == null || e == null) {
+            return 0;
+        }
+        return b.rendererShutdown(e);
     }
 }

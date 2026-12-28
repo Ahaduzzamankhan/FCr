@@ -1,8 +1,10 @@
 # FCR — Fast Chunk Renderer
 
 FCR is a client-side Fabric rendering engine for **Minecraft Java Edition 26.4.1** (Java 25).
-It uses narrow Mixins, a native Rust engine for chunk visibility work (with a Java fallback), and
-can act as the **primary renderer** through explicit renderer integrations.
+It is a Rust-first terrain rendering engine: the Rust crate owns the chunk scheduler, section
+mesher, visibility/frustum culling, mesh storage and GPU terrain renderer state, while Java is a
+minimal Minecraft/Fabric bridge and RenderPearl call executor. FCR can act as the **primary
+renderer** through explicit renderer integrations.
 
 Source code: <https://github.com/Ahaduzzamankhan/FCr>
 
@@ -28,7 +30,8 @@ When it is **OFF**:
 When it is **ON**:
 
 - FCR verifies its own readiness first: every module that implements an FCR-owned capability
-  must be enabled. If one is disabled by config, FCR does not take ownership.
+  must be enabled, and the ABI 3 native Rust renderer must be loaded. If one is disabled by
+  config or the native renderer is missing, FCR does not take ownership.
 - For every competing renderer that owns a required capability, FCR needs a verified takeover
   report. Ownership is all-or-nothing: no partial takeover.
 - If all checks pass, FCR owns these capabilities: terrain compilation, chunk task scheduling,
@@ -91,35 +94,57 @@ Raw CSV files and charts are in `docs/measurements/`.
 
 ## Native Rust engine
 
-The Rust crate in `native/` (`fcr_native`) handles the CPU-heavy, independent chunk visibility
-math: it resolves the 36-bit section face visibility table from a 4096-bit opaque map with a
-bitmask flood fill. It also owns the adaptive worker pool, batch scheduling, reusable per-thread
-scratch buffers, native memory accounting and native performance counters. ABI 2 adds native
-frustum AABB tests (`fcr_frustum_test_aabb`) and batch chunk-task distance keys
-(`fcr_tasks_distances`), used by the FCr visibility and scheduler paths with Java fallback. The
-result is identical to the Java resolver; the benchmark tool and tests verify equality against
-the vanilla reference.
+The Rust crate in `native/` (`fcr_native`, ABI 3) is the primary terrain rendering engine. It is
+split into clear modules: `scheduler`, `chunk`, `section`, `visibility`, `frustum`, `mesh`,
+`memory`, `gpu`, `shaders`, `render_pass`, `renderer`, `frame` and `worker`.
 
-- **Boundary:** only primitive buffers (long/int arrays) cross into Rust. No Minecraft Java object
-  ever enters native code. Java keeps ownership of Minecraft/Fabric integration, world and chunk
-  lifecycle, block-state access, mixins, game events, renderer ownership, graphics API calls,
-  GPU resources, shaders, native library loading, FFM bindings and fallback handling.
-- **Ownership-dependent Rust work:** the Rust visibility path is used by the FCr visibility
-  module both when the primary renderer toggle is OFF (vanilla path) and when it is ON (FCr owns
-  the capability). When FCr is ON with Sodium bypassed, FCr's own mixins call the native engine
-  instead of Sodium's visibility code.
-- **Bridge:** Java 25 Foreign Function & Memory API (`java.lang.foreign`) with downcall handles.
-  Single-section calls copy the 512-byte map into a reusable per-thread native buffer; batch calls
-  use a short-lived confined arena and copy in/out once.
-- **Adaptive worker pool:** persistent bounded worker threads. Small batches (1 section) and the
-  Maximum Efficiency profile run inline on the calling thread with no wakeup. Balanced uses about
-  half of the CPU threads; Maximum Speed uses all allowed threads. Thread count never exceeds
-  `min(profile budget, native.maxThreads, 64)`.
-- **Error handling:** every native call is guarded; any failure switches to the Java bitmask
-  engine, logs the reason and keeps the game running. `/fcr status`, the GUI and logs show the
-  exact reason.
-- **Memory ownership:** the engine handle and shared arena are owned by `NativeBindings`; engine
-  workers and native scratch are destroyed on world change and disconnect.
+Rust owns:
+
+- **Chunk engine:** task priority queues, deduplication, recompile quota, camera re-keying
+  (`scheduler`); section model/fluid template registry and model ids (`chunk`/`mesh`); section
+  meshing in `mesh.rs` — face culling, ambient occlusion, smooth lighting, tint, vertex/index
+  record generation, baked-quad deduplication, Minecraft 26.4.1 terrain buffer packing; section
+  face visibility masks (`visibility`); frustum AABB tests (`frustum`); mesh metadata and storage
+  (`section`); CPU-side mesh memory accounting (`memory`); worker pool sizing (`worker`).
+- **GPU renderer:** GPU resource IDs and create/destroy/upload command lifecycle (`gpu`);
+  pipeline/layer selection (`shaders`); per-frame draw list construction, layer filtering,
+  frustum culling, translucent back-to-front sorting and draw submission records
+  (`renderer`/`render_pass`); frame camera/frame lifecycle (`frame`).
+
+Java is only the Minecraft/Fabric bridge: mod lifecycle, Mixins, Minecraft object access,
+section/light/tint/model-template extraction into primitive buffers, Java 25 FFM bindings,
+configuration/GUI, compatibility adapters, ownership decisions and the thin RenderPearl call
+executor. No mesh vertices, indices or terrain draw decisions are generated in Java in primary
+mode.
+
+- **FFM boundary:** only primitive buffers, opaque handles and primitive result structs cross into
+  Rust. No Minecraft Java object ever enters native code. The ABI is versioned; ABI 3 adds the
+  chunk engine and renderer exports. ABI 1/2 libraries still load for visibility/math only, but
+  primary takeover is refused when the ABI 3 renderer is missing.
+- **RenderPearl limitation:** Minecraft 26.4.1 graphics objects (`RenderPass`, `GpuBuffer`,
+  texture views, compiled pipelines) are Java objects owned by the game/render thread and cannot
+  cross FFM. Java executes the RenderPearl calls (buffer create/close, uniform bind, pipeline
+  bind, `drawIndexed`) on the render thread, but Rust decides which resources exist, which
+  pipeline/layer is used, which sections are drawn and in what order. Rust also owns every vertex
+  byte; Java copies those bytes once into the GPU buffer that Rust requested. The terrain shader
+  program itself stays Minecraft's compiled RenderPearl terrain pipeline so resource-pack shader
+  variants and Minecraft's graphics state remain valid; Rust owns the layer pipeline selection
+  and the exact terrain vertex format.
+- **Primary ownership:** when "Use FCr as Primary Renderer" is ON, FCR requires a loaded ABI 3
+  native renderer in addition to verified takeover reports and enabled required modules. If any
+  check fails, ownership falls back cleanly to the previous renderer and Java-only mixins are not
+  applied. In primary mode vanilla `SectionCompiler` meshing and vanilla terrain draw submission
+  are cancelled; `FcrSectionMesh` replaces the section mesh and the Rust renderer draws all
+  layers. There is no duplicate terrain rendering path.
+- **Lifecycle:** compile workers attach new meshes and queue GPU create/destroy commands; the
+  render thread drains those commands in the frame hook before drawing. World change/disconnect
+  calls renderer shutdown, drains destroy commands, closes all GPU buffers, clears template
+  caches and recreates the native engine. Native buffers are only read during the single upload
+  copy and are freed when the mesh handle closes.
+- **Fallback outside primary mode:** visibility/frustum/scheduler paths fall back to their
+  existing Java implementations only when FCR is not the primary renderer (or the native
+  library is unavailable before ownership). In primary mode there is no Java terrain mesher or
+  Java renderer fallback.
 
 Packaged libraries (built by GitHub Actions, one JAR contains all of them):
 
@@ -132,15 +157,9 @@ Packaged libraries (built by GitHub Actions, one JAR contains all of them):
 | macOS x86_64 | `native/macos-x86_64/libfcr_native.dylib` |
 
 At startup FCR detects the OS and CPU architecture, extracts only the matching library from the
-JAR, loads it and checks the ABI version. ABI 1 libraries still load without the optional math
-exports; ABI 2 libraries enable them. Unsupported platforms or a failed load fall back to the
-Java engine.
-
-All five libraries in `src/main/resources/native/` are built and unit-tested by the GitHub
-Actions workflow `Build native engine` (run 52142795390). The macOS ARM64 library is
-cross-compiled with Rust on GitHub's Intel macOS runner, because the ARM64 macOS runner label
-stayed in the queue without starting. The `package` job merges all libraries, then runs the mod
-tests and JAR build in CI; that job passed.
+JAR, loads it and checks the ABI version. Unsupported platforms or a failed ABI 3 load keep the
+previous renderer in control. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full
+module and ownership map.
 
 ## In-game GUI
 
@@ -181,7 +200,7 @@ The measured hot spots and the matching FCR modules are listed in `docs/RESEARCH
 | Chunk task queue | `optimization.scheduler.queue` | Binary heap queue with the vanilla selection rules, identity task deduplication, stale-task pruning and queue-wait timing. | terrain compilation, task scheduling |
 | Upload wait backoff | `optimization.scheduler.spinBackoff` | Short spin then bounded park in the upload retry loop (worker threads only). | terrain compilation |
 | Frustum scratch reuse | `optimization.visibility.frustumReuse` | Reuses thread-local offset frustums with the same math. | frustum allocation |
-| Fast visibility graph | `optimization.visibility.visgraphFast` | Native Rust bitmask flood fill when loaded, Java bitmask fallback otherwise; verified equal to vanilla. | terrain compilation, visibility computation |
+| Fast visibility graph | `optimization.visibility.visgraphFast` | Native Rust bitmask flood fill when loaded, Java bitmask fallback outside primary mode; verified equal to vanilla. | terrain compilation, visibility computation |
 | Array-indexed mesh lookup | `optimization.chunk.meshFastLookup` | Array + layer bitmask instead of `EnumMap` lookups. | terrain compilation |
 | Cached layer array | `optimization.chunk.layerArrayCache` | Stops cloning the layer enum array per visible section per frame. | terrain compilation, terrain extraction |
 | Shared block entity snapshot | `optimization.memory.blockEntitySnapshot` | One immutable map copy per chunk per region build, bounded cache cleared every epoch. | terrain compilation, section copy |
@@ -229,7 +248,7 @@ Rust library for visibility math.
 | | FCR | C2ME |
 |---|---|---|
 | Main goal | client chunk render preparation | chunk generation, I/O and loading |
-| Native code | optional Rust visibility engine (Java fallback) | required native modules |
+| Native code | Rust-first terrain engine (ABI 3) | required native modules |
 | Touches world generation or chunk I/O | No | Yes, vanilla behavior kept by default |
 | Replaces the renderer | Yes when the primary renderer toggle is ON and takeover is verified; OFF by default | No |
 | Works with Sodium | OFF: skips terrain modules, keeps frustum reuse and profiling. ON: bypasses overlapping Sodium mixins through the `sodium:options` companion override and owns the terrain pipeline | Not related to rendering |
@@ -340,7 +359,7 @@ you want the title screen. Mods placed in `run/mods` are loaded in dev runs.
   covered by offline unit tests. The primary renderer toggle, Sodium-family takeover, GUI
   toggle, capability report and frame ownership hook were **not** run in the game. In-game
   testing is manual and left to the user.
-- `gpu_upload_ms` is not measured (-1). VRAM use is unchanged by design (no new GPU resources).
+- `gpu_upload_ms` is not measured (-1). Primary mode uses one vertex buffer per non-empty section layer, created from Rust-owned mesh bytes and closed by the Rust resource lifecycle.
 - Earlier smoke runs (Sodium + FCR, vanilla + FCR, baseline) are kept in `docs/measurements/`
   and predate the primary-renderer toggle.
 
@@ -356,6 +375,13 @@ you want the title screen. Mods placed in `run/mods` are loaded in dev runs.
   hooks, so they are disabled during takeover together with the terrain renderer. They are not
   reimplemented by FCr; unrelated mods such as ImmediatelyFast keep their own immediate-mode
   buffering.
+- Primary-mode meshing limitations: block model templates are resolved per block state with a
+  fixed random seed (position-seeded random model variants are not selected per block), face
+  culling uses solid-neighbour culling rather than every `Block.shouldRenderFace` model-shape
+  rule, fluid meshing uses each fluid cell's own height and still texture (no flow-height
+  averaging, flowing texture or fluid overlay pass), and section upload fade is fixed at full
+  visibility. These are Rust implementation gaps to refine in follow-up work; the architecture
+  and ownership are complete.
 - The primary renderer toggle requires a restart. A stale companion override is removed at the
   next start; if it was loaded for the previous session, one additional restart is required to
   restore the previous renderer.

@@ -30,6 +30,11 @@ public final class MixinBindings {
     /** Sodium compatibility mixins, applied only while FCR owns rendering and Sodium is bypassed. */
     private static final Set<String> SODIUM_COMPAT = Set.of("SodiumTextureAtlasCompatMixin");
 
+    /** Primary-renderer integration mixins, applied only while FCR owns the primary renderer. */
+    private static final Set<String> PRIMARY_ONLY = Set.of(
+            "CompileTaskPrimaryMixin", "ChunkSectionsToRenderPrimaryMixin", "SectionRenderAccessor",
+            "SectionRenderDispatcherAccessor");
+
     private MixinBindings() {
     }
 
@@ -39,6 +44,10 @@ public final class MixinBindings {
 
     public static boolean isSodiumCompat(String mixinSimpleName) {
         return SODIUM_COMPAT.contains(mixinSimpleName);
+    }
+
+    public static boolean isPrimaryOnly(String mixinSimpleName) {
+        return PRIMARY_ONLY.contains(mixinSimpleName);
     }
 
     public static OptimizationModule moduleFor(String mixinSimpleName) {

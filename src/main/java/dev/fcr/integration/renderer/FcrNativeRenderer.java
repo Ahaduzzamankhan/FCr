@@ -1,0 +1,291 @@
+package dev.fcr.integration.renderer;
+
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.pipeline.IndexType;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import dev.fcr.compatibility.fallback.FcrRuntime;
+import dev.fcr.compatibility.nativebridge.NativeEngine;
+import dev.fcr.compatibility.ownership.OwnershipDecision;
+import dev.fcr.nativeengine.NativeBindings;
+import net.minecraft.client.renderer.DynamicGpuData;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
+import net.minecraft.client.renderer.oit.OitStage;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import org.joml.Matrix4f;
+
+import java.nio.ByteBuffer;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Thin RenderPearl executor for the Rust terrain renderer. Rust owns section meshes, GPU
+ * resource IDs/lifecycle, visibility/frustum selection, draw ordering and pipeline selection.
+ * This class only executes the RenderPearl calls on the Minecraft render thread and maps native
+ * resource IDs to Minecraft GPU buffers.
+ */
+public final class FcrNativeRenderer {
+    private static final int CMD_CREATE_VERTEX_BUFFER = 1;
+    private static final int CMD_DESTROY_BUFFER = 2;
+    private static final int MAX_COMMANDS_PER_FLUSH = 8192;
+
+    private static final Map<Long, GpuBuffer> BUFFERS = new HashMap<>();
+    private static final long[] COMMAND = new long[5];
+    private static final float[] VIEW_MATRIX = new float[16];
+    private static final NativeBindings.DrawData DRAW = new NativeBindings.DrawData();
+    private static boolean warned;
+
+    private FcrNativeRenderer() {
+    }
+
+    /** True when FCr owns the primary renderer and the native ABI 3 renderer is loaded. */
+    public static boolean primaryActive() {
+        OwnershipDecision ownership = FcrRuntime.ownership();
+        return ownership != null && ownership.fcrActive() && NativeEngine.supportsRenderer();
+    }
+
+    public static void beginFrame(CameraRenderState cameraState) {
+        if (!primaryActive()) {
+            return;
+        }
+        try {
+            if (cameraState != null && cameraState.projectionMatrix != null && cameraState.viewRotationMatrix != null
+                    && cameraState.pos != null) {
+                Matrix4f viewProjection = new Matrix4f(cameraState.projectionMatrix);
+                viewProjection.mul(cameraState.viewRotationMatrix);
+                viewProjection.get(VIEW_MATRIX);
+                NativeEngine.rendererBeginFrame(VIEW_MATRIX, cameraState.pos.x, cameraState.pos.y, cameraState.pos.z);
+            }
+            flushGpuCommands();
+        } catch (Throwable error) {
+            warnOnce("frame begin failed: " + error);
+        }
+    }
+
+    /** Attaches a freshly compiled native mesh to the Rust renderer (called from compile workers). */
+    public static void attachMesh(FcrSectionMesh mesh) {
+        if (mesh == null || !mesh.isCurrentEngine()) {
+            return;
+        }
+        try {
+            NativeEngine.rendererAttach(mesh.handle(), mesh.sectionX(), mesh.sectionY(), mesh.sectionZ());
+        } catch (Throwable error) {
+            warnOnce("attach failed: " + error);
+        }
+    }
+
+    /** Executes one RenderPearl layer pass for the Rust-selected draw list. */
+    public static void renderLayers(ChunkSectionLayer[] layers, GpuSampler sampler, RenderPass pass,
+                                    GpuTextureView atlasView, GpuTextureView lightmapView,
+                                    ChunkSectionsToRender.ImprovedFogTextures improvedFog,
+                                    boolean wireframe, OitStage oitStage, boolean translucentSort,
+                                    GpuBufferSlice terrainTransformUBO) {
+        if (!primaryActive() || pass == null) {
+            return;
+        }
+        try {
+            flushGpuCommands();
+
+            pass.setUniform("TerrainUniform", terrainTransformUBO);
+            pass.setUniform("Sampler0", atlasView, sampler);
+            pass.setUniform("Sampler2", lightmapView,
+                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+
+            boolean fog = improvedFog != null;
+            boolean clouds = fog && improvedFog.cloudsView() != null;
+            GpuSampler clampNearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+            if (fog) {
+                pass.setUniform("SkySampler", improvedFog.skyView(), clampNearest);
+                if (clouds) {
+                    pass.setUniform("CloudsSampler", improvedFog.cloudsView(), clampNearest);
+                    pass.setUniform("CloudsDepthSampler", improvedFog.cloudsDepthView(), clampNearest);
+                }
+            }
+
+            for (ChunkSectionLayer layer : layers) {
+                if (layer == null) {
+                    continue;
+                }
+                RenderPipeline pipeline = layer.pipeline(false, fog, clouds, wireframe, oitStage, translucentSort);
+                pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
+
+                int count = NativeEngine.rendererBuildLayer(layer.ordinal());
+                if (count <= 0) {
+                    continue;
+                }
+                // Read the native draw list once to size the shared quad index buffer.
+                int maxIndices = 0;
+                for (int i = 0; i < count; i++) {
+                    if (NativeEngine.rendererDraw(i, DRAW)) {
+                        maxIndices = Math.max(maxIndices, DRAW.indexCount);
+                    }
+                }
+                if (maxIndices <= 0) {
+                    continue;
+                }
+                var sequential = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+                GpuBuffer indexBuffer = sequential.getBuffer(maxIndices);
+                IndexType indexType = sequential.type();
+                pass.setIndexBuffer(indexBuffer, indexType);
+
+                DynamicGpuData.ChunkSectionInfo[] infos = new DynamicGpuData.ChunkSectionInfo[count];
+                int infoCount = 0;
+                for (int i = 0; i < count; i++) {
+                    if (!NativeEngine.rendererDraw(i, DRAW)) {
+                        break;
+                    }
+                    infos[i] = new DynamicGpuData.ChunkSectionInfo(
+                            DRAW.sectionX, DRAW.sectionY, DRAW.sectionZ, DRAW.visibility,
+                            DRAW.bufferStartOffset, DRAW.bakedBufferOffset);
+                    infoCount++;
+                }
+                if (infoCount < count) {
+                    count = infoCount;
+                    if (count == 0) {
+                        continue;
+                    }
+                    infos = java.util.Arrays.copyOf(infos, count);
+                }
+                GpuBufferSlice[] slices = RenderSystem.getDynamicUniforms().writeChunkSections(infos);
+                for (int i = 0; i < count; i++) {
+                    if (!NativeEngine.rendererDraw(i, DRAW)) {
+                        break;
+                    }
+                    GpuBuffer vertexBuffer = BUFFERS.get(DRAW.resourceId);
+                    if (vertexBuffer == null || vertexBuffer.isClosed()) {
+                        continue;
+                    }
+                    pass.setUniform("TerrainVertexBuffer", vertexBuffer);
+                    pass.setUniform("ChunkSection", slices[i]);
+                    pass.drawIndexed(DRAW.indexCount, 1, 0, 0, 0);
+                }
+            }
+        } catch (Throwable error) {
+            warnOnce("render failed: " + error);
+        }
+    }
+
+    /** Executes all pending GPU create/destroy commands from Rust on the render thread. */
+    public static void flushGpuCommands() {
+        if (!NativeEngine.supportsRenderer()) {
+            return;
+        }
+        int processed = 0;
+        while (processed++ < MAX_COMMANDS_PER_FLUSH) {
+            int op;
+            try {
+                op = NativeEngine.rendererGpuCommand(COMMAND);
+            } catch (Throwable error) {
+                warnOnce("gpu command poll failed: " + error);
+                return;
+            }
+            if (op == 0) {
+                return;
+            }
+            int layer = (int) COMMAND[1];
+            long resourceId = COMMAND[2];
+            long meshHandle = COMMAND[3];
+            int size = (int) COMMAND[4];
+            if (op == CMD_CREATE_VERTEX_BUFFER) {
+                boolean ok = createVertexBuffer(resourceId, meshHandle, layer, size);
+                NativeEngine.rendererGpuReady(resourceId, ok);
+            } else if (op == CMD_DESTROY_BUFFER) {
+                GpuBuffer old = BUFFERS.remove(resourceId);
+                if (old != null) {
+                    try {
+                        old.close();
+                    } catch (Throwable ignored) {
+                        // already closed
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean createVertexBuffer(long resourceId, long meshHandle, int layer, int size) {
+        try {
+            byte[] bytes = NativeEngine.meshLayerBytes(meshHandle, layer);
+            if (bytes == null || bytes.length < size || size <= 0) {
+                return false;
+            }
+            GpuDevice device = RenderSystem.getDevice();
+            GpuBuffer buffer = device.createBuffer(() -> "FCr terrain section",
+                    GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER,
+                    ByteBuffer.wrap(bytes, 0, size));
+            GpuBuffer previous = BUFFERS.put(resourceId, buffer);
+            if (previous != null) {
+                try {
+                    previous.close();
+                } catch (Throwable ignored) {
+                    // already closed
+                }
+            }
+            return true;
+        } catch (Throwable error) {
+            warnOnce("gpu buffer create failed: " + error);
+            return false;
+        }
+    }
+
+    /**
+     * Releases all native renderer resources and Java GPU buffers. Called before the native
+     * engine is recreated or destroyed.
+     */
+    public static void shutdown() {
+        if (!NativeEngine.supportsRenderer()) {
+            BUFFERS.clear();
+            return;
+        }
+        try {
+            NativeEngine.rendererShutdown();
+        } catch (Throwable ignored) {
+            // engine may already be gone
+        }
+        int processed = 0;
+        while (processed++ < MAX_COMMANDS_PER_FLUSH) {
+            int op;
+            try {
+                op = NativeEngine.rendererGpuCommand(COMMAND);
+            } catch (Throwable ignored) {
+                break;
+            }
+            if (op == 0) {
+                break;
+            }
+            if (op == CMD_DESTROY_BUFFER) {
+                GpuBuffer old = BUFFERS.remove(COMMAND[2]);
+                if (old != null) {
+                    try {
+                        old.close();
+                    } catch (Throwable ignored) {
+                        // already closed
+                    }
+                }
+            }
+        }
+        for (GpuBuffer buffer : BUFFERS.values()) {
+            try {
+                buffer.close();
+            } catch (Throwable ignored) {
+                // already closed
+            }
+        }
+        BUFFERS.clear();
+        FcrSectionCompiler.resetCaches();
+    }
+
+    private static void warnOnce(String message) {
+        if (!warned) {
+            warned = true;
+            System.err.println("[FCR] native renderer: " + message);
+        }
+    }
+}

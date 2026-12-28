@@ -36,6 +36,17 @@ public final class RendererOwnership {
     public static OwnershipDecision decide(boolean requestedPrimary, RendererCapabilities detected,
                                             Function<OptimizationModule, Boolean> configEnabled,
                                             List<TakeoverReport> takeoverReports) {
+        return decide(requestedPrimary, detected, configEnabled, takeoverReports, true);
+    }
+
+    /**
+     * Ownership planner with native renderer readiness. FCR refuses primary ownership when the
+     * Rust renderer ABI is not loaded; the previous renderer keeps ownership in that case.
+     */
+    public static OwnershipDecision decide(boolean requestedPrimary, RendererCapabilities detected,
+                                            Function<OptimizationModule, Boolean> configEnabled,
+                                            List<TakeoverReport> takeoverReports,
+                                            boolean nativeRendererReady) {
         RendererCapabilities caps = detected == null ? emptyCapabilities() : detected;
         List<TakeoverReport> reports = takeoverReports == null ? List.of() : takeoverReports;
         Function<OptimizationModule, Boolean> enabled = configEnabled == null ? module -> Boolean.TRUE : configEnabled;
@@ -61,6 +72,9 @@ public final class RendererOwnership {
         }
 
         List<String> blockers = new ArrayList<>();
+        if (!nativeRendererReady) {
+            blockers.add("native Rust terrain renderer is not loaded (ABI 3 with renderer exports is required)");
+        }
         for (OptimizationModule module : OptimizationModule.values()) {
             if (module.primaryRendererRequired() && !Boolean.TRUE.equals(enabled.apply(module))) {
                 blockers.add("required module " + module.configKey() + " is disabled");

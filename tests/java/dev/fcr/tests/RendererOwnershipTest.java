@@ -90,6 +90,14 @@ class RendererOwnershipTest {
     }
 
     @Test
+    void primaryRequiresNativeRendererWithoutNativeOwnership() {
+        OwnershipDecision decision = RendererOwnership.decide(true, detect(), ALL_ON, List.of(), false);
+        assertFalse(decision.fcrActive());
+        assertEquals(RendererOwnership.VANILLA_ID, decision.activeRendererId());
+        assertTrue(decision.detail().contains("native Rust terrain renderer"), decision.detail());
+    }
+
+    @Test
     void unsupportedTakeoverFallsBackToPreviousRenderer() {
         RendererCapabilities caps = detect("vulkanmod");
         OwnershipDecision decision = RendererOwnership.decide(true, caps, ALL_ON,

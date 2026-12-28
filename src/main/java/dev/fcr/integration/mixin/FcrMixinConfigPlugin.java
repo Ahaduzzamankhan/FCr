@@ -50,6 +50,10 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
             return ownership != null && ownership.fcrActive()
                     && capabilities != null && capabilities.hasMod("sodium");
         }
+        if (MixinBindings.isPrimaryOnly(simple)) {
+            OwnershipDecision ownership = FcrRuntime.ownership();
+            return ownership != null && ownership.fcrActive();
+        }
         OptimizationModule module = MixinBindings.moduleFor(simple);
         return module == null || FcrRuntime.active(module);
     }

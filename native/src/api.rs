@@ -1,0 +1,579 @@
+//! Stable C ABI 3 exports for the chunk scheduler, native mesher and GPU terrain renderer.
+//!
+//! All buffers are primitive arrays owned by the Java caller for the duration of the call. Rust
+//! never receives a Java object. Mesh vertex buffers stay in Rust memory until the mesh handle
+//! is destroyed; Java copies them once into a RenderPearl GPU buffer when the renderer asks for
+//! a buffer creation.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use crate::gpu::GpuCommand;
+use crate::mesh;
+use crate::render_pass::GpuDraw;
+use crate::section::SectionMesh;
+use crate::visibility::SIDE_CELLS;
+use crate::Engine;
+
+const CELLS: usize = 4096;
+const TINTS: usize = CELLS * 3;
+
+#[inline]
+fn engine(ptr: *mut Engine) -> Option<&'static Engine> {
+    crate::engine_from_ptr(ptr)
+}
+
+fn fail(engine: Option<&Engine>, message: &str) -> i32 {
+    if let Some(e) = engine {
+        e.set_error(message.to_string());
+    }
+    -1
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scheduler
+// ---------------------------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn fcr_sched_configure(engine_ptr: *mut Engine, quota: u32, rekey_distance: f64) {
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
+    if let Ok(mut scheduler) = engine.scheduler.lock() {
+        *scheduler = crate::scheduler::Scheduler::new(quota, rekey_distance);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_sched_add(
+    engine_ptr: *mut Engine,
+    task_id: u64,
+    x: i32,
+    y: i32,
+    z: i32,
+    recompile: u32,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    match engine.scheduler.lock() {
+        Ok(mut scheduler) => {
+            if scheduler.add(task_id, x, y, z, recompile != 0) {
+                1
+            } else {
+                0
+            }
+        }
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_sched_remove(engine_ptr: *mut Engine, task_id: u64) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    match engine.scheduler.lock() {
+        Ok(mut scheduler) => scheduler.remove(task_id) as i32,
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_sched_set_camera(engine_ptr: *mut Engine, x: f64, y: f64, z: f64) {
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
+    if let Ok(mut scheduler) = engine.scheduler.lock() {
+        scheduler.set_camera(x, y, z);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_sched_poll(
+    engine_ptr: *mut Engine,
+    out_id: *mut u64,
+    out_recompile: *mut u32,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if out_id.is_null() {
+        return 0;
+    }
+    let result = match engine.scheduler.lock() {
+        Ok(mut scheduler) => scheduler.poll(),
+        Err(_) => None,
+    };
+    if let Some((id, recompile)) = result {
+        unsafe {
+            *out_id = id;
+            if !out_recompile.is_null() {
+                *out_recompile = recompile as u32;
+            }
+        }
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_sched_size(engine_ptr: *mut Engine) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    engine.scheduler.lock().map(|s| s.size() as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_sched_clear(engine_ptr: *mut Engine) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    engine
+        .scheduler
+        .lock()
+        .map(|mut s| s.clear().len() as u32)
+        .unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Model templates
+// ---------------------------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn fcr_model_register(
+    engine_ptr: *mut Engine,
+    model_id: u32,
+    quad_count: u32,
+    positions: *const f32,
+    uvs: *const i64,
+    meta: *const i32,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if positions.is_null() || uvs.is_null() || meta.is_null() {
+        return fail(Some(engine), "model_register: null pointer");
+    }
+    let n = quad_count as usize;
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let pos = unsafe { std::slice::from_raw_parts(positions, n * 12) };
+        let uv = unsafe { std::slice::from_raw_parts(uvs, n * 4) };
+        let meta = unsafe { std::slice::from_raw_parts(meta, n * mesh::MODEL_META_STRIDE) };
+        let mut store = engine
+            .models
+            .write()
+            .map_err(|_| "model_register: model lock poisoned".to_string())?;
+        mesh::register_model(&mut store, model_id, quad_count, pos, uv, meta)
+    }));
+    match result {
+        Ok(Ok(())) => 1,
+        Ok(Err(message)) => fail(Some(engine), &message),
+        Err(_) => fail(Some(engine), "model_register: panic"),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_fluid_register(
+    engine_ptr: *mut Engine,
+    fluid_model_id: u32,
+    layer: i32,
+    color_argb: u32,
+    uvs: *const f32,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if uvs.is_null() {
+        return fail(Some(engine), "fluid_register: null pointer");
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let uv = unsafe { std::slice::from_raw_parts(uvs, 8) };
+        let mut store = engine
+            .models
+            .write()
+            .map_err(|_| "fluid_register: model lock poisoned".to_string())?;
+        mesh::register_fluid(&mut store, fluid_model_id, layer, color_argb, uv)
+    }));
+    match result {
+        Ok(Ok(())) => 1,
+        Ok(Err(message)) => fail(Some(engine), &message),
+        Err(_) => fail(Some(engine), "fluid_register: panic"),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Section compile and mesh storage
+// ---------------------------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn fcr_section_compile(
+    engine_ptr: *mut Engine,
+    out_handle: *mut u64,
+    _sx: i32,
+    _sy: i32,
+    _sz: i32,
+    model_ids: *const u32,
+    fluid_ids: *const u32,
+    fluid_colors: *const u32,
+    heights: *const u8,
+    solid: *const u8,
+    light: *const u16,
+    tints: *const u32,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if out_handle.is_null() {
+        return fail(Some(engine), "section_compile: null output handle");
+    }
+    if model_ids.is_null()
+        || fluid_ids.is_null()
+        || fluid_colors.is_null()
+        || heights.is_null()
+        || solid.is_null()
+        || light.is_null()
+        || tints.is_null()
+    {
+        return fail(Some(engine), "section_compile: null input buffer");
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<u64, String> {
+        let model_ids = unsafe { std::slice::from_raw_parts(model_ids, CELLS) };
+        let fluid_ids = unsafe { std::slice::from_raw_parts(fluid_ids, CELLS) };
+        let fluid_colors = unsafe { std::slice::from_raw_parts(fluid_colors, CELLS) };
+        let heights = unsafe { std::slice::from_raw_parts(heights, CELLS) };
+        let solid = unsafe { std::slice::from_raw_parts(solid, SIDE_CELLS) };
+        let light = unsafe { std::slice::from_raw_parts(light, SIDE_CELLS) };
+        let tints = unsafe { std::slice::from_raw_parts(tints, TINTS) };
+        let (models, fluids) = engine
+            .models
+            .read()
+            .map_err(|_| "section_compile: model lock poisoned".to_string())?
+            .snapshot();
+        let section = mesh::compile_section(
+            &models, &fluids, model_ids, fluid_ids, fluid_colors, heights, solid, light, tints,
+        )?;
+        let handle = engine.next_mesh.fetch_add(1, Ordering::Relaxed).max(1);
+        let mut store = engine
+            .meshes
+            .lock()
+            .map_err(|_| "section_compile: mesh lock poisoned".to_string())?;
+        store.insert(handle, Arc::new(section));
+        Ok(handle)
+    }));
+    match result {
+        Ok(Ok(handle)) => {
+            unsafe {
+                *out_handle = handle;
+            }
+            engine.completed_sections.fetch_add(1, Ordering::Relaxed);
+            1
+        }
+        Ok(Err(message)) => fail(Some(engine), &message),
+        Err(_) => fail(Some(engine), "section_compile: panic"),
+    }
+}
+
+/// Returns the vertex bytes of one mesh layer. The pointer stays valid while the mesh handle is
+/// alive. Java copies the bytes into a RenderPearl buffer immediately on the render thread.
+#[no_mangle]
+pub extern "C" fn fcr_mesh_layer_ptr(
+    engine_ptr: *mut Engine,
+    mesh_handle: u64,
+    layer: i32,
+    out_len: *mut u32,
+) -> *const u8 {
+    let Some(engine) = engine(engine_ptr) else {
+        return std::ptr::null();
+    };
+    if !(0..3).contains(&layer) {
+        return std::ptr::null();
+    }
+    let Ok(store) = engine.meshes.lock() else {
+        return std::ptr::null();
+    };
+    let Some(mesh) = store.get(&mesh_handle) else {
+        return std::ptr::null();
+    };
+    let bytes = &mesh.layers[layer as usize].bytes;
+    unsafe {
+        if !out_len.is_null() {
+            *out_len = bytes.len() as u32;
+        }
+    }
+    if bytes.is_empty() {
+        std::ptr::null()
+    } else {
+        bytes.as_ptr()
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_mesh_layer_len(
+    engine_ptr: *mut Engine,
+    mesh_handle: u64,
+    layer: i32,
+) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if !(0..3).contains(&layer) {
+        return 0;
+    }
+    engine
+        .meshes
+        .lock()
+        .ok()
+        .and_then(|store| store.get(&mesh_handle).map(|m| m.layers[layer as usize].bytes.len() as u32))
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_mesh_destroy(engine_ptr: *mut Engine, mesh_handle: u64) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    engine
+        .meshes
+        .lock()
+        .map(|mut store| store.remove(&mesh_handle).is_some() as i32)
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_mesh_visibility(engine_ptr: *mut Engine, mesh_handle: u64) -> u64 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    engine
+        .meshes
+        .lock()
+        .ok()
+        .and_then(|store| store.get(&mesh_handle).map(|m| m.visibility))
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_mesh_quad_count(
+    engine_ptr: *mut Engine,
+    mesh_handle: u64,
+    layer: i32,
+) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if !(0..3).contains(&layer) {
+        return 0;
+    }
+    engine
+        .meshes
+        .lock()
+        .ok()
+        .and_then(|store| store.get(&mesh_handle).map(|m| m.layers[layer as usize].quad_count))
+        .unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Renderer: frame, attach/detach, GPU commands and draw list
+// ---------------------------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn fcr_renderer_begin_frame(
+    engine_ptr: *mut Engine,
+    matrix: *const f32,
+    cam_x: f64,
+    cam_y: f64,
+    cam_z: f64,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if matrix.is_null() {
+        return fail(Some(engine), "renderer_begin_frame: null matrix");
+    }
+    let values = unsafe { std::slice::from_raw_parts(matrix, 16) };
+    let mut m = [0f32; 16];
+    m.copy_from_slice(values);
+    match engine.renderer.lock() {
+        Ok(mut renderer) => {
+            renderer.begin_frame(m, cam_x, cam_y, cam_z);
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_renderer_attach(
+    engine_ptr: *mut Engine,
+    mesh_handle: u64,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    let mesh = match engine.meshes.lock() {
+        Ok(store) => store.get(&mesh_handle).cloned(),
+        Err(_) => None,
+    };
+    let Some(mesh) = mesh else {
+        return fail(Some(engine), "renderer_attach: unknown mesh handle");
+    };
+    match engine.renderer.lock() {
+        Ok(mut renderer) => {
+            renderer.attach(mesh_handle, &mesh, x, y, z);
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_renderer_detach(engine_ptr: *mut Engine, mesh_handle: u64) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    match engine.renderer.lock() {
+        Ok(mut renderer) => renderer.detach(mesh_handle) as i32,
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_renderer_gpu_command(
+    engine_ptr: *mut Engine,
+    out: *mut GpuCommand,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if out.is_null() {
+        return 0;
+    }
+    let command = match engine.renderer.lock() {
+        Ok(mut renderer) => renderer.next_gpu_command(),
+        Err(_) => None,
+    };
+    if let Some(command) = command {
+        unsafe {
+            *out = command;
+        }
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_renderer_gpu_ready(
+    engine_ptr: *mut Engine,
+    resource_id: u64,
+    ok: u32,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    match engine.renderer.lock() {
+        Ok(mut renderer) => {
+            renderer.mark_gpu_ready(resource_id, ok != 0);
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_renderer_build_layer(
+    engine_ptr: *mut Engine,
+    layer: u32,
+    out_count: *mut u32,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if layer > 2 {
+        return fail(Some(engine), "renderer_build_layer: invalid layer");
+    }
+    match engine.renderer.lock() {
+        Ok(mut renderer) => {
+            let count = renderer.build_layer(layer as u8);
+            unsafe {
+                if !out_count.is_null() {
+                    *out_count = count as u32;
+                }
+            }
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_renderer_draw(
+    engine_ptr: *mut Engine,
+    index: u32,
+    out: *mut GpuDraw,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if out.is_null() {
+        return 0;
+    }
+    let draw = engine
+        .renderer
+        .lock()
+        .ok()
+        .and_then(|renderer| renderer.draw(index as usize));
+    if let Some(draw) = draw {
+        unsafe {
+            *out = draw;
+        }
+        1
+    } else {
+        0
+    }
+}
+
+/// Detaches every resident section and queues destroy commands for all GPU resources.
+/// Java must drain the GPU command queue before releasing its buffer map.
+#[no_mangle]
+pub extern "C" fn fcr_renderer_shutdown(engine_ptr: *mut Engine) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    engine
+        .renderer
+        .lock()
+        .map(|mut renderer| renderer.detach_all() as u32)
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_renderer_stats(engine_ptr: *mut Engine, out: *mut u64) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if out.is_null() {
+        return 0;
+    }
+    let stats = match engine.renderer.lock() {
+        Ok(renderer) => renderer.stats(),
+        Err(_) => return 0,
+    };
+    unsafe {
+        for (i, value) in stats.iter().enumerate() {
+            *out.add(i) = *value;
+        }
+    }
+    1
+}
+
+// Keep the concrete SectionMesh type linked for tests and diagnostics.
+#[allow(dead_code)]
+fn _assert_mesh_type(_mesh: &SectionMesh) {}

@@ -1,21 +1,35 @@
-//! FCR native chunk-preparation engine.
+//! FCR native chunk engine and GPU terrain renderer.
 //!
 //! Pure Rust standard library, C ABI, no JNI types. Java calls these functions through the
 //! Foreign Function & Memory API (`java.lang.foreign`) with plain primitive arrays. No Java
-//! object is moved into Rust: callers pass primitive buffers only, and Java keeps ownership of
-//! the renderer, GPU resources and all Minecraft objects.
+//! object is moved into Rust: callers pass primitive buffers only.
 //!
-//! The hot function is the section visibility resolve (same result as the vanilla flood fill).
-//! A batch call spreads independent sections over an adaptive worker pool. Small batches and
-//! single sections run inline on the calling thread, so no thread is woken without work.
+//! Rust owns the chunk scheduler, model/mesh storage, section mesher (face culling, AO, smooth
+//! lighting, packing), visibility/frustum culling, resident draw selection and GPU resource
+//! lifecycle commands. Java is the thin Minecraft/Fabric bridge and RenderPearl call executor.
 
-use std::collections::VecDeque;
+pub mod api;
+pub mod chunk;
+pub mod frame;
+pub mod frustum;
+pub mod gpu;
+pub mod memory;
+pub mod mesh;
+pub mod render_pass;
+pub mod renderer;
+pub mod scheduler;
+pub mod section;
+pub mod shaders;
+pub mod visibility;
+pub mod worker;
+
+use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 pub const GRID: usize = 16;
 pub const CELLS: usize = GRID * GRID * GRID;
 pub const FACINGS: usize = 6;
@@ -402,6 +416,11 @@ pub struct Engine {
     completed_batches: AtomicU64,
     last_active_workers: AtomicU32,
     last_error: Mutex<String>,
+    pub(crate) models: RwLock<mesh::ModelStore>,
+    pub(crate) meshes: Mutex<HashMap<u64, Arc<section::SectionMesh>>>,
+    pub(crate) next_mesh: AtomicU64,
+    pub(crate) scheduler: Mutex<scheduler::Scheduler>,
+    pub(crate) renderer: Mutex<renderer::Renderer>,
 }
 
 impl Engine {
@@ -423,27 +442,29 @@ impl Engine {
             completed_batches: AtomicU64::new(0),
             last_active_workers: AtomicU32::new(1),
             last_error: Mutex::new(String::new()),
+            models: RwLock::new(mesh::ModelStore::default()),
+            meshes: Mutex::new(HashMap::new()),
+            next_mesh: AtomicU64::new(1),
+            scheduler: Mutex::new(scheduler::Scheduler::new(4, 32.0)),
+            renderer: Mutex::new(renderer::Renderer::default()),
         }
     }
 
     fn threads_for_batch(&self, batches: usize) -> usize {
-        if batches <= 1 {
-            return 1;
-        }
         let available = thread::available_parallelism().map(|n| n.get()).unwrap_or(1).max(1);
-        let cap = match self.profile.load(Ordering::Relaxed) {
-            2 => 1,                                             // max efficiency: caller thread only
-            1 => self.max_workers,                              // max speed: up to worker pool
-            _ => ((available + 1) / 2).clamp(1, self.max_workers), // balanced: half the cores
-        };
-        cap.min(batches).min(self.worker_count_hint())
+        worker::threads_for_batch(
+            self.profile.load(Ordering::Relaxed),
+            available,
+            self.max_workers.min(self.worker_count_hint()),
+            batches,
+        )
     }
 
     fn worker_count_hint(&self) -> usize {
         self.max_workers.max(1)
     }
 
-    fn set_error(&self, message: String) {
+    pub(crate) fn set_error(&self, message: String) {
         if let Ok(mut guard) = self.last_error.lock() {
             *guard = message;
         }
@@ -451,11 +472,17 @@ impl Engine {
 
     fn native_bytes(&self) -> u64 {
         let per_worker = (OPAQUE_WORDS * 8 + CELLS * 2) as u64;
-        per_worker * (self.max_workers as u64 + 1)
+        let base = per_worker * (self.max_workers as u64 + 1);
+        let mesh_bytes: u64 = self
+            .meshes
+            .lock()
+            .map(|map| map.values().map(|m| memory::mesh_bytes(m) + memory::mesh_meta_bytes(m)).sum())
+            .unwrap_or(0);
+        base + mesh_bytes
     }
 }
 
-fn engine_from_ptr<'a>(engine: *mut Engine) -> Option<&'a Engine> {
+pub(crate) fn engine_from_ptr<'a>(engine: *mut Engine) -> Option<&'a Engine> {
     if engine.is_null() {
         None
     } else {

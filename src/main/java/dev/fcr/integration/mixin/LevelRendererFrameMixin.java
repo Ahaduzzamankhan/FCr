@@ -3,6 +3,7 @@ package dev.fcr.integration.mixin;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import dev.fcr.integration.fabric.FcrBridge;
+import dev.fcr.integration.renderer.FcrNativeRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import org.spongepowered.asm.mixin.Mixin;
@@ -19,6 +20,7 @@ public abstract class LevelRendererFrameMixin {
                                         CameraRenderState cameraState, GpuBufferSlice fogBuffer,
                                         boolean consistentDepthRequired, CallbackInfo ci) {
         FcrBridge.onFrameRenderBegin();
+        FcrNativeRenderer.beginFrame(cameraState);
     }
 
     @Inject(method = "render(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Z)V",

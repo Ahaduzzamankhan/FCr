@@ -9,6 +9,7 @@ import dev.fcr.compatibility.ownership.PrimaryTakeover;
 import dev.fcr.compatibility.ownership.RendererOwnership;
 import dev.fcr.compatibility.ownership.TakeoverReport;
 import dev.fcr.config.FcrConfig;
+import dev.fcr.integration.renderer.FcrNativeRenderer;
 import dev.fcr.core.optimization.ModuleState;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.core.profiling.BenchmarkRecorder;
@@ -72,8 +73,9 @@ public final class FcrRuntime {
         } catch (Throwable error) {
             loggerNoThrow(logger, "[FCR] renderer takeover hook failed: " + error);
         }
+        startNative(configDirectory, loadedConfig, logger);
         OwnershipDecision decision = RendererOwnership.decide(loadedConfig.primaryRenderer(), detected,
-                loadedConfig::moduleEnabled, takeoverReports);
+                loadedConfig::moduleEnabled, takeoverReports, NativeEngine.supportsRenderer());
         RendererCapabilities effective = decision.fcrActive()
                 ? detected.withFcrOwnership(RendererOwnership.FCR_ID)
                 : detected;
@@ -88,7 +90,6 @@ public final class FcrRuntime {
         effectiveCapabilities = effective;
         ownership = decision;
         FcrRuntime.registry = registry;
-        startNative(configDirectory, loadedConfig, logger);
         if (logger != null) {
             logger.accept("[FCR] " + detected.describe());
             logger.accept("[FCR] renderer ownership: " + decision.describe());
@@ -214,6 +215,11 @@ public final class FcrRuntime {
 
     /** Re-applies native settings from the current config (used after the GUI changes them). */
     public static synchronized void reloadNative(Consumer<String> logger) {
+        if (FcrNativeRenderer.primaryActive()) {
+            markRestartRequired("Native settings changed while the Rust primary renderer is active; restart Minecraft to apply them.");
+            loggerNoThrow(logger, "[FCR] native settings need a restart while the Rust primary renderer is active");
+            return;
+        }
         FcrConfig current = config();
         try {
             NativeEngine.reconfigure(configDir, current.nativeEnabled(),
@@ -229,6 +235,11 @@ public final class FcrRuntime {
     public static synchronized void releaseWorldResources() {
         FcrConfig current = config();
         try {
+            FcrNativeRenderer.shutdown();
+        } catch (Throwable ignored) {
+            // renderer already released
+        }
+        try {
             NativeEngine.onWorldChanged(configDir, current.nativeEnabled(),
                     current.effectiveNativeThreads(Runtime.getRuntime().availableProcessors()),
                     current.profile().nativeCode(), current.effectiveNativeBatchSize());
@@ -240,6 +251,11 @@ public final class FcrRuntime {
     }
 
     public static synchronized void shutdown() {
+        try {
+            FcrNativeRenderer.shutdown();
+        } catch (Throwable ignored) {
+            // renderer already released
+        }
         try {
             NativeEngine.shutdown();
         } catch (Throwable ignored) {

@@ -21,7 +21,11 @@
     "CompileTaskProfileMixin",
     "LevelRendererFrameMixin",
     "PauseScreenMixin",
-    "SodiumTextureAtlasCompatMixin"
+    "SodiumTextureAtlasCompatMixin",
+    "CompileTaskPrimaryMixin",
+    "ChunkSectionsToRenderPrimaryMixin",
+    "SectionRenderAccessor",
+    "SectionRenderDispatcherAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

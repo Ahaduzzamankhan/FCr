@@ -14,19 +14,32 @@ import java.nio.charset.StandardCharsets;
  * Only primitive buffers and opaque engine handles cross the boundary; no Java object is passed to
  * native code.
  *
- * <p>Native memory ownership: this object owns one shared {@link Arena}. A reusable per-thread
- * 512-byte input buffer is used for single-section calls; batch calls use a short-lived confined
- * arena that is closed when the call returns. {@link #close()} releases all of it.</p>
+ * <p>ABI 3 adds the native chunk scheduler, mesher and GPU terrain renderer. ABI 1/2 libraries
+ * remain loadable for the legacy visibility/math paths; {@link #supportsRenderer()} is false for
+ * them, so primary renderer ownership is refused and the previous renderer stays active.</p>
  */
 public final class NativeBindings implements AutoCloseable {
-    /** Oldest library ABI that still works (without the optional math functions). */
     public static final int MIN_ABI = 1;
-    /** Current library ABI (adds native frustum and task-priority math). */
-    public static final int SUPPORTED_ABI = 2;
+    /** Current library ABI (3 adds the native chunk engine and GPU renderer commands). */
+    public static final int SUPPORTED_ABI = 3;
     private static final int OPAQUE_BYTES = 64 * 8;
     private static final int OPAQUE_WORDS = 64;
 
-    /** Thrown when a native call cannot complete; callers fall back to the Java engine. */
+    /** Plain data mirror of the native GpuDraw C layout. */
+    public static final class DrawData {
+        public int layer;
+        public long resourceId;
+        public int indexCount;
+        public int quadCount;
+        public int sectionX;
+        public int sectionY;
+        public int sectionZ;
+        public int bufferStartOffset;
+        public int bakedBufferOffset;
+        public float visibility;
+    }
+
+    /** Thrown when a native call cannot complete. */
     public static final class NativeCallException extends RuntimeException {
         public NativeCallException(String message, Throwable cause) {
             super(message + ": " + rootCause(cause), cause);
@@ -46,6 +59,9 @@ public final class NativeBindings implements AutoCloseable {
 
     private final Arena arena;
     private final ThreadLocal<MemorySegment> singleInput;
+    private final ThreadLocal<MemorySegment> matrixInput;
+    private final ThreadLocal<MemorySegment> commandData;
+    private final ThreadLocal<MemorySegment> drawData;
     private final MethodHandle abiVersion;
     private final MethodHandle engineCreate;
     private final MethodHandle engineDestroy;
@@ -61,8 +77,33 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle lastError;
     private final MethodHandle frustumTestAabb;
     private final MethodHandle taskDistances;
+
+    // ABI 3: native scheduler, mesher, renderer.
+    private final MethodHandle schedConfigure;
+    private final MethodHandle schedAdd;
+    private final MethodHandle schedRemove;
+    private final MethodHandle schedSetCamera;
+    private final MethodHandle schedPoll;
+    private final MethodHandle schedSize;
+    private final MethodHandle schedClear;
+    private final MethodHandle modelRegister;
+    private final MethodHandle fluidRegister;
+    private final MethodHandle sectionCompile;
+    private final MethodHandle meshLayerPtr;
+    private final MethodHandle meshLayerLen;
+    private final MethodHandle meshDestroy;
+    private final MethodHandle meshVisibility;
+    private final MethodHandle meshQuadCount;
+    private final MethodHandle rendererBeginFrame;
+    private final MethodHandle rendererAttach;
+    private final MethodHandle rendererDetach;
+    private final MethodHandle rendererGpuCommand;
+    private final MethodHandle rendererGpuReady;
+    private final MethodHandle rendererBuildLayer;
+    private final MethodHandle rendererDraw;
+    private final MethodHandle rendererShutdown;
+
     private final int abi;
-    private final ThreadLocal<MemorySegment> matrixInput;
 
     public NativeBindings() {
         Linker linker = Linker.nativeLinker();
@@ -70,6 +111,8 @@ public final class NativeBindings implements AutoCloseable {
         this.arena = Arena.ofShared();
         this.singleInput = ThreadLocal.withInitial(() -> this.arena.allocate(OPAQUE_BYTES, 8));
         this.matrixInput = ThreadLocal.withInitial(() -> this.arena.allocate(64, 4));
+        this.commandData = ThreadLocal.withInitial(() -> this.arena.allocate(32, 8));
+        this.drawData = ThreadLocal.withInitial(() -> this.arena.allocate(56, 8));
         this.abiVersion = linker.downcallHandle(symbol(lookup, "fcr_native_abi_version"),
                 FunctionDescriptor.of(ValueLayout.JAVA_INT));
         try {
@@ -95,6 +138,7 @@ public final class NativeBindings implements AutoCloseable {
         }
         this.frustumTestAabb = frustum;
         this.taskDistances = tasks;
+
         this.engineCreate = linker.downcallHandle(symbol(lookup, "fcr_engine_create"),
                 FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
         this.engineDestroy = linker.downcallHandle(symbol(lookup, "fcr_engine_destroy"),
@@ -120,6 +164,111 @@ public final class NativeBindings implements AutoCloseable {
                 FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
         this.lastError = linker.downcallHandle(symbol(lookup, "fcr_engine_last_error"),
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+
+        MethodHandle schedConfigure = null;
+        MethodHandle schedAdd = null;
+        MethodHandle schedRemove = null;
+        MethodHandle schedSetCamera = null;
+        MethodHandle schedPoll = null;
+        MethodHandle schedSize = null;
+        MethodHandle schedClear = null;
+        MethodHandle modelRegister = null;
+        MethodHandle fluidRegister = null;
+        MethodHandle sectionCompile = null;
+        MethodHandle meshLayerPtr = null;
+        MethodHandle meshLayerLen = null;
+        MethodHandle meshDestroy = null;
+        MethodHandle meshVisibility = null;
+        MethodHandle meshQuadCount = null;
+        MethodHandle rendererBeginFrame = null;
+        MethodHandle rendererAttach = null;
+        MethodHandle rendererDetach = null;
+        MethodHandle rendererGpuCommand = null;
+        MethodHandle rendererGpuReady = null;
+        MethodHandle rendererBuildLayer = null;
+        MethodHandle rendererDraw = null;
+        MethodHandle rendererShutdown = null;
+        if (this.abi >= 3) {
+            schedConfigure = optionalHandle(linker, lookup, "fcr_sched_configure",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_DOUBLE));
+            schedAdd = optionalHandle(linker, lookup, "fcr_sched_add",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+                            ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+            schedRemove = optionalHandle(linker, lookup, "fcr_sched_remove",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+            schedSetCamera = optionalHandle(linker, lookup, "fcr_sched_set_camera",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_DOUBLE,
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE));
+            schedPoll = optionalHandle(linker, lookup, "fcr_sched_poll",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            schedSize = optionalHandle(linker, lookup, "fcr_sched_size",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            schedClear = optionalHandle(linker, lookup, "fcr_sched_clear",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            modelRegister = optionalHandle(linker, lookup, "fcr_model_register",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
+                            ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            fluidRegister = optionalHandle(linker, lookup, "fcr_fluid_register",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
+                            ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            sectionCompile = optionalHandle(linker, lookup, "fcr_section_compile",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                            ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            meshLayerPtr = optionalHandle(linker, lookup, "fcr_mesh_layer_ptr",
+                    FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+                            ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            meshLayerLen = optionalHandle(linker, lookup, "fcr_mesh_layer_len",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT));
+            meshDestroy = optionalHandle(linker, lookup, "fcr_mesh_destroy",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+            meshVisibility = optionalHandle(linker, lookup, "fcr_mesh_visibility",
+                    FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+            meshQuadCount = optionalHandle(linker, lookup, "fcr_mesh_quad_count",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT));
+            rendererBeginFrame = optionalHandle(linker, lookup, "fcr_renderer_begin_frame",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE));
+            rendererAttach = optionalHandle(linker, lookup, "fcr_renderer_attach",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+                            ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+            rendererDetach = optionalHandle(linker, lookup, "fcr_renderer_detach",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+            rendererGpuCommand = optionalHandle(linker, lookup, "fcr_renderer_gpu_command",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            rendererGpuReady = optionalHandle(linker, lookup, "fcr_renderer_gpu_ready",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT));
+            rendererBuildLayer = optionalHandle(linker, lookup, "fcr_renderer_build_layer",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            rendererDraw = optionalHandle(linker, lookup, "fcr_renderer_draw",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+            rendererShutdown = optionalHandle(linker, lookup, "fcr_renderer_shutdown",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+        }
+        this.schedConfigure = schedConfigure;
+        this.schedAdd = schedAdd;
+        this.schedRemove = schedRemove;
+        this.schedSetCamera = schedSetCamera;
+        this.schedPoll = schedPoll;
+        this.schedSize = schedSize;
+        this.schedClear = schedClear;
+        this.modelRegister = modelRegister;
+        this.fluidRegister = fluidRegister;
+        this.sectionCompile = sectionCompile;
+        this.meshLayerPtr = meshLayerPtr;
+        this.meshLayerLen = meshLayerLen;
+        this.meshDestroy = meshDestroy;
+        this.meshVisibility = meshVisibility;
+        this.meshQuadCount = meshQuadCount;
+        this.rendererBeginFrame = rendererBeginFrame;
+        this.rendererAttach = rendererAttach;
+        this.rendererDetach = rendererDetach;
+        this.rendererGpuCommand = rendererGpuCommand;
+        this.rendererGpuReady = rendererGpuReady;
+        this.rendererBuildLayer = rendererBuildLayer;
+        this.rendererDraw = rendererDraw;
+        this.rendererShutdown = rendererShutdown;
     }
 
     private static MemorySegment symbol(SymbolLookup lookup, String name) {
@@ -128,6 +277,12 @@ public final class NativeBindings implements AutoCloseable {
 
     private static MethodHandle optionalHandle(Linker linker, SymbolLookup lookup, String name, FunctionDescriptor descriptor) {
         return lookup.find(name).map(symbol -> linker.downcallHandle(symbol, descriptor)).orElse(null);
+    }
+
+    private static void require(Object handle, String name) {
+        if (handle == null) {
+            throw new NativeCallException("native function missing: " + name, null);
+        }
     }
 
     public int abiVersion() {
@@ -139,19 +294,27 @@ public final class NativeBindings implements AutoCloseable {
         return this.frustumTestAabb != null && this.taskDistances != null;
     }
 
-    /**
-     * Tests an AABB against a column-major 4x4 view-projection matrix. Returns -2 inside, -1
-     * intersect, 0 outside. All bounds and camera coordinates are world-space doubles.
-     */
+    /** True when the loaded library exports the complete ABI 3 renderer surface. */
+    public boolean supportsRenderer() {
+        return this.abi >= 3
+                && this.schedConfigure != null && this.schedAdd != null && this.schedRemove != null
+                && this.schedSetCamera != null && this.schedPoll != null && this.schedSize != null
+                && this.schedClear != null && this.modelRegister != null && this.fluidRegister != null
+                && this.sectionCompile != null && this.meshLayerPtr != null && this.meshLayerLen != null
+                && this.meshDestroy != null && this.meshVisibility != null && this.meshQuadCount != null
+                && this.rendererBeginFrame != null && this.rendererAttach != null
+                && this.rendererDetach != null && this.rendererGpuCommand != null
+                && this.rendererGpuReady != null && this.rendererBuildLayer != null
+                && this.rendererDraw != null && this.rendererShutdown != null;
+    }
+
     public int frustumTestAabb(MemorySegment engine, float[] matrix, double minX, double minY, double minZ,
                                double maxX, double maxY, double maxZ, double camX, double camY, double camZ) {
         try {
             if (matrix == null || matrix.length < 16) {
                 throw new IllegalArgumentException("matrix needs 16 floats");
             }
-            if (this.frustumTestAabb == null) {
-                throw new NativeCallException("frustum math is not exported by this native library", null);
-            }
+            require(this.frustumTestAabb, "fcr_frustum_test_aabb");
             MemorySegment input = this.matrixInput.get();
             MemorySegment.copy(matrix, 0, input, ValueLayout.JAVA_FLOAT, 0, 16);
             return (int) this.frustumTestAabb.invokeExact(engine, input, minX, minY, minZ, maxX, maxY, maxZ, camX, camY, camZ);
@@ -160,12 +323,9 @@ public final class NativeBindings implements AutoCloseable {
         }
     }
 
-    /** Computes squared task distance keys in one native call. Returns the count processed. */
     public int taskDistances(MemorySegment engine, int[] origins, int count, double camX, double camY, double camZ, double[] out) {
         try {
-            if (this.taskDistances == null) {
-                throw new NativeCallException("task prioritization is not exported by this native library", null);
-            }
+            require(this.taskDistances, "fcr_tasks_distances");
             if (count <= 0 || origins.length < count * 3 || out.length < count) {
                 throw new IllegalArgumentException("task buffers are smaller than the task count");
             }
@@ -211,10 +371,6 @@ public final class NativeBindings implements AutoCloseable {
         }
     }
 
-    /**
-     * Resolves one section. The 64-long opaque map is copied into a reusable per-thread native
-     * buffer, so the hot path does not allocate native memory.
-     */
     public long visibilityOne(MemorySegment engine, long[] opaqueWords, int openCells) {
         try {
             if (opaqueWords.length < OPAQUE_WORDS) {
@@ -228,7 +384,6 @@ public final class NativeBindings implements AutoCloseable {
         }
     }
 
-    /** Batch resolve using a short-lived confined arena; copies in and out explicitly. */
     public int visibilityBatch(MemorySegment engine, long[] opaqueWords, int[] openCells, long[] out, int count) {
         try {
             if (opaqueWords.length < count * OPAQUE_WORDS || openCells.length < count || out.length < count) {
@@ -311,6 +466,316 @@ public final class NativeBindings implements AutoCloseable {
             return new String(buffer, StandardCharsets.UTF_8);
         } catch (Throwable t) {
             return "last error unavailable: " + t;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // ABI 3: scheduler
+    // ---------------------------------------------------------------------------------------
+
+    public void schedConfigure(MemorySegment engine, int recompileQuota, double rekeyDistanceBlocks) {
+        try {
+            require(this.schedConfigure, "fcr_sched_configure");
+            this.schedConfigure.invokeExact(engine, recompileQuota, rekeyDistanceBlocks);
+        } catch (Throwable t) {
+            throw new NativeCallException("scheduler configure failed", t);
+        }
+    }
+
+    public int schedAdd(MemorySegment engine, long taskId, int x, int y, int z, boolean recompile) {
+        try {
+            require(this.schedAdd, "fcr_sched_add");
+            return (int) this.schedAdd.invokeExact(engine, taskId, x, y, z, recompile ? 1 : 0);
+        } catch (Throwable t) {
+            throw new NativeCallException("scheduler add failed", t);
+        }
+    }
+
+    public int schedRemove(MemorySegment engine, long taskId) {
+        try {
+            require(this.schedRemove, "fcr_sched_remove");
+            return (int) this.schedRemove.invokeExact(engine, taskId);
+        } catch (Throwable t) {
+            throw new NativeCallException("scheduler remove failed", t);
+        }
+    }
+
+    public void schedSetCamera(MemorySegment engine, double x, double y, double z) {
+        try {
+            require(this.schedSetCamera, "fcr_sched_set_camera");
+            this.schedSetCamera.invokeExact(engine, x, y, z);
+        } catch (Throwable t) {
+            throw new NativeCallException("scheduler camera failed", t);
+        }
+    }
+
+    /** Returns the polled task id, or -1 when the queue is empty. */
+    public long schedPoll(MemorySegment engine) {
+        try {
+            require(this.schedPoll, "fcr_sched_poll");
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment outId = scoped.allocate(8, 8);
+                MemorySegment outRecompile = scoped.allocate(4, 4);
+                int found = (int) this.schedPoll.invokeExact(engine, outId, outRecompile);
+                if (found == 0) {
+                    return -1L;
+                }
+                return outId.get(ValueLayout.JAVA_LONG, 0);
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("scheduler poll failed", t);
+        }
+    }
+
+    public int schedSize(MemorySegment engine) {
+        try {
+            require(this.schedSize, "fcr_sched_size");
+            return (int) this.schedSize.invokeExact(engine);
+        } catch (Throwable t) {
+            throw new NativeCallException("scheduler size failed", t);
+        }
+    }
+
+    public int schedClear(MemorySegment engine) {
+        try {
+            require(this.schedClear, "fcr_sched_clear");
+            return (int) this.schedClear.invokeExact(engine);
+        } catch (Throwable t) {
+            throw new NativeCallException("scheduler clear failed", t);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // ABI 3: mesher and mesh storage
+    // ---------------------------------------------------------------------------------------
+
+    public int modelRegister(MemorySegment engine, int modelId, float[] positions, long[] uvs, int[] meta) {
+        try {
+            require(this.modelRegister, "fcr_model_register");
+            int quads = meta.length / 5;
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment posSeg = scoped.allocate(Math.max(1, positions.length) * 4L, 4);
+                MemorySegment uvSeg = scoped.allocate(Math.max(1, uvs.length) * 8L, 8);
+                MemorySegment metaSeg = scoped.allocate(Math.max(1, meta.length) * 4L, 4);
+                MemorySegment.copy(positions, 0, posSeg, ValueLayout.JAVA_FLOAT, 0, positions.length);
+                MemorySegment.copy(uvs, 0, uvSeg, ValueLayout.JAVA_LONG, 0, uvs.length);
+                MemorySegment.copy(meta, 0, metaSeg, ValueLayout.JAVA_INT, 0, meta.length);
+                return (int) this.modelRegister.invokeExact(engine, modelId, quads, posSeg, uvSeg, metaSeg);
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("model register failed", t);
+        }
+    }
+
+    public int fluidRegister(MemorySegment engine, int fluidModelId, int layer, int colorArgb, float[] uvs) {
+        try {
+            require(this.fluidRegister, "fcr_fluid_register");
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment uvSeg = scoped.allocate(8 * 4L, 4);
+                MemorySegment.copy(uvs, 0, uvSeg, ValueLayout.JAVA_FLOAT, 0, Math.min(8, uvs.length));
+                return (int) this.fluidRegister.invokeExact(engine, fluidModelId, layer, colorArgb, uvSeg);
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("fluid register failed", t);
+        }
+    }
+
+    public long compileSection(MemorySegment engine, int sx, int sy, int sz,
+                               int[] modelIds, int[] fluidIds, int[] fluidColors, byte[] heights,
+                               byte[] solid, short[] light, int[] tints) {
+        try {
+            require(this.sectionCompile, "fcr_section_compile");
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment out = scoped.allocate(8, 8);
+                MemorySegment modelsSeg = scoped.allocate(4096L * 4, 8);
+                MemorySegment fluidsSeg = scoped.allocate(4096L * 4, 8);
+                MemorySegment colorsSeg = scoped.allocate(4096L * 4, 8);
+                MemorySegment heightsSeg = scoped.allocate(4096, 4);
+                MemorySegment solidSeg = scoped.allocate(5832, 4);
+                MemorySegment lightSeg = scoped.allocate(5832L * 2, 8);
+                MemorySegment tintsSeg = scoped.allocate(4096L * 3 * 4, 8);
+                MemorySegment.copy(modelIds, 0, modelsSeg, ValueLayout.JAVA_INT, 0, 4096);
+                MemorySegment.copy(fluidIds, 0, fluidsSeg, ValueLayout.JAVA_INT, 0, 4096);
+                MemorySegment.copy(fluidColors, 0, colorsSeg, ValueLayout.JAVA_INT, 0, 4096);
+                MemorySegment.copy(heights, 0, heightsSeg, ValueLayout.JAVA_BYTE, 0, 4096);
+                MemorySegment.copy(solid, 0, solidSeg, ValueLayout.JAVA_BYTE, 0, 5832);
+                MemorySegment.copy(light, 0, lightSeg, ValueLayout.JAVA_SHORT, 0, 5832);
+                MemorySegment.copy(tints, 0, tintsSeg, ValueLayout.JAVA_INT, 0, 4096 * 3);
+                int ok = (int) this.sectionCompile.invokeExact(engine, out, sx, sy, sz,
+                        modelsSeg, fluidsSeg, colorsSeg, heightsSeg, solidSeg, lightSeg, tintsSeg);
+                if (ok <= 0) {
+                    return 0L;
+                }
+                return out.get(ValueLayout.JAVA_LONG, 0);
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("section compile failed", t);
+        }
+    }
+
+    public int meshQuadCount(MemorySegment engine, long mesh, int layer) {
+        try {
+            require(this.meshQuadCount, "fcr_mesh_quad_count");
+            return (int) this.meshQuadCount.invokeExact(engine, mesh, layer);
+        } catch (Throwable t) {
+            throw new NativeCallException("mesh quad count failed", t);
+        }
+    }
+
+    public long meshVisibility(MemorySegment engine, long mesh) {
+        try {
+            require(this.meshVisibility, "fcr_mesh_visibility");
+            return (long) this.meshVisibility.invokeExact(engine, mesh);
+        } catch (Throwable t) {
+            throw new NativeCallException("mesh visibility failed", t);
+        }
+    }
+
+    public int meshDestroy(MemorySegment engine, long mesh) {
+        try {
+            require(this.meshDestroy, "fcr_mesh_destroy");
+            return (int) this.meshDestroy.invokeExact(engine, mesh);
+        } catch (Throwable t) {
+            throw new NativeCallException("mesh destroy failed", t);
+        }
+    }
+
+    /** Copies one native mesh layer into a Java byte array (used once per GPU upload). */
+    public byte[] meshLayerBytes(MemorySegment engine, long mesh, int layer) {
+        try {
+            require(this.meshLayerLen, "fcr_mesh_layer_len");
+            require(this.meshLayerPtr, "fcr_mesh_layer_ptr");
+            int length = (int) this.meshLayerLen.invokeExact(engine, mesh, layer);
+            if (length <= 0) {
+                return null;
+            }
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment lenOut = scoped.allocate(4, 4);
+                MemorySegment ptr = (MemorySegment) this.meshLayerPtr.invokeExact(engine, mesh, layer, lenOut);
+                if (ptr == null || ptr.address() == 0L) {
+                    return null;
+                }
+                int size = lenOut.get(ValueLayout.JAVA_INT, 0);
+                if (size <= 0) {
+                    return null;
+                }
+                byte[] bytes = new byte[size];
+                MemorySegment source = MemorySegment.ofAddress(ptr.address()).reinterpret(size);
+                MemorySegment.copy(source, ValueLayout.JAVA_BYTE, 0, bytes, 0, size);
+                return bytes;
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("mesh layer copy failed", t);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // ABI 3: renderer
+    // ---------------------------------------------------------------------------------------
+
+    public int rendererBeginFrame(MemorySegment engine, float[] matrix, double x, double y, double z) {
+        try {
+            require(this.rendererBeginFrame, "fcr_renderer_begin_frame");
+            MemorySegment input = this.matrixInput.get();
+            MemorySegment.copy(matrix, 0, input, ValueLayout.JAVA_FLOAT, 0, 16);
+            return (int) this.rendererBeginFrame.invokeExact(engine, input, x, y, z);
+        } catch (Throwable t) {
+            throw new NativeCallException("renderer begin frame failed", t);
+        }
+    }
+
+    public int rendererAttach(MemorySegment engine, long mesh, int x, int y, int z) {
+        try {
+            require(this.rendererAttach, "fcr_renderer_attach");
+            return (int) this.rendererAttach.invokeExact(engine, mesh, x, y, z);
+        } catch (Throwable t) {
+            throw new NativeCallException("renderer attach failed", t);
+        }
+    }
+
+    public int rendererDetach(MemorySegment engine, long mesh) {
+        try {
+            require(this.rendererDetach, "fcr_renderer_detach");
+            return (int) this.rendererDetach.invokeExact(engine, mesh);
+        } catch (Throwable t) {
+            throw new NativeCallException("renderer detach failed", t);
+        }
+    }
+
+    /** Polls one GPU command into {@code out}: [op, layer, resourceId, meshHandle, size]. */
+    public int rendererGpuCommand(MemorySegment engine, long[] out) {
+        try {
+            require(this.rendererGpuCommand, "fcr_renderer_gpu_command");
+            MemorySegment segment = this.commandData.get();
+            segment.fill((byte) 0);
+            int ok = (int) this.rendererGpuCommand.invokeExact(engine, segment);
+            if (ok == 0) {
+                return 0;
+            }
+            int op = segment.get(ValueLayout.JAVA_INT, 0);
+            out[0] = op;
+            out[1] = segment.get(ValueLayout.JAVA_INT, 4);
+            out[2] = segment.get(ValueLayout.JAVA_LONG, 8);
+            out[3] = segment.get(ValueLayout.JAVA_LONG, 16);
+            out[4] = segment.get(ValueLayout.JAVA_INT, 24) & 0xFFFF_FFFFL;
+            return op;
+        } catch (Throwable t) {
+            throw new NativeCallException("renderer gpu command failed", t);
+        }
+    }
+
+    public int rendererGpuReady(MemorySegment engine, long resourceId, boolean ok) {
+        try {
+            require(this.rendererGpuReady, "fcr_renderer_gpu_ready");
+            return (int) this.rendererGpuReady.invokeExact(engine, resourceId, ok ? 1 : 0);
+        } catch (Throwable t) {
+            throw new NativeCallException("renderer gpu ready failed", t);
+        }
+    }
+
+    public int rendererBuildLayer(MemorySegment engine, int layer) {
+        try {
+            require(this.rendererBuildLayer, "fcr_renderer_build_layer");
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment count = scoped.allocate(4, 4);
+                int ok = (int) this.rendererBuildLayer.invokeExact(engine, layer, count);
+                return ok == 0 ? 0 : count.get(ValueLayout.JAVA_INT, 0);
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("renderer build layer failed", t);
+        }
+    }
+
+    public boolean rendererDraw(MemorySegment engine, int index, DrawData out) {
+        try {
+            require(this.rendererDraw, "fcr_renderer_draw");
+            MemorySegment segment = this.drawData.get();
+            int ok = (int) this.rendererDraw.invokeExact(engine, index, segment);
+            if (ok == 0) {
+                return false;
+            }
+            out.layer = segment.get(ValueLayout.JAVA_INT, 0);
+            out.resourceId = segment.get(ValueLayout.JAVA_LONG, 8);
+            out.indexCount = segment.get(ValueLayout.JAVA_INT, 16);
+            out.quadCount = segment.get(ValueLayout.JAVA_INT, 20);
+            out.sectionX = segment.get(ValueLayout.JAVA_INT, 24);
+            out.sectionY = segment.get(ValueLayout.JAVA_INT, 28);
+            out.sectionZ = segment.get(ValueLayout.JAVA_INT, 32);
+            out.bufferStartOffset = segment.get(ValueLayout.JAVA_INT, 36);
+            out.bakedBufferOffset = segment.get(ValueLayout.JAVA_INT, 40);
+            out.visibility = segment.get(ValueLayout.JAVA_FLOAT, 44);
+            return true;
+        } catch (Throwable t) {
+            throw new NativeCallException("renderer draw failed", t);
+        }
+    }
+
+    public int rendererShutdown(MemorySegment engine) {
+        try {
+            require(this.rendererShutdown, "fcr_renderer_shutdown");
+            return (int) this.rendererShutdown.invokeExact(engine);
+        } catch (Throwable t) {
+            throw new NativeCallException("renderer shutdown failed", t);
         }
     }
 
