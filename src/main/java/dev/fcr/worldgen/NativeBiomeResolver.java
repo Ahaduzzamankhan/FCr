@@ -25,20 +25,43 @@ public final class NativeBiomeResolver implements BiomeResolver {
     private static final int PADDED_XZ = 6;
     private static final int SECTION_BLOCKS = 4096;
 
+    private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
+
+    private static final class Scratch {
+        int[] paddedIds = new int[0];
+        int[] outSections = new int[0];
+        final List<Holder<Biome>> palette = new ArrayList<>(8);
+        final IdentityHashMap<Holder<Biome>, Integer> lookup = new IdentityHashMap<>(16);
+
+        void ensure(int paddedLen, int outLen) {
+            if (this.paddedIds.length < paddedLen) {
+                this.paddedIds = new int[paddedLen];
+            }
+            if (this.outSections.length < outLen) {
+                this.outSections = new int[outLen];
+            }
+            this.palette.clear();
+            this.lookup.clear();
+        }
+    }
+
     private final List<Holder<Biome>> palette;
     private final int[] upscaledSections;
     private final int minSectionY;
     private final int sectionsCount;
+    private final Holder<Biome> uniformBiome;
 
     private NativeBiomeResolver(
             List<Holder<Biome>> palette,
             int[] upscaledSections,
             int minSectionY,
-            int sectionsCount) {
+            int sectionsCount,
+            Holder<Biome> uniformBiome) {
         this.palette = palette;
         this.upscaledSections = upscaledSections;
         this.minSectionY = minSectionY;
         this.sectionsCount = sectionsCount;
+        this.uniformBiome = uniformBiome;
     }
 
     public static CompletableFuture<ChunkAccess> tryCreateBiomes(
@@ -77,10 +100,17 @@ public final class NativeBiomeResolver implements BiomeResolver {
         int minQuartY = QuartPos.fromSection(minSectionY) - 1;
         int minQuartZ = QuartPos.fromSection(chunk.getPos().z()) - 1;
         int ySize = sectionsCount * QUARTS_PER_SECTION + 2;
+        int paddedLen = PADDED_XZ * PADDED_XZ * ySize;
+        int outLen = sectionsCount * SECTION_BLOCKS;
 
-        int[] paddedIds = new int[PADDED_XZ * PADDED_XZ * ySize];
-        List<Holder<Biome>> palette = new ArrayList<>(8);
-        IdentityHashMap<Holder<Biome>, Integer> lookup = new IdentityHashMap<>(16);
+        Scratch scratch = SCRATCH.get();
+        scratch.ensure(paddedLen, outLen);
+        int[] paddedIds = scratch.paddedIds.length == paddedLen ? scratch.paddedIds : new int[paddedLen];
+        List<Holder<Biome>> palette = scratch.palette;
+        IdentityHashMap<Holder<Biome>, Integer> lookup = scratch.lookup;
+
+        Holder<Biome> firstHolder = null;
+        boolean allUniform = true;
 
         for (int x = 0; x < PADDED_XZ; ++x) {
             int qx = minQuartX + x;
@@ -89,18 +119,32 @@ public final class NativeBiomeResolver implements BiomeResolver {
                 int base = (x * PADDED_XZ + z) * ySize;
                 for (int y = 0; y < ySize; ++y) {
                     Holder<Biome> holder = noiseBiomeResolver.getNoiseBiome(qx, minQuartY + y, qz);
-                    Integer id = lookup.get(holder);
-                    if (id == null) {
-                        id = palette.size();
+                    if (firstHolder == null) {
+                        firstHolder = holder;
                         palette.add(holder);
-                        lookup.put(holder, id);
+                        lookup.put(holder, 0);
+                        paddedIds[base + y] = 0;
+                    } else if (holder == firstHolder) {
+                        paddedIds[base + y] = 0;
+                    } else {
+                        allUniform = false;
+                        Integer id = lookup.get(holder);
+                        if (id == null) {
+                            id = palette.size();
+                            palette.add(holder);
+                            lookup.put(holder, id);
+                        }
+                        paddedIds[base + y] = id;
                     }
-                    paddedIds[base + y] = id;
                 }
             }
         }
 
-        int[] outSections = new int[sectionsCount * SECTION_BLOCKS];
+        if (allUniform && firstHolder != null) {
+            return new NativeBiomeResolver(null, null, minSectionY, sectionsCount, firstHolder);
+        }
+
+        int[] outSections = scratch.outSections.length == outLen ? scratch.outSections : new int[outLen];
         int rc = bindings.upscaleBiomes(
                 paddedIds,
                 sectionsCount,
@@ -112,7 +156,7 @@ public final class NativeBiomeResolver implements BiomeResolver {
         if (rc != WorldgenBindings.WG_OK) {
             return null;
         }
-        return new NativeBiomeResolver(palette, outSections, minSectionY, sectionsCount);
+        return new NativeBiomeResolver(palette, outSections, minSectionY, sectionsCount, null);
     }
 
     @Override
@@ -121,6 +165,9 @@ public final class NativeBiomeResolver implements BiomeResolver {
             int minX,
             int minY,
             int minZ) {
+        if (this.uniformBiome != null) {
+            return biomes.recreate(this.uniformBiome, 0);
+        }
         int sectionIdx = (minY >> 4) - this.minSectionY;
         if (sectionIdx < 0 || sectionIdx >= this.sectionsCount) {
             return biomes.recreate(this.palette.get(0), 0);
@@ -157,6 +204,9 @@ public final class NativeBiomeResolver implements BiomeResolver {
 
     @Override
     public Holder<Biome> getBiome(int x, int y, int z) {
+        if (this.uniformBiome != null) {
+            return this.uniformBiome;
+        }
         int sectionIdx = (y >> 4) - this.minSectionY;
         if (sectionIdx < 0 || sectionIdx >= this.sectionsCount) {
             return this.palette.get(0);

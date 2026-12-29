@@ -21,16 +21,19 @@
 
 ### Live-Wired at Runtime (MC 26.4+)
 - **`createBiomes` (Stage 4: 4×4×4 → 16×16×16 biome upscaling)** — `ChunkGeneratorBiomesMixin.fcr$createBiomes` calls `NativeBiomeResolver.tryCreateBiomes(...)` which executes `fcr_worldgen_upscale_biomes` in Rust in a single batched FFM call per chunk via `NativeEngine.worldgen()`, with uniform-section fast paths and clean fallback to vanilla `CachedChunkBiomeResolver` on any error.
+- **`buildTerrain` (Stage 5, verified AST & MaterialRule subset)** — `NoiseBasedChunkGeneratorMixin.fcr$buildTerrain` passes `randomState.seed()` into `RegistryPlanCompiler.tryBuildTerrain(...)`, which walks `NoiseGeneratorSettings.noiseRouter().finalDensity()` (`ConstantFunction`, `BlendDensityFunction` when `blenderEmpty`, `GradientFunction` Y-axis clamp-to-edge, `ClampFunction`, `PowFunction` with constant exponent, `DistanceToPointFunction` Euclidean, `EndIslandFunction` with split world seed, `UnaryFunction`, `BinaryFunction`, `RangeChoiceFunction`, `IntervalSelectFunction` lowered to chained `OP_RANGE_CHOICE`), compiles supported `MaterialRule` subtrees (`BlockRule`, `SequenceRule`, `MaterialRule.HolderHolder`, and `ConditionRule` with exact `YCondition`, `StoneDepthCondition`, `WaterCondition`, `SteepCondition`) into `SurfaceProgram` bytecode with a dynamic `BlockState[]` palette and `BlockFlags` table, executes `fcr_worldgen_build_terrain_plan` in Rust with thread-local scratch buffers, writes sections/counters/4 heightmaps via `GenerationPlan.applyTerrainOutput(...)`, and falls back cleanly to vanilla on any unsupported node/rule or non-empty `Blender`.
 
-### Serialized Pipeline & Parity Harness Written (Untested Locally)
-- **`native/src/worldgen/plan.rs`** — Full decoder and executor for serialized `NoiseStack[]`, full `DensityProgram` (including `Noise`, `ShiftNoise`, `RangeChoice`, `Pow`, `Round`, `Slice`, `BlendDensity`, `EndIsland`), `SurfaceProgram`, `BlockFlags[]`, section counters, and all 4 `HeightmapSet` outputs + unit test.
-- **`fcr_worldgen_build_terrain_plan`** — `catch_unwind`-guarded C entrypoint in `ffi.rs` bound optionally in `WorldgenBindings.java`.
-- **`NoiseRouterSerializer.java`** — Flat bytecode serializer for `NoiseStack`, `DensityProgram`, `SurfaceProgram`, and `BlockFlags` returning `Optional.empty()` on unsupported custom/modded nodes.
-- **`GenerationPlan.applyTerrainOutput(...)`** — Writes Rust-generated section blocks, recalculates section counts, and commits all 4 `Heightmap.Types` (`WORLD_SURFACE_WG`, `OCEAN_FLOOR_WG`, `MOTION_BLOCKING`, `MOTION_BLOCKING_NO_LEAVES`) into `ChunkAccess`.
+### Written & Verified Formula Fixes (Untested Locally)
+- **`native/src/worldgen/biome.rs`** — Fixed `ParamRange::distance` to match Minecraft 26.4's exact `above = value - self.max + 1` formula.
+- **`native/src/worldgen/plan.rs`** — Uses `thread_local!` reusable scratch buffers (`Vec<DensityBuffer>` and `sections`) to eliminate per-chunk heap allocations.
+- **`native/src/worldgen/ffi.rs` & `WorldgenBindings.java`** — `fcr_worldgen_build_terrain_plan` C entrypoint and optional Java 25 FFM downcall.
+- **`NoiseRouterSerializer.java`** — Flat bytecode serializer returning `Optional.empty()` on unsupported custom/modded nodes.
 - **`tests/java/dev/fcr/worldgen/WorldgenParityTest.java`** — JUnit 5 parity test suite covering RNG determinism, `GenerationPlan` guards, and serializer unsupported-node rejection.
 
-### Still Fallback-Gated (Not Yet Active at Runtime)
-- **`createNoiseBiomes` and `buildTerrain`** remain gated to vanilla Java (`GenerationPlan.tryNoiseBiomes` / `tryBuildTerrain` return `false`) until local tests + golden-chunk parity pass and Minecraft registry AST traversal populates `NoiseRouterSerializer.Builder` automatically.
+### Still Fallback-Gated (Not Yet Covered by Live AST Compiler)
+- `NoiseFunction`, `ShiftNoiseFunction`, `SplineFunction`, `DomainWarpFunction`, and `FindTopSurfaceFunction` still call `builder.markUnsupported()` and fall back cleanly to vanilla: `NormalNoise` parameters/octaves and `RandomState.random` are private without public getters, `SplineFunction` uses nested multi-coordinate `CubicSpline`, `DomainWarpFunction` samples block-coordinate offsets rather than a trilinear volume warp, and `FindTopSurfaceFunction` takes a dynamic `DensityFunction upperBound`.
+- Unsupported `MaterialRule` variants (`BandlandsRule`, `OreVeinRule`) and `MaterialCondition` variants (`BiomeCondition`, `NoiseThresholdCondition`, `NotCondition`, `HoleCondition`, `TemperatureCondition`, `VerticalGradientCondition`, `AbovePreliminarySurfaceCondition`, or depth-modified `YCondition`/`WaterCondition`/`StoneDepthCondition`) also call `builder.markUnsupported()` and fall back cleanly to vanilla.
+- `createNoiseBiomes` remains gated to vanilla Java (`GenerationPlan.tryNoiseBiomes` returns `false`) until `NoiseFunction` + `Climate.ParameterList` extraction is wired.
 
 ---
 

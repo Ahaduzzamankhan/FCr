@@ -139,13 +139,23 @@ public final class GenerationPlan {
         for (int s = 0; s < sectionsCount; s++) {
             net.minecraft.world.level.chunk.LevelChunkSection section = sections[s];
             int base = s * 4096;
+            boolean allAir = true;
+            for (int i = 0; i < 4096; i++) {
+                if (outBlocks[base + i] != 0) {
+                    allAir = false;
+                    break;
+                }
+            }
+            if (allAir) {
+                continue;
+            }
             for (int y = 0; y < 16; y++) {
                 int yBase = base + (y << 8);
                 for (int z = 0; z < 16; z++) {
                     int zBase = yBase + (z << 4);
                     for (int x = 0; x < 16; x++) {
                         int id = outBlocks[zBase + x];
-                        if (id >= 0 && id < palette.length) {
+                        if (id > 0 && id < palette.length) {
                             section.setBlockState(x, y, z, palette[id], false);
                         }
                     }
