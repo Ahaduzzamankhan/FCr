@@ -21,7 +21,7 @@ public abstract class SodiumChunkBuilderMixin {
         try {
             int sodiumOptimal = cir.getReturnValueI();
             int cores = Runtime.getRuntime().availableProcessors();
-            int fcrBudget = FcrRuntime.config().effectiveNativeThreads(cores);
+            int fcrBudget = fcrWorkerBudget(cores);
             if (sodiumOptimal > fcrBudget && fcrBudget >= 1) {
                 cir.setReturnValue(fcrBudget);
             }
@@ -34,12 +34,20 @@ public abstract class SodiumChunkBuilderMixin {
         try {
             int sodiumThreads = cir.getReturnValueI();
             int cores = Runtime.getRuntime().availableProcessors();
-            int fcrBudget = FcrRuntime.config().effectiveNativeThreads(cores);
+            int fcrBudget = fcrWorkerBudget(cores);
             if (sodiumThreads > fcrBudget && fcrBudget >= 1) {
                 cir.setReturnValue(fcrBudget);
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    private static int fcrWorkerBudget(int cores) {
+        int budget = FcrRuntime.config().effectiveNativeThreads(cores);
+        if (NativeEngine.loaded() && budget > 1) {
+            budget -= 1;
+        }
+        return Math.max(1, budget);
     }
 
     @Inject(method = "scheduleTask", at = @At("HEAD"), require = 0)

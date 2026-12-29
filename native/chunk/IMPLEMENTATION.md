@@ -30,8 +30,12 @@
 - **`NoiseRouterSerializer.java`** — Flat bytecode serializer returning `Optional.empty()` on unsupported custom/modded nodes.
 - **`tests/java/dev/fcr/worldgen/WorldgenParityTest.java`** — JUnit 5 parity test suite covering RNG determinism, `GenerationPlan` guards, and serializer unsupported-node rejection.
 
+### Wired in Code — Pending Golden-Chunk Parity
+- `NoiseFunction` and `ShiftNoiseFunction` (`ShiftA`, `Shift`, `ShiftB`) compile to `OP_NOISE`, `OP_SHIFT_NOISE`, and `OP_NOISE_TRANSPOSED` (Rust `NoiseTransposed`): `NormalNoise` octaves/normalization are read through `NormalNoiseAccessor`/`NormalNoiseOctaveAccessor`, the `RandomState.random` factory through `RandomStateAccessor`, and each octave's dual Perlin seeds through `XoroshiroRandomSourceAccessor`/`Xoroshiro128PlusPlusAccessor` using `fromHashOf("octave_n")` with the `1.0181268882175227` frequency factor. Non-float-exact scales or non-Xoroshiro factories still fall back via `builder.markUnsupported()`.
+- Golden-chunk parity checks against vanilla are still required before this path can be treated as verified.
+
 ### Still Fallback-Gated (Not Yet Covered by Live AST Compiler)
-- `NoiseFunction`, `ShiftNoiseFunction`, `SplineFunction`, `DomainWarpFunction`, and `FindTopSurfaceFunction` still call `builder.markUnsupported()` and fall back cleanly to vanilla: `NormalNoise` parameters/octaves and `RandomState.random` are private without public getters, `SplineFunction` uses nested multi-coordinate `CubicSpline`, `DomainWarpFunction` samples block-coordinate offsets rather than a trilinear volume warp, and `FindTopSurfaceFunction` takes a dynamic `DensityFunction upperBound`.
+- `SplineFunction`, `DomainWarpFunction`, and `FindTopSurfaceFunction` still call `builder.markUnsupported()` and fall back cleanly to vanilla: `SplineFunction` uses nested multi-coordinate `CubicSpline`, `DomainWarpFunction` samples block-coordinate offsets rather than a trilinear volume warp, and `FindTopSurfaceFunction` takes a dynamic `DensityFunction upperBound`.
 - Unsupported `MaterialRule` variants (`BandlandsRule`, `OreVeinRule`) and `MaterialCondition` variants (`BiomeCondition`, `NoiseThresholdCondition`, `NotCondition`, `HoleCondition`, `TemperatureCondition`, `VerticalGradientCondition`, `AbovePreliminarySurfaceCondition`, or depth-modified `YCondition`/`WaterCondition`/`StoneDepthCondition`) also call `builder.markUnsupported()` and fall back cleanly to vanilla.
 - `createNoiseBiomes` remains gated to vanilla Java (`GenerationPlan.tryNoiseBiomes` returns `false`) until `NoiseFunction` + `Climate.ParameterList` extraction is wired.
 

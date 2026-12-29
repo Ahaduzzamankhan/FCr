@@ -2,8 +2,22 @@ package dev.fcr.worldgen;
 
 //? if >=26.4 {
 import dev.fcr.compatibility.nativebridge.NativeEngine;
+import dev.fcr.integration.mixin.NormalNoiseAccessor;
+import dev.fcr.integration.mixin.NormalNoiseOctaveAccessor;
+import dev.fcr.integration.mixin.RandomStateAccessor;
+import dev.fcr.integration.mixin.Xoroshiro128PlusPlusAccessor;
+import dev.fcr.integration.mixin.XoroshiroRandomSourceAccessor;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.levelgen.PositionalRandomFactory;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.Xoroshiro128PlusPlus;
+import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
+import net.minecraft.world.level.levelgen.densityfunction.DensityFunctions;
+import net.minecraft.world.level.levelgen.synth.NormalNoise;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -85,7 +99,7 @@ public final class RegistryPlanCompiler {
             NoiseGeneratorSettings settings,
             long worldSeed,
             boolean blenderEmpty) {
-        return compileWithPalette(settings, worldSeed, blenderEmpty, settings == null ? 0 : settings.noiseSettings().minY(), settings == null ? 256 : settings.noiseSettings().height())
+        return compileWithPalette(settings, worldSeed, blenderEmpty, settings == null ? 0 : settings.noiseSettings().minY(), settings == null ? 256 : settings.noiseSettings().height(), null)
                 .map(CompiledPlan::plan);
     }
 
@@ -99,11 +113,21 @@ public final class RegistryPlanCompiler {
             boolean blenderEmpty,
             int minY,
             int height) {
+        return compileWithPalette(settings, worldSeed, blenderEmpty, minY, height, null);
+    }
+
+    public static Optional<CompiledPlan> compileWithPalette(
+            NoiseGeneratorSettings settings,
+            long worldSeed,
+            boolean blenderEmpty,
+            int minY,
+            int height,
+            PositionalRandomFactory randomFactory) {
         if (settings == null || height <= 0) {
             return Optional.empty();
         }
         NoiseRouterSerializer.Builder builder = new NoiseRouterSerializer.Builder();
-        int root = emitDensity(settings.noiseRouter().finalDensity(), builder, worldSeed, blenderEmpty);
+        int root = emitDensity(settings.noiseRouter().finalDensity(), builder, worldSeed, blenderEmpty, randomFactory);
         if (root < 0) {
             return Optional.empty();
         }
@@ -255,22 +279,23 @@ public final class RegistryPlanCompiler {
             DensityFunction fn,
             NoiseRouterSerializer.Builder builder,
             long worldSeed,
-            boolean blenderEmpty) {
+            boolean blenderEmpty,
+            PositionalRandomFactory randomFactory) {
         if (fn instanceof ConstantFunction c) {
             return builder.addConstant(c.value());
         }
         if (fn instanceof BlendDensityFunction bd && blenderEmpty) {
-            return emitDensity(bd.input(), builder, worldSeed, true);
+            return emitDensity(bd.input(), builder, worldSeed, true, randomFactory);
         }
         if (fn instanceof ClampFunction cl) {
-            int input = emitDensity(cl.input(), builder, worldSeed, blenderEmpty);
+            int input = emitDensity(cl.input(), builder, worldSeed, blenderEmpty, randomFactory);
             if (input < 0) {
                 return -1;
             }
             return builder.addNode(NoiseRouterSerializer.OP_CLAMP, input, cl.min(), cl.max(), 0, 0, 0, 0);
         }
         if (fn instanceof PowFunction p && p.exponent() instanceof ConstantFunction exp) {
-            int base = emitDensity(p.base(), builder, worldSeed, blenderEmpty);
+            int base = emitDensity(p.base(), builder, worldSeed, blenderEmpty, randomFactory);
             if (base < 0) {
                 return -1;
             }
@@ -307,7 +332,7 @@ public final class RegistryPlanCompiler {
                 builder.markUnsupported();
                 return -1;
             }
-            int input = emitDensity(u.input(), builder, worldSeed, blenderEmpty);
+            int input = emitDensity(u.input(), builder, worldSeed, blenderEmpty, randomFactory);
             if (input < 0) {
                 return -1;
             }
@@ -325,17 +350,17 @@ public final class RegistryPlanCompiler {
                 builder.markUnsupported();
                 return -1;
             }
-            int left = emitDensity(b.left(), builder, worldSeed, blenderEmpty);
-            int right = emitDensity(b.right(), builder, worldSeed, blenderEmpty);
+            int left = emitDensity(b.left(), builder, worldSeed, blenderEmpty, randomFactory);
+            int right = emitDensity(b.right(), builder, worldSeed, blenderEmpty, randomFactory);
             if (left < 0 || right < 0) {
                 return -1;
             }
             return builder.addNode(NoiseRouterSerializer.OP_BINARY, opCode, left, right, 0, 0, 0, 0);
         }
         if (fn instanceof RangeChoiceFunction r) {
-            int input = emitDensity(r.input(), builder, worldSeed, blenderEmpty);
-            int inRange = emitDensity(r.whenInRange(), builder, worldSeed, blenderEmpty);
-            int outRange = emitDensity(r.whenOutOfRange(), builder, worldSeed, blenderEmpty);
+            int input = emitDensity(r.input(), builder, worldSeed, blenderEmpty, randomFactory);
+            int inRange = emitDensity(r.whenInRange(), builder, worldSeed, blenderEmpty, randomFactory);
+            int outRange = emitDensity(r.whenOutOfRange(), builder, worldSeed, blenderEmpty, randomFactory);
             if (input < 0 || inRange < 0 || outRange < 0) {
                 return -1;
             }
@@ -350,14 +375,14 @@ public final class RegistryPlanCompiler {
                     0);
         }
         if (fn instanceof IntervalSelectFunction is) {
-            int input = emitDensity(is.input(), builder, worldSeed, blenderEmpty);
+            int input = emitDensity(is.input(), builder, worldSeed, blenderEmpty, randomFactory);
             if (input < 0) {
                 return -1;
             }
             int count = is.functions().size();
             int[] branches = new int[count];
             for (int i = 0; i < count; i++) {
-                branches[i] = emitDensity(is.functions().get(i), builder, worldSeed, blenderEmpty);
+                branches[i] = emitDensity(is.functions().get(i), builder, worldSeed, blenderEmpty, randomFactory);
                 if (branches[i] < 0) {
                     return -1;
                 }
@@ -385,9 +410,13 @@ public final class RegistryPlanCompiler {
                 && g.toCoordinate() instanceof GradientFunction.Coordinate.Absolute toAbs) {
             return builder.addYGradient(fromAbs.coordinate(), toAbs.coordinate(), g.fromValue(), g.toValue());
         }
-        if (fn instanceof NoiseFunction
-                || fn instanceof ShiftNoiseFunction
-                || fn instanceof SplineFunction
+        if (fn instanceof NoiseFunction nf) {
+            return emitNoiseFunction(nf, builder, worldSeed, blenderEmpty, randomFactory);
+        }
+        if (fn instanceof ShiftNoiseFunction sn) {
+            return emitShiftNoiseFunction(sn, builder, worldSeed, blenderEmpty, randomFactory);
+        }
+        if (fn instanceof SplineFunction
                 || fn instanceof DomainWarpFunction
                 || fn instanceof FindTopSurfaceFunction) {
             builder.markUnsupported();
@@ -397,11 +426,159 @@ public final class RegistryPlanCompiler {
         return -1;
     }
 
+    private static int emitNoiseFunction(
+            NoiseFunction nf,
+            NoiseRouterSerializer.Builder builder,
+            long worldSeed,
+            boolean blenderEmpty,
+            PositionalRandomFactory randomFactory) {
+        int stackIndex = emitNormalNoise(nf.noise(), randomFactory, builder);
+        if (stackIndex < 0) {
+            return -1;
+        }
+        double xzScale = nf.xzScale();
+        double yScale = nf.yScale();
+        if ((double) (float) xzScale != xzScale || (double) (float) yScale != yScale) {
+            builder.markUnsupported();
+            return -1;
+        }
+        DensityFunction zero = DensityFunctions.zero();
+        boolean shifted = !nf.shiftX().equals(zero) || !nf.shiftY().equals(zero) || !nf.shiftZ().equals(zero);
+        if (!shifted) {
+            return builder.addNoiseNode(stackIndex, (float) xzScale, (float) yScale, 1.0f);
+        }
+        int shiftX = emitDensity(nf.shiftX(), builder, worldSeed, blenderEmpty, randomFactory);
+        int shiftY = emitDensity(nf.shiftY(), builder, worldSeed, blenderEmpty, randomFactory);
+        int shiftZ = emitDensity(nf.shiftZ(), builder, worldSeed, blenderEmpty, randomFactory);
+        if (shiftX < 0 || shiftY < 0 || shiftZ < 0) {
+            return -1;
+        }
+        return builder.addNode(
+                NoiseRouterSerializer.OP_SHIFT_NOISE,
+                stackIndex,
+                shiftX,
+                shiftY,
+                shiftZ,
+                (float) xzScale,
+                (float) yScale,
+                1.0f);
+    }
+
+    private static int emitShiftNoiseFunction(
+            ShiftNoiseFunction sn,
+            NoiseRouterSerializer.Builder builder,
+            long worldSeed,
+            boolean blenderEmpty,
+            PositionalRandomFactory randomFactory) {
+        int stackIndex = emitNormalNoise(sn.offsetNoise(), randomFactory, builder);
+        if (stackIndex < 0) {
+            return -1;
+        }
+        if (sn instanceof ShiftNoiseFunction.ShiftB) {
+            return builder.addNode(NoiseRouterSerializer.OP_NOISE_TRANSPOSED, stackIndex, 0.25f, 4.0f, 0, 0, 0, 0);
+        }
+        if (sn instanceof ShiftNoiseFunction.ShiftA) {
+            return builder.addNoiseNode(stackIndex, 0.25f, 0.0f, 4.0f);
+        }
+        if (sn instanceof ShiftNoiseFunction.Shift) {
+            return builder.addNoiseNode(stackIndex, 0.25f, 0.25f, 4.0f);
+        }
+        builder.markUnsupported();
+        return -1;
+    }
+
+    private static int emitNormalNoise(
+            Holder<NormalNoise> holder,
+            PositionalRandomFactory randomFactory,
+            NoiseRouterSerializer.Builder builder) {
+        if (holder == null || !holder.isBound() || randomFactory == null) {
+            builder.markUnsupported();
+            return -1;
+        }
+        ResourceKey<NormalNoise> key = holder.unwrapKey().orElse(null);
+        if (key == null) {
+            builder.markUnsupported();
+            return -1;
+        }
+        NormalNoise noise = holder.value();
+        NormalNoiseAccessor noiseAccessor = (NormalNoiseAccessor) (Object) noise;
+        List<?> octaves = noiseAccessor.fcr$octaves();
+        double normalization = noiseAccessor.fcr$normalizationFactor();
+        if (octaves == null || octaves.isEmpty()) {
+            builder.markUnsupported();
+            return -1;
+        }
+        Identifier id = key.identifier();
+        RandomSource seedSource = randomFactory.fromHashOf(id.toString());
+        if (!(seedSource instanceof XoroshiroRandomSource)) {
+            builder.markUnsupported();
+            return -1;
+        }
+        PositionalRandomFactory firstFactory = seedSource.forkPositional();
+        PositionalRandomFactory secondFactory = seedSource.forkPositional();
+        int layerCount = octaves.size() * 2;
+        long[] seedLo = new long[layerCount];
+        long[] seedHi = new long[layerCount];
+        double[] frequencies = new double[layerCount];
+        double[] amplitudes = new double[layerCount];
+        double[] offsetScales = new double[layerCount];
+        int cursor = 0;
+        for (Object octaveObject : octaves) {
+            NormalNoiseOctaveAccessor octave = (NormalNoiseOctaveAccessor) octaveObject;
+            int octaveIndex = octave.fcr$octaveIndex();
+            double frequency = octave.fcr$frequency();
+            float valueFactor = (float) (normalization * octave.fcr$amplitude());
+            String octaveSeed = "octave_" + octaveIndex;
+            for (int half = 0; half < 2; half++) {
+                PositionalRandomFactory factory = half == 0 ? firstFactory : secondFactory;
+                RandomSource perlinSource = factory.fromHashOf(octaveSeed);
+                if (!(perlinSource instanceof XoroshiroRandomSource xoroshiro)) {
+                    builder.markUnsupported();
+                    return -1;
+                }
+                Xoroshiro128PlusPlus generator = ((XoroshiroRandomSourceAccessor) (Object) xoroshiro).fcr$generator();
+                Xoroshiro128PlusPlusAccessor generatorAccessor = (Xoroshiro128PlusPlusAccessor) (Object) generator;
+                seedLo[cursor] = generatorAccessor.fcr$seedLo();
+                seedHi[cursor] = generatorAccessor.fcr$seedHi();
+                frequencies[cursor] = half == 0 ? frequency : frequency * 1.0181268882175227;
+                amplitudes[cursor] = valueFactor;
+                offsetScales[cursor] = 256.0;
+                cursor++;
+            }
+        }
+        int stackIndex = builder.addNoiseStack(seedLo, seedHi, frequencies, amplitudes, offsetScales);
+        if (stackIndex < 0) {
+            builder.markUnsupported();
+        }
+        return stackIndex;
+    }
+
+    public static CompletableFuture<ChunkAccess> tryBuildTerrain(
+            Holder<NoiseGeneratorSettings> settingsHolder,
+            ChunkAccess chunk,
+            RandomState randomState,
+            boolean blenderEmpty) {
+        if (randomState == null) {
+            return null;
+        }
+        PositionalRandomFactory randomFactory = ((RandomStateAccessor) (Object) randomState).fcr$random();
+        return tryBuildTerrain(settingsHolder, chunk, randomState.seed(), blenderEmpty, randomFactory);
+    }
+
     public static CompletableFuture<ChunkAccess> tryBuildTerrain(
             Holder<NoiseGeneratorSettings> settingsHolder,
             ChunkAccess chunk,
             long worldSeed,
             boolean blenderEmpty) {
+        return tryBuildTerrain(settingsHolder, chunk, worldSeed, blenderEmpty, null);
+    }
+
+    public static CompletableFuture<ChunkAccess> tryBuildTerrain(
+            Holder<NoiseGeneratorSettings> settingsHolder,
+            ChunkAccess chunk,
+            long worldSeed,
+            boolean blenderEmpty,
+            PositionalRandomFactory randomFactory) {
         if (!blenderEmpty || settingsHolder == null || chunk == null) {
             return null;
         }
@@ -416,7 +593,7 @@ public final class RegistryPlanCompiler {
             return null;
         }
         Optional<CompiledPlan> compiled = compileWithPalette(
-                settings, worldSeed, true, noiseSettings.minY(), noiseSettings.height());
+                settings, worldSeed, true, noiseSettings.minY(), noiseSettings.height(), randomFactory);
         if (compiled.isEmpty()) {
             return null;
         }

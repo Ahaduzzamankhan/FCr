@@ -19,6 +19,11 @@
     "SodiumSortingTaskMixin",
     "SodiumBitArrayAccessor",
     "VisibilitySetAccessor",
+    "RandomStateAccessor",
+    "NormalNoiseAccessor",
+    "NormalNoiseOctaveAccessor",
+    "XoroshiroRandomSourceAccessor",
+    "Xoroshiro128PlusPlusAccessor",
     "LevelRendererFrameMixin",
     "ChunkGeneratorBiomesMixin",
     "NoiseBasedChunkGeneratorMixin"

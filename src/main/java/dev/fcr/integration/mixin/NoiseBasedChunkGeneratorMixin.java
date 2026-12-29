@@ -40,7 +40,7 @@ public abstract class NoiseBasedChunkGeneratorMixin {
             Set<Holder<Biome>> possibleBiomes,
             CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
         CompletableFuture<ChunkAccess> nativeFuture = RegistryPlanCompiler.tryBuildTerrain(
-                this.settings, chunk, randomState.seed(), blender.isEmpty());
+                this.settings, chunk, randomState, blender.isEmpty());
         if (nativeFuture != null) {
             cir.setReturnValue(nativeFuture);
         }

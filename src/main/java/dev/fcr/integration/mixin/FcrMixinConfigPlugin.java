@@ -44,6 +44,11 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         }
         if ((simple.equals("FcrDebugEntriesMixin")
                 || simple.equals("FcrDebugEntryListMixin")
+                || simple.equals("RandomStateAccessor")
+                || simple.equals("NormalNoiseAccessor")
+                || simple.equals("NormalNoiseOctaveAccessor")
+                || simple.equals("XoroshiroRandomSourceAccessor")
+                || simple.equals("Xoroshiro128PlusPlusAccessor")
                 || simple.equals("ChunkGeneratorBiomesMixin")
                 || simple.equals("NoiseBasedChunkGeneratorMixin"))
                 && !isMinecraftAtLeast26_4()) {

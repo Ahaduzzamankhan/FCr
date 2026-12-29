@@ -27,6 +27,7 @@ pub const OP_ROUND: u32 = 11;
 pub const OP_SLICE: u32 = 12;
 pub const OP_BLEND_DENSITY: u32 = 13;
 pub const OP_END_ISLAND: u32 = 14;
+pub const OP_NOISE_TRANSPOSED: u32 = 15;
 
 pub const SOP_BLOCK: i32 = 0;
 pub const SOP_JUMP_IF_BIOME_NOT: i32 = 1;
@@ -242,6 +243,17 @@ pub fn decode_density_program_full(
                     return None;
                 }
                 DensityNode::BlendDensity { input, alpha }
+            }
+            OP_NOISE_TRANSPOSED => {
+                let stack_index = raw_nodes[b + 1] as usize;
+                if stack_index >= noise_len {
+                    return None;
+                }
+                DensityNode::NoiseTransposed {
+                    stack_index,
+                    xz_scale: raw_nodes[b + 2] as f64,
+                    amplitude: raw_nodes[b + 3],
+                }
             }
             OP_END_ISLAND => {
                 let lo = raw_nodes[b + 1].to_bits() as u64;

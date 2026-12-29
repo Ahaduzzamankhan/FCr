@@ -172,6 +172,11 @@ pub enum DensityNode {
         y_scale: f64,
         amplitude: f32,
     },
+    NoiseTransposed {
+        stack_index: usize,
+        xz_scale: f64,
+        amplitude: f32,
+    },
     ShiftNoise {
         stack_index: usize,
         shift_x: usize,
@@ -415,6 +420,25 @@ impl DensityProgram {
                         *amplitude,
                     );
                 }
+                DensityNode::NoiseTransposed {
+                    stack_index,
+                    xz_scale,
+                    amplitude,
+                } => {
+                    let noise = &self.noises[*stack_index];
+                    let mut idx = 0usize;
+                    for ix in 0..volume.size_x {
+                        let bx = volume.block_x(ix) as f64;
+                        for iz in 0..volume.size_z {
+                            let bz = volume.block_z(iz) as f64;
+                            let value = noise.get(bz * *xz_scale, bx * *xz_scale, 0.0) * *amplitude;
+                            for _iy in 0..volume.size_y {
+                                pool[i].data[idx] = value;
+                                idx += 1;
+                            }
+                        }
+                    }
+                }
                 DensityNode::ShiftNoise {
                     stack_index,
                     shift_x,
@@ -432,12 +456,10 @@ impl DensityProgram {
                             let bz = volume.block_z(iz) as f64;
                             for iy in 0..volume.size_y {
                                 let by = volume.block_y(iy) as f64;
-                                let sx = bx + pool[*shift_x].data[idx] as f64;
-                                let sy = by + pool[*shift_y].data[idx] as f64;
-                                let sz = bz + pool[*shift_z].data[idx] as f64;
-                                pool[i].data[idx] =
-                                    noise.get(sx * *xz_scale, sy * *y_scale, sz * *xz_scale)
-                                        * *amplitude;
+                                let sx = bx * *xz_scale + pool[*shift_x].data[idx] as f64;
+                                let sy = by * *y_scale + pool[*shift_y].data[idx] as f64;
+                                let sz = bz * *xz_scale + pool[*shift_z].data[idx] as f64;
+                                pool[i].data[idx] = noise.get(sx, sy, sz) * *amplitude;
                                 idx += 1;
                             }
                         }

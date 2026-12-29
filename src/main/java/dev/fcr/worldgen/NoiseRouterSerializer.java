@@ -25,6 +25,7 @@ public final class NoiseRouterSerializer {
     public static final int OP_SLICE = 12;
     public static final int OP_BLEND_DENSITY = 13;
     public static final int OP_END_ISLAND = 14;
+    public static final int OP_NOISE_TRANSPOSED = 15;
 
     public static final int SOP_BLOCK = 0;
     public static final int SOP_JUMP_IF_BIOME_NOT = 1;
