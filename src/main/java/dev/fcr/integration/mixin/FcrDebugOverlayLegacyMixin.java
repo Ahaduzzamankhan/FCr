@@ -23,7 +23,7 @@ public abstract class FcrDebugOverlayLegacyMixin {
     @Unique
     private static final String FACP_COLON_PREFIX = "FACP:";
 
-    @Inject(method = "extractLines", at = @At("TAIL"), require = 0)
+    @Inject(method = "extractLines", at = @At("HEAD"), require = 0)
     private void fcr$addLinesOnce(GuiGraphicsExtractor graphics, List<String> lines,
                                    boolean left, int y, CallbackInfo ci) {
         try {

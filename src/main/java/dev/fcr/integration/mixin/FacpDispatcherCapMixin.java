@@ -36,9 +36,10 @@ public abstract class FacpDispatcherCapMixin {
             int cap = NativeEngine.facpRecommendCap(cores,
                     FcrRuntime.config().profile().nativeCode(),
                     NativeEngine.pacer().ewmaFrameMs());
-            if (cap >= 1) {
-                this.maxChunksInExecution = cap;
-                NativeEngine.facpConfigure(cap);
+            int safeCap = vanillaCap > 0 ? Math.min(vanillaCap, cap) : cap;
+            if (safeCap >= 1) {
+                this.maxChunksInExecution = safeCap;
+                NativeEngine.facpConfigure(safeCap);
             }
         } catch (Throwable ignored) {
         }
