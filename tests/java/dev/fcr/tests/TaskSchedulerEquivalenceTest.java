@@ -53,7 +53,6 @@ class TaskSchedulerEquivalenceTest {
                                 "seed " + seed + " quota " + quota + " step " + step);
                     }
                 }
-                // Drain both completely and compare the remaining poll order.
                 scheduler.setCamera(camX, camY, camZ);
                 while (true) {
                     SyntheticTask expected = reference.poll(camX, camY, camZ);
@@ -80,7 +79,6 @@ class TaskSchedulerEquivalenceTest {
         scheduler.add(near);
         scheduler.add(far);
         assertEquals(2, scheduler.poll().id);
-        // Add another task after a big camera move; re-key must make the new nearest task win.
         SyntheticTask other = new SyntheticTask(3, -200, 64, 0, false);
         scheduler.add(other);
         scheduler.setCamera(-199.5, 64.5, 0.5);

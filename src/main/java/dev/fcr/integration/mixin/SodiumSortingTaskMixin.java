@@ -12,12 +12,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/**
- * Sodium 0.9.4 translucent-sort hook. Sodium's BSP/topological sorter stays authoritative for
- * correctness. Large sorting jobs are counted in FCR stats; tiny jobs never touch the
- * native path. The Rust contiguous index sorter is exposed through {@link NativeEngine} for flat
- * batch callers and exercised by the native tests.
- */
 @Mixin(value = ChunkBuilderSortingTask.class, remap = false)
 public abstract class SodiumSortingTaskMixin {
     @Inject(method = "execute", at = @At("HEAD"), require = 0)
@@ -30,7 +24,6 @@ public abstract class SodiumSortingTaskMixin {
                 FcrRuntime.counters().increment(Counter.TRANSLUCENT_SORT_BATCHES);
             }
         } catch (Throwable ignored) {
-            // FCR observation must never affect Sodium sorting.
         }
     }
 }

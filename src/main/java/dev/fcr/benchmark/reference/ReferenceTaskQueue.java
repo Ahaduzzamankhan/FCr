@@ -6,11 +6,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.ListIterator;
 
-/**
- * Reference implementation of the vanilla section task selection: a synchronized linear scan over
- * an array list for every poll, with a recompile quota. Used by tests and the benchmark tool as the
- * ground truth for {@link TaskScheduler}.
- */
 public final class ReferenceTaskQueue<T> {
     private final TaskScheduler.TaskView<T> view;
     private final int maxQuota;

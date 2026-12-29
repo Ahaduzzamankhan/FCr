@@ -19,7 +19,6 @@ import net.minecraft.network.chat.Component;
 import java.nio.file.Path;
 import java.util.Locale;
 
-/** Client-side {@code /fcr} command: module status, live stats and benchmark recording. */
 public final class FcrCommands {
     private FcrCommands() {
     }

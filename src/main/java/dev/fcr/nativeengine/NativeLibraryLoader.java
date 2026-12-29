@@ -5,11 +5,6 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/**
- * Extracts only the native library that matches the running OS and CPU architecture from the mod
- * JAR and loads it with {@link System#load(String)}. Never throws: every failure is reported in
- * the result so the caller can fall back to the Java engine.
- */
 public final class NativeLibraryLoader {
     public record LoadResult(boolean loaded, String platformId, String detail) {
     }
@@ -49,8 +44,6 @@ public final class NativeLibraryLoader {
         }
     }
 
-    /** Full-content comparison (length + CRC32): a same-size but different/corrupt cached
-     *  library must be re-extracted, not silently loaded. */
     private static boolean sameContent(Path target, byte[] expected) throws IOException {
         byte[] existing = Files.readAllBytes(target);
         if (existing.length != expected.length) {

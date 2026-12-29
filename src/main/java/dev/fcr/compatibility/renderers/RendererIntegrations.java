@@ -6,9 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-/** Detects renderer and mod adapters. Each adapter is probed independently and can fail alone. */
 public final class RendererIntegrations {
-    /** Known renderers that replace vanilla terrain compilation and drawing. */
     public static final List<String> FOREIGN_TERRAIN_RENDERERS = List.of(
             "sodium",
             "embeddium",
@@ -17,7 +15,6 @@ public final class RendererIntegrations {
             "optifabric",
             "canvas");
 
-    /** Result of probing one adapter; a probe error never affects other adapters. */
     public record AdapterOutcome(RendererIntegration integration, boolean active, String error) {
         public static AdapterOutcome active(RendererIntegration integration) {
             return new AdapterOutcome(integration, true, null);
@@ -36,7 +33,6 @@ public final class RendererIntegrations {
     private RendererIntegrations() {
     }
 
-    /** Probes every adapter independently. A throwing adapter is recorded and skipped. */
     public static List<AdapterOutcome> probeAll(ModLookup lookup) {
         List<AdapterOutcome> outcomes = new ArrayList<>();
         for (RendererIntegration adapter : ModAdapters.ADAPTERS) {
@@ -60,7 +56,6 @@ public final class RendererIntegrations {
         }
     }
 
-    /** All active adapters (plus vanilla when no adapter owns terrain). */
     public static List<RendererIntegration> detectAll(ModLookup lookup) {
         List<RendererIntegration> active = new ArrayList<>();
         for (AdapterOutcome outcome : probeAll(lookup)) {
@@ -71,7 +66,6 @@ public final class RendererIntegrations {
         return active;
     }
 
-    /** Highest-priority terrain-owning adapter, or the vanilla integration when none owns terrain. */
     public static RendererIntegration detect(ModLookup lookup) {
         for (RendererIntegration adapter : detectAll(lookup)) {
             if (adapter.replacesTerrainPipeline()) {

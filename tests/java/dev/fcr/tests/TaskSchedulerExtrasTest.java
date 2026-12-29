@@ -61,7 +61,6 @@ class TaskSchedulerExtrasTest {
         scheduler.setCamera(0, 0, 0);
         assertSame(task, scheduler.poll());
         assertNull(scheduler.poll());
-        // After polling, the same task can be queued again for a later rebuild.
         scheduler.add(task);
         assertEquals(1, scheduler.size());
         assertSame(task, scheduler.poll());

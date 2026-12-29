@@ -39,11 +39,6 @@ class NativeEngineTest {
         return words;
     }
 
-    /**
-     * Native libraries are extracted next to the config directory and stay loaded by the JVM on
-     * Windows, so a JUnit TempDir cannot be deleted afterwards. Loaded tests use a persistent
-     * build directory instead.
-     */
     private static Path nativeDir() {
         return Path.of("build", "test-native");
     }
@@ -135,7 +130,6 @@ class NativeEngineTest {
         if (NativeEngine.abiVersion() >= 3) {
             assertTrue(NativeEngine.supportsPacing(), NativeEngine.detail());
 
-            // Native chunk scheduler: deduplication, priority order, camera and clear.
             NativeEngine.schedConfigure(2, 32.0);
             assertEquals(1, NativeEngine.schedAdd(11L, 160, 0, 0, false));
             assertEquals(0, NativeEngine.schedAdd(11L, 160, 0, 0, false));
@@ -148,7 +142,6 @@ class NativeEngineTest {
             assertEquals(1, NativeEngine.schedAdd(13L, 0, 0, 0, true));
             assertEquals(1, NativeEngine.schedClear());
 
-            // Direct ABI 4 translucent sorter: far-to-near contiguous index order.
             if (NativeEngine.supportsTranslucentSort()) {
                 float[] sortKeys = {1.0f, 9.0f, 4.0f, 16.0f, 0.5f, 2.0f};
                 int[] order = {0, 1, 2, 3, 4, 5};
@@ -156,7 +149,6 @@ class NativeEngineTest {
                 assertArrayEquals(new int[]{3, 1, 2, 5, 0, 4}, order);
             }
 
-            // ABI 5 bounded redstone burst table: repeated marks fold, final mark passes.
             if (NativeEngine.supportsRedstone()) {
                 assertEquals(1, NativeEngine.redstoneObserve(42L, 1_000L, 10_000L));
                 assertEquals(0, NativeEngine.redstoneObserve(42L, 2_000L, 10_000L));

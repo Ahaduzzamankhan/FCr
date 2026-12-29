@@ -20,7 +20,6 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
-/** Global, Fabric-free runtime state shared by mixins, commands, GUI and the benchmark sampler. */
 public final class FcrRuntime {
     private static final FcrConfig FALLBACK_CONFIG = FcrConfig.load(null);
     private static final Counters COUNTERS = new Counters();
@@ -40,7 +39,6 @@ public final class FcrRuntime {
     private FcrRuntime() {
     }
 
-    /** Loads config, detects mods, computes module states and starts the native engine. */
     public static synchronized void bootstrap(Path configDirectory, ModLookup lookup, Consumer<String> logger) {
         if (registry != null) {
             return;
@@ -83,12 +81,10 @@ public final class FcrRuntime {
                     loadedConfig.effectiveNativeThreads(Runtime.getRuntime().availableProcessors()),
                     loadedConfig.profile().nativeCode(), loadedConfig.effectiveNativeBatchSize());
         } catch (Throwable error) {
-            // NativeEngine is designed not to throw; this is the last safety net.
             loggerNoThrow(logger, "[CFR] native engine init error, Java fallback stays active: " + error);
         }
         boolean sodiumActive = detected != null && detected.hasMod("sodium");
         if (NativeEngine.loaded()) {
-            // Every line below reads live values from the verified native handle.
             loggerNoThrow(logger, "[CFR] Native library loaded successfully.");
             loggerNoThrow(logger, "[CFR] Native library path: " + NativeEngine.libraryPath());
             loggerNoThrow(logger, "[CFR] Native bridge (FFM downcalls, ABI " + NativeEngine.abiVersion()
@@ -114,7 +110,6 @@ public final class FcrRuntime {
             try {
                 logger.accept(message);
             } catch (Throwable ignored) {
-                // logging must never break startup
             }
         }
     }
@@ -182,7 +177,6 @@ public final class FcrRuntime {
         return EPOCH.incrementAndGet();
     }
 
-    /** Re-applies native settings from the current config (used after the GUI changes them). */
     public static synchronized void reloadNative(Consumer<String> logger) {
         FcrConfig current = config();
         try {
@@ -195,7 +189,6 @@ public final class FcrRuntime {
         loggerNoThrow(logger, "[FCR] native engine: " + NativeEngine.describe());
     }
 
-    /** Releases per-world state: native scratch/workers are recreated and latency windows cleared. */
     public static synchronized void releaseWorldResources() {
         FcrConfig current = config();
         try {
@@ -203,7 +196,6 @@ public final class FcrRuntime {
                     current.effectiveNativeThreads(Runtime.getRuntime().availableProcessors()),
                     current.profile().nativeCode(), current.effectiveNativeBatchSize());
         } catch (Throwable ignored) {
-            // native fallback already active
         }
         PREP_LATENCIES.clear();
         QUEUE_LATENCIES.clear();
@@ -213,16 +205,11 @@ public final class FcrRuntime {
         try {
             NativeEngine.shutdown();
         } catch (Throwable ignored) {
-            // best effort on shutdown
         }
         PREP_LATENCIES.clear();
         QUEUE_LATENCIES.clear();
     }
 
-    /**
-     * Handles an unexpected error in a module. With safe fallback the module is switched off and
-     * the caller continues on the vanilla path; without it the error propagates.
-     */
     public static void onError(OptimizationModule module, Throwable error) {
         COUNTERS.increment(Counter.HOOK_ERRORS);
         ModuleRegistry current = registry;

@@ -1,8 +1,3 @@
-//! Slim C ABI for FCR.
-//!
-//! Rust handles coarse batch kernels only: chunk-task scheduling/pacing, the 4096-cell
-//! visibility mask, empty/opaque pre-filtering, and translucent quad index sorting.
-//! No renderer, mesh, shader, or GPU state lives here.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use crate::Engine;
@@ -97,8 +92,6 @@ pub extern "C" fn fcr_sched_set_pacing_limits(engine_ptr: *mut Engine, max_batch
     }
 }
 
-/// Returns 1 when a redstone rebuild mark should pass, 0 when it is folded into a recent mark
-/// for the same section, or -1 for a null engine.
 #[no_mangle]
 pub extern "C" fn fcr_redstone_observe(engine_ptr: *mut Engine, section_key: u64,
     now_nanos: u64, window_nanos: u64) -> i32 {
@@ -161,7 +154,6 @@ pub extern "C" fn fcr_sched_stats(engine_ptr: *mut Engine, out_queued: *mut u64,
     1
 }
 
-/// Empty/opaque section pre-filter. 0 = mesh, 1 = skip empty, 2 = skip fully opaque.
 #[no_mangle]
 pub extern "C" fn fcr_section_should_skip(opaque_words: *const u64, non_air_blocks: u32) -> u32 {
     if non_air_blocks == 0 { return 1; }
@@ -170,9 +162,6 @@ pub extern "C" fn fcr_section_should_skip(opaque_words: *const u64, non_air_bloc
     if words.iter().all(|&w| w == u64::MAX) { 2 } else { 0 }
 }
 
-/// Sorts a contiguous index buffer far-to-near using one float distance key per quad.
-/// `keys` has `count` f32 values; `indices` is both input and output (u32 quad indices).
-/// The sort is in-place and performs no heap allocation. Returns `count`, or 0 on invalid input.
 #[no_mangle]
 pub extern "C" fn fcr_sort_translucent_quads(keys: *const f32, indices: *mut u32, count: u32) -> u32 {
     if keys.is_null() || indices.is_null() || count == 0 || count > 1_000_000 {
@@ -190,7 +179,6 @@ pub extern "C" fn fcr_sort_translucent_quads(keys: *const f32, indices: *mut u32
             }
         }
         if invalid { return 0u32; }
-        // Heapsort: deterministic, in-place, no allocation.
         fn sift_down(keys: &[f32], idx: &mut [u32], mut root: usize, end: usize) {
             loop {
                 let mut child = root * 2 + 1;
@@ -203,7 +191,6 @@ pub extern "C" fn fcr_sort_translucent_quads(keys: *const f32, indices: *mut u32
                 root = child;
             }
         }
-        // Min-heap by key, then pop to end => descending keys (far to near).
         for start in (0..total / 2).rev() {
             sift_down(key_slice, index_slice, start, total);
         }
@@ -218,11 +205,6 @@ pub extern "C" fn fcr_sort_translucent_quads(keys: *const f32, indices: *mut u32
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// FACP (ABI 6): Rust chunk-generation execution scheduler. Java submits primitive candidate
-// batches (packed chunk pos, stage index, ticket level) and polls ordered intents; all
-// scoring/dedup/cap decisions happen here. No generation math crosses this boundary.
-// ---------------------------------------------------------------------------------------------
 
 #[no_mangle]
 pub extern "C" fn fcr_facp_configure(engine_ptr: *mut Engine, max_in_flight_cap: u32) {
@@ -232,8 +214,6 @@ pub extern "C" fn fcr_facp_configure(engine_ptr: *mut Engine, max_in_flight_cap:
     }
 }
 
-/// Recommended static in-flight cap for the dispatcher, from CPU count, profile and the
-/// caller's current frame EWMA. Pure policy helper (also usable without an engine state).
 #[no_mangle]
 pub extern "C" fn fcr_facp_recommend_cap(cores: u32, profile: u32, frame_ms: f64) -> u32 {
     crate::facp::FacpScheduler::recommend_cap(cores as usize, profile, frame_ms)
@@ -247,8 +227,6 @@ pub extern "C" fn fcr_facp_set_player(engine_ptr: *mut Engine, x: f64, z: f64, v
     }
 }
 
-/// Submits `count` candidate intents. Returns how many were newly accepted
-/// (duplicates and rejects are not counted).
 #[no_mangle]
 pub extern "C" fn fcr_facp_submit(engine_ptr: *mut Engine, positions: *const i64,
     stages: *const i32, ticket_levels: *const i32, count: u32) -> u32 {
@@ -269,8 +247,6 @@ pub extern "C" fn fcr_facp_submit(engine_ptr: *mut Engine, positions: *const i64
     result.unwrap_or(0)
 }
 
-/// Polls up to `max_count` best-scoring intents into the output buffers.
-/// Returns how many intents were written.
 #[no_mangle]
 pub extern "C" fn fcr_facp_poll(engine_ptr: *mut Engine, out_positions: *mut i64,
     out_stages: *mut i32, max_count: u32) -> u32 {
@@ -298,8 +274,6 @@ pub extern "C" fn fcr_facp_report_frame(engine_ptr: *mut Engine, frame_ms: f64) 
     }
 }
 
-/// Invalidates all pending intents (world change). Stale entries are dropped on
-/// next poll and counted in stats.
 #[no_mangle]
 pub extern "C" fn fcr_facp_reset(engine_ptr: *mut Engine) {
     let Some(engine) = engine(engine_ptr) else { return; };
@@ -308,8 +282,6 @@ pub extern "C" fn fcr_facp_reset(engine_ptr: *mut Engine) {
     }
 }
 
-/// Writes [queued, submitted, deduped, polled, stale_dropped, rejected].
-/// Returns 1 on success, 0 on invalid input.
 #[no_mangle]
 pub extern "C" fn fcr_facp_stats(engine_ptr: *mut Engine, out: *mut u64) -> i32 {
     let Some(engine) = engine(engine_ptr) else { return 0; };

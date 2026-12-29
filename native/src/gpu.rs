@@ -1,14 +1,8 @@
-//! GPU-safe pacing policy for the integration layer.
-//!
-//! Sodium owns the graphics device, buffers and draw submission. This module never calls a GPU
-//! API. It only supplies conservative CPU-side frame and upload budgets so chunk bursts do not
-//! starve GPU upload and render work on weaker integrated GPUs or high-refresh displays.
 
 pub const DEFAULT_TARGET_FRAME_MS: f64 = 1000.0 / 60.0;
 const MAX_UPLOAD_BYTES: usize = 2 * 1024 * 1024;
 const MIN_UPLOAD_BYTES: usize = 16 * 1024;
 
-/// Target frame time from a display refresh rate. Unknown or invalid rates use 60 Hz.
 #[inline]
 pub fn target_frame_ms(refresh_hz: f64) -> f64 {
     if refresh_hz.is_finite() && refresh_hz >= 24.0 && refresh_hz <= 1000.0 {
@@ -18,12 +12,11 @@ pub fn target_frame_ms(refresh_hz: f64) -> f64 {
     }
 }
 
-/// Clamps the per-frame upload budget to a profile-safe ceiling and a small floor.
 #[inline]
 pub fn upload_budget_bytes(profile: u32, requested: usize) -> usize {
     let ceiling = match profile {
-        2 => MAX_UPLOAD_BYTES / 4, // max efficiency
-        1 => MAX_UPLOAD_BYTES,     // max speed
+        2 => MAX_UPLOAD_BYTES / 4,
+        1 => MAX_UPLOAD_BYTES,
         _ => (MAX_UPLOAD_BYTES * 3) / 4,
     };
     requested.clamp(MIN_UPLOAD_BYTES, ceiling)

@@ -13,11 +13,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/**
- * Sodium 0.9.4 hook: sends DirectionalVisGraph's compact 4096-bit opaque map to the
- * Rust visibility BFS in one call and rebuilds Sodium's four VisibilitySet buckets from the
- * returned 36-bit face mask. Falls through to Sodium's Java implementation on any failure.
- */
 @Mixin(value = DirectionalVisGraph.class, remap = false)
 public abstract class SodiumDirectionalVisGraphMixin {
     @Shadow
@@ -27,13 +22,6 @@ public abstract class SodiumDirectionalVisGraphMixin {
     @Shadow
     private int filled;
 
-    // Sodium's DirectionalVisGraph buckets: each bucket stores visibility pairs for the three
-    // faces in the complement of that bucket's direction set. A bucket can contain a pair where
-    // only one side is in the complement, and Sodium stores both directions of every pair.
-    // Keep every bit whose first OR second direction is in the complement so the result stays
-    // symmetric. Keeping only one side drops pairs in one direction and hides visible sections.
-    // Sodium's per-bucket search is a monotone walk, so this is a conservative superset of its
-    // result: it can only draw extra sections, never hide a visible one.
     private static final int[] DIRECTION_SETS = {21, 22, 25, 37};
     private static final long[] BUCKET_MASKS = buildBucketMasks();
 
@@ -44,9 +32,7 @@ public abstract class SodiumDirectionalVisGraphMixin {
             long pairs = 0L;
             for (int direction = 0; direction < 6; direction++) {
                 if ((complement & (1 << direction)) != 0) {
-                    // All pairs whose second direction is this face.
                     pairs |= 0x3FL << (direction * 6);
-                    // All pairs whose first direction is this face.
                     for (int to = 0; to < 6; to++) {
                         pairs |= 1L << (direction + to * 6);
                     }
@@ -71,7 +57,6 @@ public abstract class SodiumDirectionalVisGraphMixin {
             if (words == null || words.length < 64) {
                 return;
             }
-            // Match Sodium's two fast paths without crossing into native code.
             if (this.filled >= 4096) {
                 NativeEngine.pacer().recordSkippedOpaque();
                 VisibilitySet none = new VisibilitySet();

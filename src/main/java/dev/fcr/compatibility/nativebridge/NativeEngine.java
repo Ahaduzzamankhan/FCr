@@ -9,14 +9,6 @@ import dev.fcr.nativeengine.NativePlatform;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
 
-/**
- * Facade over the Rust native engine with a safe Java fallback. Native code receives only
- * primitive buffers: a 4096-bit opaque map, scheduler arrays, distance keys and index arrays.
- * Any native failure switches to the Java path and records a readable reason.
- *
- * <p>FCR integrates with Sodium. This class no longer exposes mesh, shader, GPU buffer, or renderer
- * draw calls.</p>
- */
 public final class NativeEngine {
     public enum Status {
         NOT_INITIALIZED,
@@ -45,7 +37,6 @@ public final class NativeEngine {
     private NativeEngine() {
     }
 
-    /** Loads the native library and creates an engine. Never throws; failures use the Java path. */
     public static void initialize(Path configDir, boolean enabled, int maxThreads, int profileCode, int batchSize) {
         synchronized (LOCK) {
             shutdownLocked();
@@ -87,7 +78,6 @@ public final class NativeEngine {
                     unavailable("native engine handle is null");
                     return;
                 }
-                // Verify the new handle with real native calls before reporting success.
                 int poolWorkers = createdBindings.maxWorkers(createdHandle);
                 int activeNow = createdBindings.activeWorkers(createdHandle);
                 long bytesNow = createdBindings.nativeBytes(createdHandle);
@@ -109,21 +99,16 @@ public final class NativeEngine {
                         + (createdBindings.supportsTranslucentSort() ? ", sorting" : "")
                         + (createdBindings.supportsRedstone() ? ", redstone" : "") + ") from " + result.detail();
             } catch (Throwable error) {
-                // Destroy/close the not-yet-installed locals: unavailable() only closes the
-                // static fields (already nulled by shutdownLocked), so without this the new
-                // bindings arena, Rust engine and worker threads would leak on every retry.
                 if (!installed && createdBindings != null) {
                     if (createdHandle != null && createdHandle.address() != 0L) {
                         try {
                             createdBindings.engineDestroy(createdHandle);
                         } catch (Throwable ignored) {
-                            // dropping the handle is still safe
                         }
                     }
                     try {
                         createdBindings.close();
                     } catch (Throwable ignored) {
-                        // arena may already be closed
                     }
                 }
                 unavailable("native init failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
@@ -149,7 +134,6 @@ public final class NativeEngine {
             try {
                 old.close();
             } catch (Throwable ignored) {
-                // native memory is reclaimed by the JVM at exit if the arena is busy
             }
         }
     }
@@ -234,21 +218,18 @@ public final class NativeEngine {
         }
     }
 
-    /** Actual reason the native engine is not in use, or the loaded detail. */
     public static String failureReason() {
         synchronized (LOCK) {
             return available ? "" : failureReason;
         }
     }
 
-    /** True when the native input handles (scheduler batch calls, skip filter) are verified. */
     public static boolean inputPipelineReady() {
         synchronized (LOCK) {
             return available && abiVersion >= 3 && bindings != null && bindings.supportsPacing();
         }
     }
 
-    /** True when the native output handles (visibility mask results) are verified. */
     public static boolean outputPipelineReady() {
         synchronized (LOCK) {
             return available && bindings != null;
@@ -266,9 +247,6 @@ public final class NativeEngine {
     }
 
     public static long resolveVisibility(long[] opaqueWords, int openCells, VisibilityMaskFlood.Scratch javaScratch) {
-        // The native call runs under LOCK: world-change destroys the Rust engine under the
-        // same lock, so capturing the handle lock-free would allow use-after-free calls into
-        // freed native memory. The Java fallback below runs outside the lock.
         synchronized (LOCK) {
             if (available && bindings != null && engine.address() != 0L) {
                 try {
@@ -281,10 +259,6 @@ public final class NativeEngine {
         return javaScratch.resolve(opaqueWords, openCells);
     }
 
-    /**
-     * Visibility call for Sodium worker threads. Held under LOCK for the engine lifetime
-     * reason above (the call itself is short; the Rust side keeps per-thread scratch).
-     */
     public static long resolveNativeOnly(long[] opaqueWords, int openCells) {
         synchronized (LOCK) {
             if (!available || bindings == null || engine.address() == 0L) {
@@ -299,7 +273,6 @@ public final class NativeEngine {
         }
     }
 
-    /** 1 = submit rebuild, 0 = folded into a recent mark, -1 = native path unavailable. */
     public static int redstoneObserve(long sectionKey, long nowNanos, long windowNanos) {
         synchronized (LOCK) {
             if (!available || bindings == null || engine.address() == 0L || !bindings.supportsRedstone()) {
@@ -327,7 +300,6 @@ public final class NativeEngine {
         }
     }
 
-    /** Returns {seen, coalesced} from the native redstone burst table, or null when unavailable. */
     public static long[] redstoneStats() {
         synchronized (LOCK) {
             if (!available || bindings == null || engine.address() == 0L || !bindings.supportsRedstone()) {
@@ -435,7 +407,6 @@ public final class NativeEngine {
             try {
                 bindings.engineDestroy(engine);
             } catch (Throwable ignored) {
-                // dropping the handle is still safe
             }
         }
         available = false;
@@ -449,7 +420,6 @@ public final class NativeEngine {
             try {
                 bindings.engineDestroy(engine);
             } catch (Throwable ignored) {
-                // the library may already be in a bad state; dropping the handle is safe
             }
         }
         unavailable(why);
@@ -557,7 +527,6 @@ public final class NativeEngine {
         }
     }
 
-    /** Shared lightweight chunk pacer used alongside Sodium (always available, zero native dependency). */
     public static SodiumChunkPacer pacer() {
         return PACER;
     }
@@ -568,7 +537,6 @@ public final class NativeEngine {
         }
     }
 
-    /** True when the loaded library exports the contiguous translucent quad sorter. */
     public static boolean supportsTranslucentSort() {
         synchronized (LOCK) {
             return available && abiVersion >= 4 && bindings != null && bindings.supportsTranslucentSort();
@@ -581,8 +549,6 @@ public final class NativeEngine {
         }
     }
 
-    /** Caller must hold LOCK. All pacing calls run under LOCK so the engine can never be
-     *  destroyed (world change) while a call is in flight on another thread. */
     private static boolean pacingReadyLocked() {
         return available && abiVersion >= 3 && bindings != null && bindings.supportsPacing()
                 && engine != null && engine.address() != 0L;
@@ -759,10 +725,6 @@ public final class NativeEngine {
         }
     }
 
-    /**
-     * Pre-filters empty or fully opaque sections before meshing/uploading.
-     * @return 0 = needs meshing, 1 = skip empty, 2 = skip fully opaque
-     */
     public static int sectionShouldSkip(long[] opaqueWords, int nonAirBlocks) {
         if (nonAirBlocks == 0) {
             PACER.recordSkippedEmpty();
@@ -799,25 +761,13 @@ public final class NativeEngine {
         return 0;
     }
 
-    /**
-     * Rust contiguous translucent quad-index sort (far to near). Returns the number of sorted
-     * indices, or -1 when the native sorter is unavailable (caller keeps Sodium's Java sorter).
-     */
-    // ---------------------------------------------------------------------------------------
-    // FACP (ABI 6): Rust chunk-generation execution scheduler facade
-    // ---------------------------------------------------------------------------------------
 
-    /** True when the loaded library exports the FACP generation scheduler. */
     public static boolean supportsFacp() {
         synchronized (LOCK) {
             return available && abiVersion >= 6 && bindings != null && bindings.supportsFacp();
         }
     }
 
-    /**
-     * Recommended dispatcher in-flight cap from the Rust policy (identical Java mirror when
-     * the native library/symbols are unavailable, so behavior is stable either way).
-     */
     public static int facpRecommendCap(int cores, int profileCode, double frameMs) {
         synchronized (LOCK) {
             if (available && bindings != null && bindings.supportsFacp()) {
@@ -885,7 +835,6 @@ public final class NativeEngine {
         }
     }
 
-    /** Submits candidate intents; returns accepted count, or -1 when FACP is unavailable. */
     public static int facpSubmit(long[] packedPositions, int[] stages, int[] ticketLevels) {
         synchronized (LOCK) {
             if (!available || bindings == null || !bindings.supportsFacp()) {
@@ -900,7 +849,6 @@ public final class NativeEngine {
         }
     }
 
-    /** Polls best-scoring intents; returns written count, or -1 when FACP is unavailable. */
     public static int facpPoll(long[] outPositions, int[] outStages, int maxCount) {
         synchronized (LOCK) {
             if (!available || bindings == null || !bindings.supportsFacp()) {
@@ -928,7 +876,6 @@ public final class NativeEngine {
         }
     }
 
-    /** Returns [queued, submitted, deduped, polled, stale_dropped, rejected], or null. */
     public static long[] facpStats() {
         synchronized (LOCK) {
             if (!available || bindings == null || !bindings.supportsFacp()) {

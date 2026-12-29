@@ -66,7 +66,6 @@ class BenchmarkExtrasTest {
         assertEquals(header.length, row1.length);
         assertEquals(header.length, row2.length);
         assertEquals("1", row1[index.get("compiles")]);
-        // Two samples [2 ms, 10 ms]: floor(0.50*2)=1 -> 10 ms, floor(0.95*2)=1 -> 10 ms.
         assertEquals(10.0, Double.parseDouble(row1[index.get("prep_p50_ms")]), 0.001);
         assertEquals(10.0, Double.parseDouble(row1[index.get("prep_p95_ms")]), 0.001);
         assertEquals(10.0, Double.parseDouble(row1[index.get("prep_p99_ms")]), 0.001);

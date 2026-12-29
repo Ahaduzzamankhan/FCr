@@ -1,8 +1,3 @@
-//! Bounded redstone/neighbour rebuild burst table.
-//!
-//! Redstone logic itself stays in Minecraft on the CPU because it depends on live world state and
-//! tick order. This table only folds repeated dirty-section rebuild marks from the same section
-//! inside a short time window. The final rebuild is always allowed, so world state stays correct.
 
 const TABLE_SIZE: usize = 512;
 const TABLE_MASK: usize = TABLE_SIZE - 1;
@@ -42,7 +37,6 @@ impl RedstoneCoalescer {
         (z ^ (z >> 31)) as usize & TABLE_MASK
     }
 
-    /// Returns true when the rebuild mark should pass, false when it is folded into a recent mark.
     pub fn observe(&mut self, section_key: u64, now_nanos: u64, window_nanos: u64) -> bool {
         self.seen = self.seen.saturating_add(1);
         if window_nanos == 0 {
@@ -68,7 +62,6 @@ impl RedstoneCoalescer {
             }
             slot = (slot + 1) & TABLE_MASK;
         }
-        // Table is saturated: never drop a rebuild, let the caller submit it.
         true
     }
 

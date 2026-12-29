@@ -2,12 +2,6 @@ package dev.fcr.core.scheduler;
 
 import java.util.concurrent.atomic.LongAdder;
 
-/**
- * Lightweight frame-budgeted chunk pacer for Sodium integration.
- * Tracks EWMA frame time, dynamically clamps per-frame task and upload budgets
- * to protect 1% low FPS, and records coalescing, skip, and time-to-visible metrics
- * with zero per-frame heap allocation.
- */
 public final class SodiumChunkPacer {
     private static final int MIN_TASKS_PER_FRAME = 1;
     private static final int MIN_UPLOAD_BUDGET_BYTES = 16 * 1024;
@@ -34,10 +28,6 @@ public final class SodiumChunkPacer {
         this.currentUploadBudgetBytes = Math.min(this.currentUploadBudgetBytes, this.maxUploadBudgetBytes);
     }
 
-    /**
-     * Call once per frame with the measured frame duration in milliseconds.
-     * Fast-attacks spikes to immediately relieve render-thread pressure.
-     */
     public void onFrameEnd(double frameMs) {
         if (!Double.isFinite(frameMs) || frameMs <= 0.0) {
             return;

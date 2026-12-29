@@ -5,14 +5,6 @@ import dev.fcr.compatibility.renderers.RendererCapability;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Every optimization FCR can switch on. Each module maps to exactly one config flag and a small
- * set of mixins (see the mixin bindings). Modules flagged {@link #foreignRendererSafe()} only touch
- * renderer-independent code paths and stay active when another renderer owns terrain rendering.
- *
- * <p>Each module lists the renderer capabilities its hooks would collide with. The capability
- * adapters decide per module, so a renderer never turns off unrelated modules.</p>
- */
 public enum OptimizationModule {
     SCHEDULER_QUEUE(
             "optimization.scheduler.queue",

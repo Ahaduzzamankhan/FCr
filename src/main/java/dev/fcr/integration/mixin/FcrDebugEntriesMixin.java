@@ -10,7 +10,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Registers the FCR vanilla-style F3 entry in Minecraft 26.4+'s registry. */
 @Mixin(DebugScreenEntries.class)
 public abstract class FcrDebugEntriesMixin {
     @Inject(method = "bootstrap", at = @At("TAIL"))

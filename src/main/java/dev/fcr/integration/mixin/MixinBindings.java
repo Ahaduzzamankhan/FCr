@@ -5,7 +5,6 @@ import dev.fcr.core.optimization.OptimizationModule;
 import java.util.Map;
 import java.util.Set;
 
-/** Maps each remaining mixin class to the module that owns it. */
 public final class MixinBindings {
     private static final Map<String, OptimizationModule> BINDINGS = Map.ofEntries(
             Map.entry("FacpDispatcherCapMixin", OptimizationModule.FACP_GENERATION),
@@ -19,10 +18,8 @@ public final class MixinBindings {
             Map.entry("RenderRegionCacheEpochMixin", OptimizationModule.BLOCK_ENTITY_SNAPSHOT),
             Map.entry("CompileTaskProfileMixin", OptimizationModule.PROFILING));
 
-    /** UI mixins that stay active independently of optimization modules. */
     private static final Set<String> ALWAYS_APPLIED = Set.of("FcrDebugEntriesMixin", "FcrDebugEntryListMixin");
 
-    /** Sodium hooks: applied only when the Sodium family is loaded and the module is active. */
     private static final Set<String> SODIUM_INTEGRATION = Set.of(
             "SodiumChunkBuilderMixin", "SodiumRedstoneCoalescerMixin",
             "SodiumDirectionalVisGraphMixin", "SodiumSortingTaskMixin");

@@ -11,10 +11,6 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 import java.util.Map;
 
-/**
- * Every SectionCopy cloned the whole chunk's block entity map. One region build touches the same
- * chunk up to nine times, so the copy is shared per chunk for the current region epoch instead.
- */
 @Mixin(SectionCopy.class)
 public abstract class SectionCopySnapshotMixin {
     @Redirect(method = "<init>", at = @At(value = "INVOKE",

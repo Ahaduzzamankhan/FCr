@@ -1,7 +1,3 @@
-//! Native chunk task scheduler: priority queues, deduplication, zero-alloc camera re-keying,
-//! look-ahead frustum weighting, batch polling, and adaptive frame-time backpressure.
-//!
-//! Works both standalone and as a zero-GC pacing layer alongside Sodium.
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
@@ -9,7 +5,7 @@ use std::collections::{BinaryHeap, HashMap};
 const DEFAULT_TARGET_FRAME_MS: f64 = crate::gpu::DEFAULT_TARGET_FRAME_MS;
 const DEFAULT_MAX_BATCH: u32 = 16;
 const MIN_BATCH: u32 = 1;
-const DEFAULT_UPLOAD_BUDGET_BYTES: usize = 2 * 1024 * 1024; // 2 MiB / frame ceiling
+const DEFAULT_UPLOAD_BUDGET_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug)]
 struct Entry {
@@ -28,7 +24,6 @@ impl Eq for Entry {}
 
 impl Ord for Entry {
     fn cmp(&self, other: &Self) -> Ordering {
-        // BinaryHeap is a max-heap, so reverse for a min-heap by (score, sequence).
         other
             .score
             .total_cmp(&self.score)
@@ -121,9 +116,6 @@ impl Scheduler {
         }
     }
 
-    /// Computes priority score (lower is higher priority).
-    /// When camera look/velocity direction is known, sections in front of the camera are
-    /// prioritized ahead of sections behind it so newly visible chunks arrive first.
     #[inline]
     fn score(&self, x: i32, y: i32, z: i32) -> f64 {
         if !self.camera_known {
@@ -138,13 +130,10 @@ impl Scheduler {
         }
         let inv_dist = dist_sq.sqrt().recip();
         let dot = (dx * self.look_x + dy * self.look_y + dz * self.look_z) * inv_dist;
-        // Front hemisphere (dot == 1.0) gets weight 0.35x; behind (dot == -1.0) gets 1.85x.
         let weight = 1.10 - 0.75 * dot.clamp(-1.0, 1.0);
         dist_sq * weight
     }
 
-    /// Adds a task. Coordinates are block render-origin coordinates (like vanilla
-    /// RenderSection.getRenderOrigin()). Returns false when deduplicated.
     pub fn add(&mut self, id: u64, x: i32, y: i32, z: i32, recompile: bool) -> bool {
         if self.queued.contains_key(&id) {
             self.deduplicated += 1;
@@ -177,7 +166,6 @@ impl Scheduler {
         true
     }
 
-    /// Removes a queued task (cancelled before poll). Lazy deletion in the heaps.
     pub fn remove(&mut self, id: u64) -> bool {
         self.queued.remove(&id).is_some()
     }
@@ -205,8 +193,6 @@ impl Scheduler {
         }
     }
 
-    /// Updates camera position, forward look direction, and velocity for look-ahead prioritization.
-    /// Zero-allocation rekey runs only when position or direction changes meaningfully.
     pub fn set_camera_motion(
         &mut self,
         x: f64,
@@ -265,8 +251,6 @@ impl Scheduler {
         }
     }
 
-    /// Feeds the latest frame duration (ms) to dynamically adjust batch size and upload budget
-    /// so chunk bursts do not spike 1% low frame times.
     pub fn report_frame_time_ms(&mut self, frame_ms: f64, target_frame_ms: f64) {
         if !frame_ms.is_finite() || frame_ms <= 0.0 {
             return;
@@ -274,17 +258,14 @@ impl Scheduler {
         if target_frame_ms.is_finite() && target_frame_ms >= 2.0 {
             self.target_frame_ms = target_frame_ms;
         }
-        // Fast attack on spikes (0.35), smooth decay on recovery (0.12).
         let alpha = if frame_ms > self.ewma_frame_ms { 0.35 } else { 0.12 };
         self.ewma_frame_ms += alpha * (frame_ms - self.ewma_frame_ms);
 
         let ratio = self.ewma_frame_ms / self.target_frame_ms;
         if ratio >= 1.15 {
-            // Frame time over budget: aggressively cut chunk work this cycle.
             self.current_batch = MIN_BATCH;
             self.current_upload_budget_bytes = self.max_upload_budget_bytes / 8;
         } else if ratio >= 0.85 {
-            // Approaching budget: taper down smoothly.
             self.current_batch = (self.max_batch / 2).max(MIN_BATCH);
             self.current_upload_budget_bytes = self.max_upload_budget_bytes / 3;
         } else if ratio >= 0.65 {
@@ -305,7 +286,6 @@ impl Scheduler {
             .min(self.max_upload_budget_bytes);
     }
 
-    /// Applies the profile's GPU-safe upload ceiling on top of the configured budget.
     pub fn set_profile_pacing(&mut self, profile: u32, max_batch: u32, max_upload_budget_bytes: usize) {
         let safe_upload = crate::gpu::upload_budget_bytes(profile, max_upload_budget_bytes);
         self.set_pacing_limits(max_batch, safe_upload);
@@ -321,7 +301,6 @@ impl Scheduler {
         self.current_upload_budget_bytes
     }
 
-    /// Zero-allocation heap rekey using the reusable `rekey_scratch` buffer.
     fn rekey(&mut self) {
         self.initial.clear();
         self.recompile.clear();
@@ -393,8 +372,6 @@ impl Scheduler {
         Some((chosen.id, chosen.recompile))
     }
 
-    /// Polls up to `min(max_count, recommended_batch)` tasks in a single call to minimize FFM
-    /// boundary overhead.
     pub fn poll_batch(&mut self, out_ids: &mut [u64], out_recompile: &mut [u32], respect_budget: bool) -> usize {
         let cap = out_ids.len().min(out_recompile.len());
         let limit = if respect_budget {
@@ -497,7 +474,6 @@ mod tests {
     fn look_ahead_prioritizes_sections_in_front() {
         let mut s = Scheduler::new(2, 0.0);
         s.set_camera_motion(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-        // Same distance (16 blocks), id 1 is behind (-X), id 2 is ahead (+X).
         s.add(1, -16, 0, 0, false);
         s.add(2, 16, 0, 0, false);
         assert_eq!(s.poll(), Some((2, false)));
@@ -508,7 +484,6 @@ mod tests {
     fn frame_time_backpressure_throttles_batch() {
         let mut s = Scheduler::new(2, 0.0);
         s.set_pacing_limits(12, 1024 * 1024);
-        // Spike frame time well above 16 ms target.
         for _ in 0..8 {
             s.report_frame_time_ms(32.0, 16.0);
         }

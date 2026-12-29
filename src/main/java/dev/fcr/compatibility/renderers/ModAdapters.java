@@ -4,11 +4,6 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Independent adapters for renderer and performance mods. Every adapter declares capabilities
- * only; FCR never calls into these mods' internals, so a missing or changed mod API cannot break
- * an FCR hook or another adapter.
- */
 public final class ModAdapters {
     public static final String IRIS_ID = "iris";
     public static final String EMBEDDIUM_ID = "embeddium";
@@ -27,7 +22,6 @@ public final class ModAdapters {
     private static final Set<RendererCapability> LITHIUM_CAPABILITIES = Set.of();
     private static final Set<RendererCapability> IMMEDIATELY_FAST_CAPABILITIES = EnumSet.of(RendererCapability.IMMEDIATE_BUFFERING);
 
-    /** All adapters in detection priority order. The first terrain owner wins the owner label. */
     public static final List<RendererIntegration> ADAPTERS = List.of(
             SodiumIntegration.INSTANCE,
             new ConfigurableAdapter(EMBEDDIUM_ID, EMBEDDIUM_CAPABILITIES),
@@ -39,7 +33,6 @@ public final class ModAdapters {
     private ModAdapters() {
     }
 
-    /** A capability-only adapter for a mod without special code. */
     public record ConfigurableAdapter(String id, Set<RendererCapability> capabilities) implements RendererIntegration {
     }
 }

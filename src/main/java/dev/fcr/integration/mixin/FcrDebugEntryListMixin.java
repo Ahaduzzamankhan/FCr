@@ -14,7 +14,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.Map;
 
-/** Adds FCR to the 26.4+ debug overlay with IN_OVERLAY status. */
 @Mixin(DebugScreenEntryList.class)
 public abstract class FcrDebugEntryListMixin {
     @Shadow

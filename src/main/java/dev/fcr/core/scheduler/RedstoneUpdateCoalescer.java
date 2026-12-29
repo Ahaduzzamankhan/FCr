@@ -2,16 +2,8 @@ package dev.fcr.core.scheduler;
 
 import java.util.concurrent.atomic.AtomicLong;
 
-/**
- * Fixed-size, lock-light coalescer for rapid repeated dirty-section marks caused by redstone
- * clocks, dust lines, observers, repeaters, and piston chains.
- *
- * <p>Uses a small open-addressed ring of primitive longs (zero per-update heap allocations) to
- * fold bursts targeting the same section inside a short time window without altering gameplay
- * or redstone tick behavior.</p>
- */
 public final class RedstoneUpdateCoalescer {
-    private static final int TABLE_SIZE = 512; // power of 2
+    private static final int TABLE_SIZE = 512;
     private static final int TABLE_MASK = TABLE_SIZE - 1;
 
     private final long[] keys = new long[TABLE_SIZE];
@@ -22,10 +14,6 @@ public final class RedstoneUpdateCoalescer {
         java.util.Arrays.fill(keys, Long.MIN_VALUE);
     }
 
-    /**
-     * Returns {@code true} if the section rebuild should proceed immediately, or {@code false}
-     * if an identical section update was already submitted within {@code windowNanos}.
-     */
     public boolean shouldSubmit(long sectionKey, long nowNanos, long windowNanos) {
         if (windowNanos <= 0L) {
             return true;

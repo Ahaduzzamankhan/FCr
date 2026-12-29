@@ -14,17 +14,6 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-/**
- * Decides which modules run, and disables them safely. Decision order per module:
- * <ol>
- *     <li>disabled in config</li>
- *     <li>a foreign adapter owns a capability that the module's hooks would collide with</li>
- *     <li>otherwise enabled</li>
- * </ol>
- * The capability decision is per module, so unrelated modules stay active when a renderer or mod
- * adapter is present or fails. A module that throws at runtime is switched off and the vanilla path
- * is kept.
- */
 public final class ModuleRegistry {
     private final EnumMap<OptimizationModule, ModuleState> states = new EnumMap<>(OptimizationModule.class);
     private final EnumMap<OptimizationModule, String> reasons = new EnumMap<>(OptimizationModule.class);
@@ -37,7 +26,6 @@ public final class ModuleRegistry {
         } : logger;
     }
 
-    /** Legacy mod-id entry point; builds capabilities through the adapter table. */
     public static ModuleRegistry compute(Function<OptimizationModule, Boolean> configFlags, Set<String> presentMods,
                                          boolean respectOtherRenderers, boolean safeFallback, Consumer<String> logger) {
         Set<String> mods = presentMods == null ? Set.of() : presentMods;
@@ -45,7 +33,6 @@ public final class ModuleRegistry {
         return compute(configFlags, capabilities, respectOtherRenderers, safeFallback, logger);
     }
 
-    /** Capability-based entry point used by the runtime. */
     public static ModuleRegistry compute(Function<OptimizationModule, Boolean> configFlags,
                                          RendererCapabilities capabilities,
                                          boolean respectOtherRenderers, boolean safeFallback, Consumer<String> logger) {
@@ -102,7 +89,6 @@ public final class ModuleRegistry {
         return this.safeFallback;
     }
 
-    /** Switches a module off after an unexpected error. Only the first error per module is logged. */
     public synchronized void disableOnError(OptimizationModule module, Throwable error) {
         if (this.states.get(module) == ModuleState.DISABLED_ERROR) {
             return;

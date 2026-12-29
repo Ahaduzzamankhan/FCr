@@ -1,4 +1,3 @@
-//! Section mesh containers owned by the Rust engine.
 
 pub const LAYERS: usize = 3;
 

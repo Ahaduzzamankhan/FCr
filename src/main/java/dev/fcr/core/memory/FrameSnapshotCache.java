@@ -2,12 +2,6 @@ package dev.fcr.core.memory;
 
 import java.util.IdentityHashMap;
 
-/**
- * Small identity-keyed cache that is valid for one region-build epoch (normally one frame). It lets
- * several snapshot objects share one immutable copy of the same source map. The cache is bounded
- * and cleared when the epoch changes, so it never holds data longer than the caller wants.
- * All methods are synchronized: callers run on vanilla compile-worker threads concurrently.
- */
 public final class FrameSnapshotCache<K, V> {
     private final int maxEntries;
     private final IdentityHashMap<K, V> entries;
@@ -20,7 +14,6 @@ public final class FrameSnapshotCache<K, V> {
         this.entries = new IdentityHashMap<>(this.maxEntries);
     }
 
-    /** Starts a new epoch. Entries of older epochs are dropped. */
     public synchronized void beginEpoch(long newEpoch) {
         if (this.epoch != newEpoch) {
             this.epoch = newEpoch;

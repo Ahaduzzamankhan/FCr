@@ -1,4 +1,3 @@
-//! Renderer frame lifecycle state: camera and frame counter, updated by the Java frame callback.
 
 #[derive(Clone, Copy)]
 pub struct Camera {

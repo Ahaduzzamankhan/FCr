@@ -7,10 +7,6 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import javax.imageio.ImageIO;
 
-/**
- * Draws the chunk-preparation speed chart PNG from the FCR micro benchmark (build/fcr-benchmarks)
- * and the in-game CSV compile averages in docs/measurements.
- */
 public final class ChunkChartGen {
     private static final Color BG = new Color(0xf7f9fc);
     private static final Color INK = new Color(0x141c2b);
@@ -40,7 +36,6 @@ public final class ChunkChartGen {
         g.drawString("Visibility resolve, queue poll and block entity snapshot are micro benchmarks (identical inputs, output verified equal).", 36, 68);
         g.drawString("In-game compile time comes from the recorded CSVs. PC: 4 logical CPUs, Intel HD Graphics 530, Java 25, Minecraft 26.4.1.", 36, 88);
 
-        // Legend
         g.setFont(new Font("SansSerif", Font.PLAIN, 14));
         g.setColor(REF);
         g.fillRoundRect(720, 34, 16, 12, 3, 3);
@@ -51,7 +46,6 @@ public final class ChunkChartGen {
         g.setColor(INK);
         g.drawString("FCR", 972, 45);
 
-        // Panel A: visibility resolve, grouped bars (4 densities), micro benchmark.
         drawGroupedPanel(g, 60, 140, 650, 490,
                 "A. Section visibility resolve (micro benchmark)", "us per section", 140, 20,
                 new String[]{"5% opaque", "20% opaque", "50% opaque", "80% opaque"},
@@ -60,7 +54,6 @@ public final class ChunkChartGen {
                 new String[]{"71.2x faster", "1.87x faster", "2.05x faster", "3.11x faster"},
                 3, 2);
 
-        // Panel B: other chunk-prep steps, micro benchmark (different scale: microseconds per op).
         drawGroupedPanel(g, 720, 165, 1050, 305,
                 "B. Other chunk-prep steps (micro benchmark)", "us per operation", 2.5, 0.5,
                 new String[]{"Queue poll\nper task", "Block entity snapshot\nper lookup"},
@@ -69,14 +62,12 @@ public final class ChunkChartGen {
                 new String[]{"11.2x faster", "3.4x faster"},
                 3, 3);
 
-        // Panel C: measured in-game section compile average (CSV).
         drawSinglePanel(g, 720, 470, 1050, 580,
                 "C. In-game section compile time (CSV, 25 s run)", "ms per section", 15, 5,
                 new String[]{"FCR only\n364 compiles", "No mods\n585 compiles"},
                 new double[]{9.747, 12.824},
                 new Color[]{FCR, REF}, 2);
 
-        // Notes
         g.setColor(MUTED);
         g.setFont(new Font("SansSerif", Font.PLAIN, 13));
         g.drawString("Panel A and B: median of 5 rounds. Panel A: only 5-80% opaque patterns; FCR uses a bitmask flood fill instead of the vanilla EnumSet/queue flood fill.", 36, h - 52);
@@ -152,7 +143,6 @@ public final class ChunkChartGen {
                 y += 16;
             }
         }
-        // Difference label for panel C, drawn inside the plot area to avoid the title.
         double diff = (values[1] - values[0]) / values[1] * 100.0;
         g.setColor(new Color(0x1a7f6b));
         g.setFont(new Font("SansSerif", Font.PLAIN, 12));

@@ -2,10 +2,6 @@ package dev.fcr.config;
 
 import java.util.Locale;
 
-/**
- * One-switch performance profiles. They change how FCR spends CPU, not which results it produces.
- * The vanilla chunk selection rules and the visibility result stay the same in every profile.
- */
 public enum PerformanceProfile {
     BALANCED("balanced", "Balanced",
             "Adaptive speed and CPU efficiency. Reserves 25% of cores (at least one) for the render thread and server; the rest is the budget."),
@@ -36,7 +32,6 @@ public enum PerformanceProfile {
         return this.description;
     }
 
-    /** Ordinal sent to the native engine: 0 balanced, 1 max speed, 2 max efficiency. */
     public int nativeCode() {
         return this.ordinal();
     }

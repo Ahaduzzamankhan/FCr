@@ -14,7 +14,7 @@ class FrameStatsTest {
     void computesAverageFpsAndFrameTime() {
         FrameStats stats = new FrameStats(16);
         for (int i = 0; i < 100; i++) {
-            stats.addFrame(16_666_667L); // 60 FPS
+            stats.addFrame(16_666_667L);
         }
         assertEquals(16, stats.sampleCount(), "ring buffer must cap samples");
         assertEquals(60.0, stats.averageFps(), 0.01);
@@ -26,9 +26,9 @@ class FrameStatsTest {
     void onePercentLowUsesSlowestFrames() {
         FrameStats stats = new FrameStats(100);
         for (int i = 0; i < 99; i++) {
-            stats.addFrame(10_000_000L); // 100 FPS
+            stats.addFrame(10_000_000L);
         }
-        stats.addFrame(50_000_000L); // one 20 FPS frame
+        stats.addFrame(50_000_000L);
         assertEquals(20.0, stats.lowOnePercentFps(), 0.01);
         assertEquals(50.0, stats.maxFrameMs(), 0.01);
         assertTrue(stats.averageFps() > 90.0);

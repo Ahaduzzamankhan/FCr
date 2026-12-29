@@ -5,10 +5,6 @@ import dev.fcr.core.visibility.VisibilityMaskFlood;
 import java.util.ArrayDeque;
 import java.util.BitSet;
 
-/**
- * Reference implementation of the vanilla visibility flood fill on JDK collections (BitSet, queue,
- * edge set). Returns the 36-bit face mask so it can be compared directly with the fast resolver.
- */
 public final class ReferenceVisGraph {
     private ReferenceVisGraph() {
     }

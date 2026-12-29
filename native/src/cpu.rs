@@ -1,8 +1,3 @@
-//! CPU budget policy shared by every machine class, not tuned to one CPU.
-//!
-//! Balanced mode keeps headroom for the render thread and integrated server by reserving one
-//! quarter of the logical CPUs (at least one core). Maximum Speed may use every allowed CPU.
-//! Maximum Efficiency always stays on the caller thread.
 
 #[inline]
 pub fn recommended_workers(available_cpus: usize, profile: u32) -> usize {
@@ -18,7 +13,6 @@ pub fn recommended_workers(available_cpus: usize, profile: u32) -> usize {
     budget.clamp(1, 64)
 }
 
-/// Applies an explicit user cap on top of the profile budget. A cap of 0 means automatic.
 #[inline]
 pub fn cap_workers(available_cpus: usize, explicit_cap: usize, profile: u32) -> usize {
     let budget = recommended_workers(available_cpus, profile);

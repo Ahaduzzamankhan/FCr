@@ -62,7 +62,6 @@ class RendererCapabilityTest {
         assertFalse(caps.activeAdapters().contains("iris"));
         assertTrue(caps.adapterErrors().stream().anyMatch(error -> error.contains("iris") && error.contains("probe boom")),
                 "adapter error should name the failed adapter: " + caps.adapterErrors());
-        // Lithium is an unrelated adapter and keeps its (empty) capability set active.
         ModuleRegistry registry = ModuleRegistry.compute(ALL_ON, caps, true, true, null);
         assertTrue(registry.active(OptimizationModule.PROFILING));
         assertEquals(ModuleState.DISABLED_FOREIGN_RENDERER, registry.state(OptimizationModule.SCHEDULER_QUEUE));

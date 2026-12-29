@@ -1,5 +1,3 @@
-//! Frustum AABB tests used by the native renderer. The plane extraction lives in the crate's
-//! ABI 2 entry point so the math is shared, not duplicated.
 
 use crate::fcr_frustum_test_aabb;
 
@@ -7,7 +5,6 @@ pub const INSIDE: i32 = -2;
 pub const INTERSECT: i32 = -1;
 pub const OUTSIDE: i32 = 0;
 
-/// Tests a section AABB. `matrix` is a column-major view-projection matrix (16 f32 values).
 #[inline]
 pub fn test_section(
     matrix: &[f32; 16],

@@ -20,7 +20,6 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 
-/** Thin bridge between mixin hooks and the Fabric-free core. Every hook falls back to vanilla on error. */
 public final class FcrBridge {
     private static final Logger LOGGER = LoggerFactory.getLogger("FCR");
     private static final DateTimeFormatter FILE_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
@@ -38,7 +37,6 @@ public final class FcrBridge {
     private FcrBridge() {
     }
 
-    /** Vanilla: {@code ImmutableMap.copyOf(chunk.getBlockEntities())}, shared per chunk and frame. */
     public static ImmutableMap<BlockPos, BlockEntity> sharedBlockEntities(Map<BlockPos, BlockEntity> source) {
         if (!FcrRuntime.active(OptimizationModule.BLOCK_ENTITY_SNAPSHOT)) {
             return ImmutableMap.copyOf(source);
@@ -60,12 +58,10 @@ public final class FcrBridge {
         }
     }
 
-    /** Called when the renderer creates its per-frame region cache: old snapshots are dropped. */
     public static void beginRegionEpoch() {
         snapshots().beginEpoch(FcrRuntime.nextEpoch());
     }
 
-    /** Frame boundary from the level renderer. Feeds FPS/1% low stats and the benchmark recorder. */
     public static void onFrameRendered() {
         if (!FcrRuntime.active(OptimizationModule.PROFILING)) {
             return;
@@ -91,7 +87,6 @@ public final class FcrBridge {
         }
     }
 
-    /** Compile duration for /fcr stats. */
     public static void recordCompile(long startNanos) {
         long elapsed = System.nanoTime() - startNanos;
         if (elapsed <= 0L) {
@@ -103,9 +98,6 @@ public final class FcrBridge {
     }
 
     public static void onClientTick(Minecraft client) {
-        // FACP is exercised only by the thin player/frame update bridge: Rust owns score,
-        // queue, dedup, player look-ahead and adaptive in-flight decisions. Java only samples
-        // primitive player position/velocity and frame time.
         if (FcrRuntime.active(OptimizationModule.FACP_GENERATION)
                 && !FabricBootstrap.c2meLoaded()) {
             try {
@@ -118,7 +110,6 @@ public final class FcrBridge {
                         ? (System.nanoTime() - lastFrameNanos) / 1_000_000.0
                         : 16.0);
             } catch (Throwable ignored) {
-                // FACP is always optional; it must never affect vanilla generation or the tick loop.
             }
         }
         if (!FcrRuntime.active(OptimizationModule.PROFILING)) {
@@ -144,14 +135,9 @@ public final class FcrBridge {
         try {
             maybeLogDiagnostics();
         } catch (Throwable ignored) {
-            // Diagnostics logging must never throw out of the client tick handler.
         }
     }
 
-    /**
-     * Periodic runtime metrics while chunk work is active. Logs at most once per 30 s and only
-     * when new chunk tasks arrived since the last report, so idle play stays silent.
-     */
     private static void maybeLogDiagnostics() {
         long now = System.nanoTime();
         if (now < nextDiagnosticsNanos) {
@@ -192,11 +178,6 @@ public final class FcrBridge {
         FcrRuntime.shutdown();
     }
 
-    /**
-     * Called when the client joins, leaves or switches a world. Releases native engine scratch and
-     * worker state, drops cached snapshots and restarts the auto benchmark flag so no state from
-     * the previous world is reused.
-     */
     public static void onWorldChanged() {
         FrameSnapshotCache<Map<BlockPos, BlockEntity>, ImmutableMap<BlockPos, BlockEntity>> cache = snapshotCache;
         if (cache != null) {
@@ -215,14 +196,10 @@ public final class FcrBridge {
         LOGGER.info("[FCR] world changed; native engine: {}", NativeEngine.describe());
     }
 
-    /** Re-applies native settings from config after a GUI change. */
     public static void reloadNative() {
         FcrRuntime.reloadNative(LOGGER::info);
     }
 
-    /**
-     * Minimal optional lines for the F3 debug overlay. Vanilla F3 text is never replaced or hidden.
-     */
     public static java.util.List<String> debugOverlayLines() {
         var pacer = NativeEngine.pacer();
         String backend = NativeEngine.loaded()
@@ -245,7 +222,6 @@ public final class FcrBridge {
                         FcrRuntime.counters().get(Counter.REDSTONE_COALESCED)));
     }
 
-    /** Starts writing a benchmark CSV. Returns the file, or null when it could not be created. */
     public static Path startBenchmarkRecording() {
         FcrRuntime.prepLatencies().clear();
         FcrRuntime.queueLatencies().clear();
@@ -262,7 +238,6 @@ public final class FcrBridge {
                 FcrRuntime.counters(), FcrRuntime.gcStats()) ? file : null;
     }
 
-    /** Stops the recording. Returns the file that was written, or null when nothing was active. */
     public static Path stopBenchmarkRecording() {
         BenchmarkRecorder recorder = FcrRuntime.recorder();
         if (!recorder.isActive()) {

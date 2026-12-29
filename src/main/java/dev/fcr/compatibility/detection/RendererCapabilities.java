@@ -6,11 +6,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * What FCR detected at startup: which mod (if any) owns terrain rendering, which adapters are
- * active with their capabilities, which known optimization mods are present and which adapters
- * failed their probe (a failed probe only removes that adapter's capabilities).
- */
 public record RendererCapabilities(String terrainOwnerId, Set<String> presentMods, List<String> optimizersPresent,
                                    List<String> activeAdapters, Map<RendererCapability, String> capabilityOwners,
                                    List<String> adapterErrors) {
@@ -23,7 +18,6 @@ public record RendererCapabilities(String terrainOwnerId, Set<String> presentMod
         return this.presentMods.contains(modId);
     }
 
-    /** Adapter id that owns a capability, or null when no adapter declared it. */
     public String ownerOf(RendererCapability capability) {
         return this.capabilityOwners.get(capability);
     }

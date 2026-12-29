@@ -41,15 +41,10 @@ class VisibilityMaskFloodTest {
     @Test
     void structuredTerrainPatternsMatchReference() {
         VisibilityMaskFlood.Scratch scratch = new VisibilityMaskFlood.Scratch();
-        // 1. Solid ground with a horizontal tunnel through the middle.
         assertPattern(scratch, (x, y, z) -> y < 8 && !(y == 4 || y == 5));
-        // 2. Hollow room: opaque walls, open inside.
         assertPattern(scratch, (x, y, z) -> x == 0 || x == 15 || y == 0 || y == 15 || z == 0 || z == 15);
-        // 3. Open top box (only four walls) with a pillar in the center.
         assertPattern(scratch, (x, y, z) -> x == 0 || x == 15 || z == 0 || z == 15 || (x == 8 && z == 8));
-        // 4. Checkerboard of opaque blocks.
         assertPattern(scratch, (x, y, z) -> ((x + y + z) & 1) == 0);
-        // 5. Single open cell in a solid block (only sees nothing).
         assertPattern(scratch, (x, y, z) -> !(x == 7 && y == 7 && z == 7));
     }
 

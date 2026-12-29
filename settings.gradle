@@ -14,7 +14,6 @@ plugins {
 }
 
 stonecutter {
-    // Enable Groovy DSL, as Stonecutter uses Kotlin by default
     kotlinController = false
     centralScript = 'build.gradle'
 

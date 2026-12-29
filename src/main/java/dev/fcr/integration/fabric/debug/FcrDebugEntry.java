@@ -12,7 +12,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
 
-/** Native F3 debug entry for Minecraft 26.4+. */
 public final class FcrDebugEntry implements DebugScreenEntry {
     public static final ResourceKey<DebugScreenEntry> KEY = ResourceKey.create(
             ClientRegistries.DEBUG_SCREEN_ENTRY,
@@ -28,7 +27,6 @@ public final class FcrDebugEntry implements DebugScreenEntry {
                 displayer.addToGroup(DebugGroups.MISC, line);
             }
         } catch (Throwable ignored) {
-            // Debug text must never break the frame.
         }
     }
 

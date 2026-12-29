@@ -2,7 +2,6 @@ package dev.fcr.core.profiling;
 
 import java.util.Arrays;
 
-/** Ring buffer of frame times with the usual summary values: average FPS, 1% low FPS, frame times. */
 public final class FrameStats {
     private final long[] samples;
     private int next;
@@ -47,7 +46,6 @@ public final class FrameStats {
         return avg <= 0.0 ? 0.0 : 1_000_000_000.0 / avg;
     }
 
-    /** 1% low FPS: FPS derived from the 99th percentile (slowest) frame time in the window. */
     public synchronized double lowOnePercentFps() {
         double slow = this.percentileNanos(0.99);
         return slow <= 0.0 ? 0.0 : 1_000_000_000.0 / slow;

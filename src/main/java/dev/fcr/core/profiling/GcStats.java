@@ -4,7 +4,6 @@ import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.util.List;
 
-/** GC frequency, GC time, heap usage and a heap-based allocation estimate. */
 public final class GcStats {
     public record Snapshot(long gcCount, long gcTimeMs, long heapUsedBytes, long heapMaxBytes, long timestampNanos) {
     }

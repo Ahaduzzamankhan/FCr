@@ -1,6 +1,3 @@
-// Stonecutter central script: evaluated once per version node (versions/26.3, versions/26.4.1).
-// Shared sources live in the root src/ tree; per-version dependency versions come from
-// versions/<v>/gradle.properties. The Rust native library is version-independent (ABI 5).
 plugins {
     id 'fabric-loom' version "${loom_version}"
     id 'java'
@@ -27,14 +24,9 @@ repositories {
 
 dependencies {
     minecraft "com.mojang:minecraft:${sc.current.version}"
-    // Minecraft 26.x ships and runs with official Mojang names (no obfuscation), so no
-    // mappings dependency or remap step is needed. Fabric Loader and Fabric API are plain
-    // compile/runtime dependencies in this mode.
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
-    // Compile-only: Sodium hooks are gated at runtime; Sodium is a hard runtime dependency.
     compileOnly "net.caffeinemc:sodium-fabric:${project.sodium_version}"
-    // Compile-only: ModMenu entrypoint registration (no hard runtime dependency).
     compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
 
     testImplementation platform("org.junit:junit-bom:${project.junit_version}")
@@ -51,7 +43,6 @@ java {
 loom {
     runs {
         client {
-            // Opens an existing dev save directly. Use a world folder inside run/saves.
             programArgs '--quickPlaySingleplayer', 'New World', '--width', '854', '--height', '480'
             vmArgs '-Xmx2G'
         }
@@ -64,9 +55,6 @@ processResources {
     filesMatching('fabric.mod.json') {
         expand 'version': project.version
     }
-    // 26.3 predates the vanilla DebugScreenEntry registry. Removing these entries from
-    // the packaged fcr.mixins.json is stronger than plugin gating: Mixin never sees the
-    // missing classes at PREPARE time (preLaunch/preLaunch entrypoints load first).
 
 }
 
@@ -75,10 +63,6 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-// Main sources are the shared root src/ tree (Stonecutter preprocesses them per version).
-// Minecraft 26.3 predates the debug-entry registry (26.4+); exclude those two Java types
-// and the 26.4-only registration mixins in the 26.3 build instance. The legacy
-// FcrDebugOverlayLegacyMixin is compiled for 26.3 by its own target method.
 sourceSets {
     main {
         if (stonecutter.current.version == '26.3') {
@@ -125,8 +109,6 @@ jar {
     }
 }
 
-// Native Rust engine: host build and tests. Other platforms are built by
-// .github/workflows/native-build.yml and their libraries live in src/main/resources/native/<platform>/.
 def hostNative() {
     def os = System.getProperty('os.name').toLowerCase()
     if (os.contains('win')) {

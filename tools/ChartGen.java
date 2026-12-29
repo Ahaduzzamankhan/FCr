@@ -7,7 +7,6 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import javax.imageio.ImageIO;
 
-/** Draws the FCR comparison chart PNG from the in-game benchmark runs in docs/BENCHMARKS.md. */
 public final class ChartGen {
     private static final String[] NAMES = {"Sodium + FCR", "FCR only", "No mods"};
     private static final double[] AVG_FPS = {76.3, 57.0, 60.0};
@@ -33,7 +32,6 @@ public final class ChartGen {
         g.setFont(new Font("SansSerif", Font.PLAIN, 15));
         g.drawString("Intel HD Graphics 530, Java 25, Minecraft 26.4.1. Same copied world. Short smoke runs, not a controlled A/B.", 40, 74);
 
-        // Legend
         Color avgColor = new Color(0x3fa7d6);
         Color lowColor = new Color(0xffb347);
         g.setFont(new Font("SansSerif", Font.PLAIN, 14));
@@ -52,7 +50,6 @@ public final class ChartGen {
         int bottom = h - 130;
         double maxFps = 90.0;
 
-        // Axes and grid
         g.setStroke(new BasicStroke(1f));
         g.setFont(new Font("SansSerif", Font.PLAIN, 13));
         for (int v = 0; v <= 90; v += 15) {

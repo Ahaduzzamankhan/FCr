@@ -14,11 +14,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
-/**
- * FCR configuration, stored as a flat properties file in {@code config/fcr.properties}.
- * Defaults are conservative and aimed at low-resource machines (integrated graphics, 4 cores, 8 GB RAM).
- * Unknown keys and invalid values never break startup; defaults are used instead.
- */
 public final class FcrConfig {
     public static final String FILE_NAME = "fcr.properties";
 
@@ -89,7 +84,6 @@ public final class FcrConfig {
         return config;
     }
 
-    /** Writes all known keys with a short comment block. Never throws; logs on failure. */
     public synchronized void save() {
         if (this.path == null) {
             return;
@@ -126,7 +120,6 @@ public final class FcrConfig {
         return PerformanceProfile.fromString(this.getRaw("profile"));
     }
 
-    /** Switches the profile in memory and returns it. Callers persist via {@link #save()}. */
     public synchronized PerformanceProfile setProfile(PerformanceProfile profile) {
         PerformanceProfile chosen = profile == null ? PerformanceProfile.BALANCED : profile;
         this.properties.setProperty("profile", chosen.id());
@@ -145,12 +138,6 @@ public final class FcrConfig {
         return clamp(this.getInt("native.batchSize", 16), 1, 64);
     }
 
-    /**
-     * Worker thread budget for the native engine, adaptive for every CPU size. Maximum Efficiency
-     * stays on the caller thread; Balanced reserves 25% (at least one core) for the render thread
-     * and integrated server; Maximum Speed uses all allowed CPUs. An explicit
-     * {@code native.maxThreads} caps the result.
-     */
     public int effectiveNativeThreads(int availableProcessors) {
         int cores = Math.max(1, availableProcessors);
         int budget = switch (this.profile()) {
@@ -165,7 +152,6 @@ public final class FcrConfig {
         return clamp(budget, 1, 64);
     }
 
-    /** Batch size used by native visibility jobs; smaller batches on low-memory machines. */
     public int effectiveNativeBatchSize() {
         int base = this.nativeBatchSize();
         long heapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L);
@@ -175,7 +161,6 @@ public final class FcrConfig {
         return this.profile() == PerformanceProfile.MAX_EFFICIENCY ? Math.min(base, 8) : base;
     }
 
-    /** Snapshot cache size lowered automatically on small Java heaps to protect RAM headroom. */
     public int effectiveSnapshotCacheSize() {
         int configured = this.snapshotCacheSize();
         long heapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L);
@@ -193,10 +178,6 @@ public final class FcrConfig {
         return this.profile() == PerformanceProfile.MAX_EFFICIENCY ? Math.min(2000, base * 2) : base;
     }
 
-    /**
-     * Updates one key in memory only. Callers persist via {@link #save()} (the Sodium options
-     * entrypoint saves after each change).
-     */
     public synchronized void set(String key, String value) {
         if (key == null || value == null || !DEFAULTS.containsKey(key)) {
             return;

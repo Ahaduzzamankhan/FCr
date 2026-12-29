@@ -10,20 +10,8 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 
-/**
- * Pure-Java nearest-first task scheduler with the same selection rules as the vanilla chunk queue
- * (initial compiles first, recompiles limited by a quota), but with O(log n) insert and poll.
- *
- * <p>Tasks that are already queued are ignored (identity deduplication), cancelled tasks are
- * dropped lazily on poll, and the wait time from add to poll can be reported to a latency
- * sink for the benchmark CSV.</p>
- *
- * <p>The scheduler is not thread-safe on its own; the caller guards it (the vanilla queue methods
- * are synchronized on the queue instance).</p>
- */
 public final class TaskScheduler<T> {
 
-    /** Adapter that gives the scheduler read access to a task without depending on game classes. */
     public interface TaskView<T> {
         boolean isCancelled(T task);
 
@@ -50,7 +38,6 @@ public final class TaskScheduler<T> {
         }
     }
 
-    /** Orders by distance, then insertion order so ties keep the vanilla list order. */
     private static final Comparator<Entry<?>> ORDER = (a, b) -> {
         int byDistance = Double.compare(a.distance, b.distance);
         return byDistance != 0 ? byDistance : Long.compare(a.sequence, b.sequence);
@@ -89,7 +76,6 @@ public final class TaskScheduler<T> {
         this.waitSink = waitSink;
     }
 
-    /** Receives the queue wait time in nanoseconds for each task handed out by {@link #poll()}. */
     public void setWaitSink(LongConsumer sink) {
         this.waitSink = sink;
     }
@@ -99,7 +85,6 @@ public final class TaskScheduler<T> {
             return;
         }
         if (!this.queued.add(task)) {
-            // Task deduplication: the same task object is already waiting.
             this.deduplicated++;
             return;
         }
@@ -108,10 +93,6 @@ public final class TaskScheduler<T> {
         this.queueFor(task).add(entry);
     }
 
-    /**
-     * Updates the camera used for distance keys. Entries are re-keyed when the camera moved by at
-     * least the configured re-key distance (or when the camera becomes known for the first time).
-     */
     public void setCamera(double x, double y, double z) {
         if (!this.cameraKnown) {
             this.camX = x;
@@ -175,7 +156,6 @@ public final class TaskScheduler<T> {
         return this.deduplicated;
     }
 
-    /** Moves every queued task (including not yet cancelled ones) into the sink and empties the queues. */
     public void drain(Consumer<T> sink) {
         for (Entry<T> entry : this.initialQueue) {
             sink.accept(entry.task);
@@ -232,9 +212,6 @@ public final class TaskScheduler<T> {
         if (total == 0) {
             return;
         }
-        // Batch priority keys: one native call computes the squared distances for all queued
-        // tasks when the Rust engine is loaded. Small queues and the no-native fallback use the
-        // Java formula, which gives the same value.
         double[] distances = total >= 8 ? this.nativeDistances(initialCount, recompileCount, total) : null;
         PriorityQueue<Entry<T>> newInitial = new PriorityQueue<>(ORDER);
         PriorityQueue<Entry<T>> newRecompile = new PriorityQueue<>(ORDER);
@@ -253,7 +230,6 @@ public final class TaskScheduler<T> {
         this.recompileQueue.addAll(newRecompile);
     }
 
-    /** Returns native distance keys for every queued task, or null to use the Java formula. */
     private double[] nativeDistances(int initialCount, int recompileCount, int total) {
         if (!NativeEngine.loaded()) {
             return null;

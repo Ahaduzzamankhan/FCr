@@ -10,18 +10,9 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Gates FCR mixins on the module registry. Sodium hooks are applied only when the Sodium family
- * is loaded and the matching Sodium module is enabled. FCR never takes over rendering.
- */
 public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
-    /**
-     * Mixins that hook chunk-generation dispatch (FACP). Gated off entirely when C2ME is
-     * installed so FCR can never conflict with it, whether C2ME is present or not.
-     */
     private static final Set<String> FACP_GENERATION_HOOKS = Set.of("FacpDispatcherCapMixin");
 
-    /** Mixins that are present only in the 26.4+ JAR. */
     private static final Set<String> DEBUG_ENTRY_26_4 = Set.of(
             "FcrDebugEntriesMixin", "FcrDebugEntryListMixin");
 
@@ -48,15 +39,9 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         if (lastDot >= 0) {
             simple = simple.substring(lastDot + 1);
         }
-        // FACP generation hooks must NEVER apply while C2ME is present: C2ME owns its own
-        // generation dispatch, and FACP must be inert rather than compete with it. (No FACP
-        // generation mixins exist yet — add their names to FACP_GENERATION_HOOKS as they land.)
         if (FabricBootstrap.c2meLoaded() && FACP_GENERATION_HOOKS.contains(simple)) {
             return false;
         }
-        // The vanilla debug-entry system only exists on 26.4+; legacy overlay is 26.3 only.
-        // Both paths are compile-safe across Stonecutter versions, but the plugin gate ensures
-        // classes are never applied in a version where their target API cannot exist.
         if ((simple.equals("FcrDebugEntriesMixin") || simple.equals("FcrDebugEntryListMixin"))
                 && !isMinecraftAtLeast26_4()) {
             return false;
@@ -78,7 +63,6 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         return module == null || FcrRuntime.active(module);
     }
 
-    /** True on Minecraft 26.4+ (compares the first two numeric version components). */
     private static boolean isMinecraftAtLeast26_4() {
         try {
             String version = net.fabricmc.loader.api.FabricLoader.getInstance()

@@ -1,50 +1,34 @@
-//! FACP — Rust chunk-generation execution scheduler.
-//!
-//! FACP optimizes *how* vanilla generation tasks are dispatched (order, concurrency,
-//! dedup), never *what* gets generated: stage algorithms stay in Java, results are
-//! bit-identical to vanilla. This module owns priority scoring, duplicate suppression,
-//! generation-tagged invalidation, and adaptive in-flight caps — all on primitive
-//! packed chunk positions, with hard memory bounds.
-//!
-//! Stage indices mirror vanilla `ChunkStatus` registration order (verified against the
-//! 26.4.1 decompile): EMPTY, STRUCTURE_STARTS, STRUCTURE_REFERENCES, NOISE_BIOMES,
-//! BIOMES, TERRAIN, FEATURES, INITIALIZE_LIGHT, LIGHT, SPAWN, FULL.
 
 use std::collections::HashMap;
 
 pub const STAGE_COUNT: usize = 11;
 
-/// Dispatch urgency per stage. Late stages for a chunk the player is approaching
-/// outrank early stages for distant chunks; TERRAIN/LIGHT get a near-chunk boost in
-/// `score` so visible terrain appears first while FEATURES detail fills in after.
 const URGENCY: [f64; STAGE_COUNT] = [
-    1.0, // EMPTY
-    2.0, // STRUCTURE_STARTS
-    3.0, // STRUCTURE_REFERENCES
-    2.5, // NOISE_BIOMES
-    3.5, // BIOMES
-    8.0, // TERRAIN
-    6.0, // FEATURES
-    7.0, // INITIALIZE_LIGHT
-    9.0, // LIGHT
-    9.5, // SPAWN
-    4.0, // FULL
+    1.0,
+    2.0,
+    3.0,
+    2.5,
+    3.5,
+    8.0,
+    6.0,
+    7.0,
+    9.0,
+    9.5,
+    4.0,
 ];
 
-/// Relative CPU cost class per stage (0 cheap, 1 standard, 2 heavy). Heavy stages get
-/// a smaller share of the in-flight budget under frame pressure.
 const COST_CLASS: [u8; STAGE_COUNT] = [
-    0, // EMPTY
-    1, // STRUCTURE_STARTS
-    2, // STRUCTURE_REFERENCES
-    1, // NOISE_BIOMES
-    0, // BIOMES
-    2, // TERRAIN
-    2, // FEATURES
-    1, // INITIALIZE_LIGHT
-    1, // LIGHT
-    0, // SPAWN
-    0, // FULL
+    0,
+    1,
+    2,
+    1,
+    0,
+    2,
+    2,
+    1,
+    1,
+    0,
+    0,
 ];
 
 const MAX_ENTRIES: usize = 8192;
@@ -103,8 +87,6 @@ impl Default for FacpScheduler {
     }
 }
 
-/// Packed key for one (chunk position, stage) intent. `packed` is vanilla
-/// `ChunkPos.asLong` layout (x in high 32 bits, z in low 32 bits).
 fn key(packed: i64, stage: usize) -> u64 {
     ((packed as u64) << 4) | (stage as u64 & 0xF)
 }
@@ -139,9 +121,6 @@ impl FacpScheduler {
         self.frame_ewma_ms = current + alpha * (frame_ms - current);
     }
 
-    /// In-flight budget right now: the configured cap scaled by frame pressure.
-    /// Heavy stages do not get a separate allowance yet (stage-cost shaping is a
-    /// later refinement); the cap curve mirrors SodiumChunkPacer's.
     pub fn allowed_in_flight(&self) -> u32 {
         let base = self.max_in_flight_cap.max(1);
         let ratio = self.frame_ewma_ms / TARGET_FRAME_MS;
@@ -156,9 +135,6 @@ impl FacpScheduler {
         }
     }
 
-    /// Recommended static in-flight cap from CPU/profile/frame pressure, for the
-    /// dispatcher's own cap field. Roughly 8 chunks in flight per budgeted worker,
-    /// pressure-scaled, clamped to [4, 256].
     pub fn recommend_cap(available_cpus: usize, profile: u32, frame_ms: f64) -> u32 {
         let workers = crate::cpu::recommended_workers(available_cpus, profile) as u64;
         let mut cap = (workers * 8).clamp(4, 256) as u32;
@@ -185,19 +161,15 @@ impl FacpScheduler {
             let dz = (f64::from(pending.z) * 16.0 + 8.0) - self.player_z;
             let dist_chunks = (dx * dx + dz * dz).sqrt() / 16.0;
             score -= dist_chunks * 4.0;
-            // Terrain-first fast lane: near terrain/light stages jump the queue so
-            // visible ground appears promptly; detail stages fill in behind them.
             if dist_chunks < 6.0 && (pending.stage == 5 || pending.stage == 8) {
                 score += 50.0;
             }
-            // Look-ahead: chunks along the velocity vector score higher.
             let speed = (self.vel_x * self.vel_x + self.vel_z * self.vel_z).sqrt();
             if speed > 0.5 && dist_chunks > 0.01 {
                 let dot = (dx * self.vel_x + dz * self.vel_z) / (dist_chunks * 16.0 * speed);
                 score += dot.clamp(-1.0, 1.0) * 30.0;
             }
         }
-        // Heavy stages yield slightly under pressure so cheap stages keep flowing.
         let pressure = self.frame_ewma_ms / TARGET_FRAME_MS;
         if pressure > 0.85 {
             score -= f64::from(COST_CLASS[pending.stage]) * 5.0;
@@ -205,8 +177,6 @@ impl FacpScheduler {
         score
     }
 
-    /// Submits candidate (packed chunk pos, stage, ticket level) triples.
-    /// Returns how many were newly accepted (duplicates/rejects not counted).
     pub fn submit(&mut self, packed_positions: &[i64], stages: &[i32], ticket_levels: &[i32]) -> u32 {
         let n = packed_positions
             .len()
@@ -248,15 +218,12 @@ impl FacpScheduler {
         accepted
     }
 
-    /// Polls up to `max_count` best-scoring pending intents (also bounded by the
-    /// adaptive in-flight budget). Stale-generation entries are dropped and counted.
     pub fn poll(&mut self, max_count: u32, out_positions: &mut [i64], out_stages: &mut [i32]) -> u32 {
         let allowed = (max_count.min(self.allowed_in_flight())) as usize;
         if allowed == 0 || out_positions.is_empty() || out_stages.is_empty() {
             return 0;
         }
         let limit = allowed.min(out_positions.len()).min(out_stages.len());
-        // Drop stale generations first (world changed / reset since submit).
         let generation = self.generation;
         let before = self.entries.len();
         self.entries.retain(|_, p| p.generation == generation);
@@ -284,8 +251,6 @@ impl FacpScheduler {
         written as u32
     }
 
-    /// Invalidates all pending intents (world change / shutdown). Entries are
-    /// dropped lazily on next poll and counted as stale.
     pub fn reset(&mut self) {
         self.generation = self.generation.wrapping_add(1).max(1);
     }
@@ -322,7 +287,7 @@ mod tests {
     #[test]
     fn near_lookahead_outranks_far() {
         let mut s = FacpScheduler::new();
-        s.set_player(8.0, 8.0, 10.0, 0.0); // moving +x
+        s.set_player(8.0, 8.0, 10.0, 0.0);
         let near_ahead = packed(3, 0);
         let far_behind = packed(-10, 0);
         assert_eq!(s.submit(&[far_behind, near_ahead], &[5, 5], &[0, 0]), 2);
@@ -341,7 +306,6 @@ mod tests {
         let mut out_stage = [0i32; 4];
         assert_eq!(s.poll(4, &mut out_pos, &mut out_stage), 0);
         assert_eq!(s.stats().stale_dropped, 1);
-        // After reset, resubmission works under the new generation.
         assert_eq!(s.submit(&[packed(0, 0)], &[5], &[0]), 1);
         assert_eq!(s.poll(4, &mut out_pos, &mut out_stage), 1);
     }
@@ -368,11 +332,11 @@ mod tests {
 
     #[test]
     fn recommend_cap_scales_and_clamps() {
-        assert_eq!(FacpScheduler::recommend_cap(4, 0, 8.0), 24); // 3 workers * 8
-        assert_eq!(FacpScheduler::recommend_cap(4, 1, 8.0), 32); // 4 workers * 8
-        assert_eq!(FacpScheduler::recommend_cap(64, 1, 8.0), 256); // clamped
-        assert_eq!(FacpScheduler::recommend_cap(4, 1, 48.0), 8); // pressure /4
-        assert_eq!(FacpScheduler::recommend_cap(1, 2, 8.0), 8); // caller-thread floor 1*8
+        assert_eq!(FacpScheduler::recommend_cap(4, 0, 8.0), 24);
+        assert_eq!(FacpScheduler::recommend_cap(4, 1, 8.0), 32);
+        assert_eq!(FacpScheduler::recommend_cap(64, 1, 8.0), 256);
+        assert_eq!(FacpScheduler::recommend_cap(4, 1, 48.0), 8);
+        assert_eq!(FacpScheduler::recommend_cap(1, 2, 8.0), 8);
     }
 
     #[test]

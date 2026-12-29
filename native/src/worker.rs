@@ -1,5 +1,3 @@
-//! Worker-pool sizing policy. The thread pool itself lives in the crate root; this policy is
-//! shared by visibility batches and by the native chunk pipeline.
 
 use crate::cpu;
 

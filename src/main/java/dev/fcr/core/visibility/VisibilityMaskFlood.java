@@ -1,15 +1,5 @@
 package dev.fcr.core.visibility;
 
-/**
- * Resolves the 6x6 section face visibility table from a 16x16x16 opaque block map.
- *
- * <p>Same result as the vanilla flood fill: two faces can see each other when they touch the same
- * connected component of non-opaque cells. This implementation uses primitive arrays only, so a
- * resolve allocates nothing after the scratch object exists.</p>
- *
- * <p>Cell index layout (same as vanilla): {@code x | z << 4 | y << 8}. Direction ordinals are
- * {@code DOWN, UP, NORTH, SOUTH, WEST, EAST} = 0..5.</p>
- */
 public final class VisibilityMaskFlood {
     public static final int GRID = 16;
     public static final int CELLS = GRID * GRID * GRID;
@@ -53,7 +43,6 @@ public final class VisibilityMaskFlood {
         return BOUNDARY[i];
     }
 
-    /** Edge bit for one cell: bit 0 DOWN, 1 UP, 2 NORTH, 3 SOUTH, 4 WEST, 5 EAST. */
     public static int edgeMask(int cell) {
         int mask = 0;
         int x = cell & 15;
@@ -77,16 +66,10 @@ public final class VisibilityMaskFlood {
         return mask;
     }
 
-    /** Reusable working memory for one resolve. Not thread-safe; keep one per thread. */
     public static final class Scratch {
         private final long[] visited = new long[CELLS / 64];
         private final int[] queue = new int[CELLS];
 
-        /**
-         * @param opaque bitset over the 4096 cells, bit {@code i} set when cell {@code i} is opaque
-         * @param openCells number of non-opaque cells (the caller tracks it while filling the map)
-         * @return 36-bit table, bit {@code a + b * 6} set when faces a and b can see each other
-         */
         public long resolve(long[] opaque, int openCells) {
             if (openCells >= CELLS - MIN_OPEN_CELLS_FOR_ALL_VISIBLE) {
                 return ALL_PAIRS;

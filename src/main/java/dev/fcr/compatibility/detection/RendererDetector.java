@@ -13,9 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Runtime renderer and mod detection. Uses only mod ids, never renderer internals. */
 public final class RendererDetector {
-    /** Optimization and quality mods that FCR knows about and never conflicts with. */
     public static final List<String> KNOWN_OPTIMIZERS = List.of(
             "lithium",
             "modmenu",
@@ -92,7 +90,6 @@ public final class RendererDetector {
         }
     }
 
-    /** True when a mod id is one of the adapter ids FCR knows about. */
     public static boolean hasAdapter(String modId) {
         return ModAdapters.ADAPTERS.stream().anyMatch(adapter -> adapter.id().equals(modId));
     }

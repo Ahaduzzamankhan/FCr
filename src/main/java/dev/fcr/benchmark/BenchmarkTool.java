@@ -20,12 +20,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Reproducible pure-Java micro benchmarks for the FCR core. Compares each optimized algorithm with
- * a reference implementation of the vanilla logic and verifies both produce identical results.
- *
- * <p>Usage: {@code BenchmarkTool [outputDir]} (default: build/fcr-benchmarks).</p>
- */
 public final class BenchmarkTool {
     private static final List<String> CSV_ROWS = new ArrayList<>();
 
@@ -45,7 +39,6 @@ public final class BenchmarkTool {
         writeCsv(outputDir);
     }
 
-    // ------------------------------------------------------------------ queue
 
     private static void benchmarkQueue() {
         int batchTasks = 600;
@@ -68,7 +61,6 @@ public final class BenchmarkTool {
             workloads.add(workload);
         }
 
-        // Verify identical poll order first (camera is fixed while a batch is drained).
         for (Workload workload : workloads) {
             List<Integer> expected = runReference(workload);
             List<Integer> actual = runScheduler(workload, true);
@@ -119,7 +111,6 @@ public final class BenchmarkTool {
     }
 
     private static List<Integer> runScheduler(Workload workload, boolean record) {
-        // 0 re-key distance: re-key on every camera update so the benchmark compares like with like.
         TaskScheduler<SyntheticTask> scheduler = new TaskScheduler<>(SyntheticTaskView.INSTANCE, 2, 0.0);
         for (SyntheticTask task : workload.tasks) {
             scheduler.add(task);
@@ -142,7 +133,6 @@ public final class BenchmarkTool {
         final List<SyntheticTask> tasks = new ArrayList<>();
     }
 
-    // ------------------------------------------------------------- visibility
 
     private static void benchmarkVisibility() {
         int[] densities = {5, 20, 50, 80};
@@ -170,7 +160,6 @@ public final class BenchmarkTool {
                     }
                 }
                 open[p] = openCells;
-                // correctness check: both implementations must agree
                 long expected = ReferenceVisGraph.resolve(opaque[p]);
                 long actual = scratch.resolve(words[p], openCells);
                 if (expected != actual) {
@@ -216,7 +205,6 @@ public final class BenchmarkTool {
                 avgRef, avgFast, avgRef / Math.max(1.0, avgFast)));
     }
 
-    // -------------------------------------------------------------- snapshots
 
     private static void benchmarkSnapshots() {
         int chunks = 400;
@@ -233,7 +221,6 @@ public final class BenchmarkTool {
             }
             sources.add(source);
         }
-        // reference: copy per section
         long checksum = 0;
         for (int round = 0; round < 1; round++) {
             for (int f = 0; f < frames; f++) {
@@ -245,7 +232,6 @@ public final class BenchmarkTool {
                 }
             }
         }
-        // verify shared snapshots equal per-section copies
         FrameSnapshotCache<Map<Object, Object>, Map<Object, Object>> verifyCache = new FrameSnapshotCache<>(16);
         for (int c = 0; c < chunks; c++) {
             verifyCache.beginEpoch(c + 1);
@@ -309,7 +295,6 @@ public final class BenchmarkTool {
         return copy;
     }
 
-    // ------------------------------------------------------------------ utils
 
     private static long median(long[] values) {
         long[] sorted = values.clone();

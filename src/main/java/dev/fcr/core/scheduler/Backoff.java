@@ -1,9 +1,5 @@
 package dev.fcr.core.scheduler;
 
-/**
- * Backoff policy for bounded retry loops. A worker spins briefly, then yields its time slice with
- * a short park so low-core machines do not burn a full CPU while the render thread uploads buffers.
- */
 public final class Backoff {
     public static final int SPIN_BEFORE_PARK = 32;
     public static final int MAX_PARK_NANOS = 2_000_000;

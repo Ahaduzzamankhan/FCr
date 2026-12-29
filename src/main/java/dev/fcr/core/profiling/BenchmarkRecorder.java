@@ -8,14 +8,6 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.function.LongSupplier;
 
-/**
- * Writes one CSV row every N rendered frames: frame timing, heap, GC deltas, FCR counters and the
- * extended preparation metrics (latency percentiles, throughput, process CPU time per prepared
- * chunk, queue wait, native memory and GPU upload time when a caller supplies it).
- *
- * <p>All work happens on the caller's thread and only once per sample window. Does nothing when
- * not started.</p>
- */
 public final class BenchmarkRecorder implements AutoCloseable {
     public static final String HEADER = "time_ms,window_frames,avg_fps,low_1pct_fps,avg_frame_ms,max_frame_ms,"
             + "heap_used_mb,heap_delta_mb,gc_count,gc_time_ms,tasks_added,tasks_polled,tasks_dropped,"
@@ -24,10 +16,6 @@ public final class BenchmarkRecorder implements AutoCloseable {
             + "prep_p50_ms,prep_p95_ms,prep_p99_ms,prep_throughput_per_s,cpu_percent,cpu_ms_per_chunk,"
             + "queue_p50_ms,queue_p95_ms,native_memory_mb,gpu_upload_ms";
 
-    /**
-     * Extra per-frame data sources for the extended columns. A null field writes 0, or -1 for
-     * {@code gpuUploadNanos} when the platform does not expose a measurement.
-     */
     public record SampleExtras(LatencyWindow prepLatency, LatencyWindow queueLatency,
                                LongSupplier cpuNanos, LongSupplier nativeBytes, LongSupplier gpuUploadNanos) {
         public static final SampleExtras EMPTY = new SampleExtras(null, null, null, null, null);
@@ -65,11 +53,6 @@ public final class BenchmarkRecorder implements AutoCloseable {
         return this.start(file, framesPerSample, null, null);
     }
 
-    /**
-     * Starts recording with counter baselines snapshotted immediately, so every delta in the
-     * CSV covers only activity after this call (a restarted recording never inherits
-     * inter-session counts). Null counters/GC fall back to first-frame snapshotting.
-     */
     public synchronized boolean start(Path file, int framesPerSample, Counters counters, GcStats gcStats) {
         this.close();
         if (file == null) {
@@ -92,9 +75,6 @@ public final class BenchmarkRecorder implements AutoCloseable {
             this.startNanos = System.nanoTime();
             this.windowStartNanos = this.startNanos;
             this.prevCpuValid = false;
-            // Baselines snapshot now (or on the first frame when no counters were supplied),
-            // so a restarted recording never includes activity from before it started (and
-            // the first row's heap delta is not the whole heap when prevHeap was 0).
             this.baselinesValid = false;
             if (counters != null && gcStats != null) {
                 GcStats.Snapshot gc = gcStats.snapshot();
@@ -289,7 +269,6 @@ public final class BenchmarkRecorder implements AutoCloseable {
             try {
                 this.writer.close();
             } catch (IOException ignored) {
-                // best effort
             }
             this.writer = null;
             this.path = null;
@@ -304,7 +283,6 @@ public final class BenchmarkRecorder implements AutoCloseable {
                 this.writer.flush();
                 this.writer.close();
             } catch (IOException ignored) {
-                // best effort
             }
         }
         this.writer = null;

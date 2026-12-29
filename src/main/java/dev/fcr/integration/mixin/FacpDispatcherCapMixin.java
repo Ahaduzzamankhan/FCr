@@ -16,13 +16,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.concurrent.Executor;
 
-/**
- * FACP's first production hook (integrated server): replaces the dispatcher's static
- * in-flight chunk cap with the Rust policy recommendation for this machine/profile/frame
- * pressure. Only the concurrency bound changes — generation stages, futures, and results
- * stay 100% vanilla. Gated in the mixin plugin: never applied when C2ME is installed,
- * and only when the FACP module + ABI 6 native scheduler are available.
- */
 @Mixin(value = ThrottlingChunkTaskDispatcher.class, remap = false)
 public abstract class FacpDispatcherCapMixin {
     @Shadow
@@ -48,7 +41,6 @@ public abstract class FacpDispatcherCapMixin {
                 NativeEngine.facpConfigure(cap);
             }
         } catch (Throwable ignored) {
-            // Vanilla cap stays in effect on any failure.
         }
     }
 }

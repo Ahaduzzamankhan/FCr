@@ -1,4 +1,3 @@
-//! Chunk/section coordinate keys shared by the native chunk store and renderer.
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct SectionKey {

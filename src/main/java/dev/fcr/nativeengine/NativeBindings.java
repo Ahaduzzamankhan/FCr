@@ -8,19 +8,12 @@ import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 
-/**
- * Downcall bindings to the loaded fcr_native library using the Foreign Function &amp;
- * Memory API. Only primitive buffers and opaque engine handles cross the boundary; no Java object
- * is passed to native code. The renderer, mesh, shader, and GPU symbols of ABI 3 were removed.
- */
 public final class NativeBindings implements AutoCloseable {
     public static final int MIN_ABI = 1;
-    /** Current library ABI (6 adds the FACP generation scheduler; ABI 5 redstone stays). */
     public static final int SUPPORTED_ABI = 6;
     private static final int OPAQUE_BYTES = 64 * 8;
     private static final int OPAQUE_WORDS = 64;
 
-    /** Plain data mirror of native scheduler pacing stats. */
     public static final class SchedulerStats {
         public long queued;
         public long deduplicated;
@@ -30,7 +23,6 @@ public final class NativeBindings implements AutoCloseable {
         public double ewmaFrameMs;
     }
 
-    /** Thrown when a native call cannot complete. */
     public static final class NativeCallException extends RuntimeException {
         public NativeCallException(String message, Throwable cause) {
             super(message + ": " + rootCause(cause), cause);
@@ -294,7 +286,6 @@ public final class NativeBindings implements AutoCloseable {
         return this.abi >= 2 && this.frustumTestAabb != null && this.taskDistances != null;
     }
 
-    /** True when the loaded library exports the pacing, batch-poll, and pre-filter ABI. */
     public boolean supportsPacing() {
         return this.abi >= 3 && this.schedConfigure != null && this.schedAdd != null && this.schedRemove != null
                 && this.schedSetCamera != null && this.schedPoll != null && this.schedSize != null
@@ -303,26 +294,20 @@ public final class NativeBindings implements AutoCloseable {
                 && this.sectionShouldSkip != null;
     }
 
-    /** True when the loaded library exports the contiguous translucent quad sorter. */
     public boolean supportsTranslucentSort() {
         return this.abi >= 4 && this.sortTranslucentQuads != null;
     }
 
-    /** True when the loaded library exports the bounded redstone burst table. */
     public boolean supportsRedstone() {
         return this.abi >= 5 && this.redstoneObserve != null && this.redstoneReset != null && this.redstoneStats != null;
     }
 
-    /** True when the loaded library exports the FACP generation scheduler (ABI 6). */
     public boolean supportsFacp() {
         return this.abi >= 6 && this.facpConfigure != null && this.facpRecommendCap != null
                 && this.facpSetPlayer != null && this.facpSubmit != null && this.facpPoll != null
                 && this.facpReportFrame != null && this.facpReset != null && this.facpStats != null;
     }
 
-    // ---------------------------------------------------------------------------------------
-    // FACP (ABI 6): Rust chunk-generation execution scheduler
-    // ---------------------------------------------------------------------------------------
 
     public void facpConfigure(MemorySegment engine, int maxInFlightCap) {
         try {
@@ -333,7 +318,6 @@ public final class NativeBindings implements AutoCloseable {
         }
     }
 
-    /** Pure policy call (no engine state): recommended in-flight cap for the dispatcher. */
     public int facpRecommendCap(int cores, int profileCode, double frameMs) {
         try {
             require(this.facpRecommendCap, "fcr_facp_recommend_cap");
@@ -352,7 +336,6 @@ public final class NativeBindings implements AutoCloseable {
         }
     }
 
-    /** Submits candidate intents; returns how many were newly accepted. */
     public int facpSubmit(MemorySegment engine, long[] packedPositions, int[] stages, int[] ticketLevels) {
         try {
             require(this.facpSubmit, "fcr_facp_submit");
@@ -374,7 +357,6 @@ public final class NativeBindings implements AutoCloseable {
         }
     }
 
-    /** Polls up to maxCount best-scoring intents; returns how many were written. */
     public int facpPoll(MemorySegment engine, long[] outPositions, int[] outStages, int maxCount) {
         try {
             require(this.facpPoll, "fcr_facp_poll");
@@ -415,7 +397,6 @@ public final class NativeBindings implements AutoCloseable {
         }
     }
 
-    /** Writes [queued, submitted, deduped, polled, stale_dropped, rejected] into out. */
     public boolean facpStats(MemorySegment engine, long[] out) {
         try {
             require(this.facpStats, "fcr_facp_stats");
@@ -793,7 +774,6 @@ public final class NativeBindings implements AutoCloseable {
         }
     }
 
-    /** Sorts a contiguous index buffer far-to-near using one float key per quad, in place. */
     public int sortTranslucentQuads(float[] keys, int[] indices, int count) {
         try {
             require(this.sortTranslucentQuads, "fcr_sort_translucent_quads");
@@ -821,7 +801,6 @@ public final class NativeBindings implements AutoCloseable {
         try {
             this.arena.close();
         } catch (Throwable ignored) {
-            // arena already closed or used by an active call; the JVM reclaims it on exit
         }
     }
 }

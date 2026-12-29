@@ -17,14 +17,8 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
-/**
- * Sodium 0.9.4 {@code sodium:config_api_user} entrypoint. Adds an FCR page inside Sodium's
- * options screen, so it uses Sodium's own layout, widgets, colors, search and reset buttons.
- */
 public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
     private static final Identifier ICON = Identifier.fromNamespaceAndPath("fcr", "textures/gui/config-icon.png");
-    // Resolve the config on each save: a method reference captured here could bind the
-    // pre-bootstrap fallback config if this class loads before FcrRuntime.bootstrap().
     private static final StorageEventHandler SAVE = () -> FcrRuntime.config().save();
 
     @Override

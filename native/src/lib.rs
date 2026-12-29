@@ -1,12 +1,3 @@
-//! FCR native engine.
-//!
-//! Pure Rust standard library, C ABI, no JNI types. Java calls these functions through the
-//! Foreign Function & Memory API (`java.lang.foreign`) with plain primitive arrays. No Java
-//! object is moved into Rust: callers pass primitive buffers only.
-//!
-//! This crate is a CPU batch layer beside Sodium. It contains the 4096-cell visibility BFS,
-//! task scheduler/pacing, section pre-filter, frustum/distance math, and translucent quad
-//! index sorting. It intentionally owns no renderer, shader, mesh, or GPU state.
 
 pub mod api;
 pub mod chunk;
@@ -64,7 +55,6 @@ const fn boundary_indices() -> [u16; BOUNDARY_LEN] {
 
 static BOUNDARY: [u16; BOUNDARY_LEN] = boundary_indices();
 
-/// Edge bit for one cell. Bit 0 DOWN, 1 UP, 2 NORTH, 3 SOUTH, 4 WEST, 5 EAST.
 #[inline]
 fn edge_mask(cell: usize) -> u32 {
     let mut mask = 0u32;
@@ -89,7 +79,6 @@ fn edge_mask(cell: usize) -> u32 {
     mask
 }
 
-/// Reusable per-thread working memory: visited bitset and BFS queue.
 struct Scratch {
     visited: [u64; OPAQUE_WORDS],
     queue: [u16; CELLS],
@@ -113,7 +102,6 @@ impl Scratch {
         self.visited[cell >> 6] |= 1u64 << (cell & 63);
     }
 
-    /// Resolves the 6x6 face visibility table from a 4096-cell opaque bitset.
     fn resolve(&mut self, opaque: &[u64; OPAQUE_WORDS], open_cells: u32) -> u64 {
         if open_cells >= CELLS as u32 - MIN_OPEN_FOR_ALL_VISIBLE {
             return ALL_PAIRS;
@@ -216,8 +204,6 @@ fn resolve_inline(opaque: &[u64; OPAQUE_WORDS], open_cells: u32) -> u64 {
     THREAD_SCRATCH.with(|scratch| scratch.borrow_mut().resolve(opaque, open_cells))
 }
 
-/// One slice of a batch job. Pointers are primitive arrays owned by the Java caller, which keeps
-/// them alive (pinned by the FFM downcall) until the batch function returns.
 #[derive(Clone, Copy)]
 struct Task {
     input: usize,
@@ -227,9 +213,6 @@ struct Task {
     end: usize,
 }
 
-// SAFETY: the Java caller keeps every input and output array reachable and pinned for the full
-// duration of the synchronous batch call. Slices never overlap and each worker only writes its
-// own output range.
 unsafe impl Send for Task {}
 
 fn run_task(task: Task) {
@@ -237,7 +220,6 @@ fn run_task(task: Task) {
     let open = task.open as *const u32;
     let out = task.out as *mut u64;
     for i in task.start..task.end {
-        // SAFETY: bounds were checked by the caller: i < batches, arrays have batches entries.
         let words_ptr = unsafe { input.add(i * OPAQUE_WORDS) };
         let words_slice = unsafe { std::slice::from_raw_parts(words_ptr, OPAQUE_WORDS) };
         let mut words = [0u64; OPAQUE_WORDS];
@@ -295,8 +277,6 @@ impl Pool {
         self.workers.iter().filter(|w| w.handle.is_some()).count()
     }
 
-    /// Runs `batches` tasks. `slice_count` slices are distributed: caller runs slice 0, helper
-    /// workers run the rest. With one slice nothing is dispatched.
     fn run(&self, input: usize, open: usize, out: usize, batches: usize, slice_count: usize) {
         if batches == 0 {
             return;
@@ -325,15 +305,12 @@ impl Pool {
         let mut dispatched = 0usize;
         for (i, task) in slices[1..].iter().enumerate() {
             if i >= self.workers.len() || self.workers[i].handle.is_none() {
-                // No worker thread for this slot: caller runs it inline.
                 run_task(*task);
                 continue;
             }
             dispatched += 1;
         }
         if dispatched > 0 {
-            // Count the helper slices before waking any worker, so a fast worker cannot
-            // decrement the counter before it is incremented.
             let (pending_lock, _) = &*self.pending;
             {
                 let mut remaining = pending_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -408,8 +385,6 @@ impl Drop for Pool {
     }
 }
 
-/// Adaptive engine handle. Java owns one handle per loaded world; `fcr_engine_destroy` releases
-/// the worker threads and all native memory.
 pub struct Engine {
     pool: Pool,
     max_workers: usize,
@@ -473,7 +448,6 @@ pub(crate) fn engine_from_ptr<'a>(engine: *mut Engine) -> Option<&'a Engine> {
     if engine.is_null() {
         None
     } else {
-        // SAFETY: Java only passes pointers returned by fcr_engine_create and not yet destroyed.
         Some(unsafe { &*engine })
     }
 }
@@ -497,7 +471,6 @@ pub extern "C" fn fcr_engine_destroy(engine: *mut Engine) {
         return;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: pointer came from Box::into_raw in fcr_engine_create and is destroyed once.
         drop(unsafe { Box::from_raw(engine) });
     }));
 }
@@ -509,7 +482,6 @@ pub extern "C" fn fcr_engine_set_profile(engine: *mut Engine, profile: u32) {
     }
 }
 
-/// Resolves one section. Returns the 36-bit pair mask, 0 on invalid input.
 #[no_mangle]
 pub extern "C" fn fcr_engine_visibility_one(
     engine: *mut Engine,
@@ -541,13 +513,6 @@ pub extern "C" fn fcr_engine_visibility_one(
     }
 }
 
-/// Resolves a batch of independent sections.
-///
-/// * `opaque_bits`: `batches * 64` u64 words (4096 cells per section)
-/// * `open_cells`: `batches` counts of non-opaque cells
-/// * `out`: `batches` output pair masks
-///
-/// Returns the number of sections processed, or 0 on invalid input.
 #[no_mangle]
 pub extern "C" fn fcr_engine_visibility_batch(
     engine: *mut Engine,
@@ -635,12 +600,6 @@ pub extern "C" fn fcr_engine_native_bytes(engine: *mut Engine) -> u64 {
     engine_from_ptr(engine).map(|e| e.native_bytes()).unwrap_or(0)
 }
 
-/// Tests an axis-aligned box against a view-projection matrix (16 column-major f32 values).
-///
-/// The six frustum planes are extracted and normalised exactly like JOML's
-/// `FrustumIntersection`, and every bound is made camera-relative in f32 like Minecraft's
-/// `Frustum.cubeInFrustum`. Returns `-2` when the box is fully inside, `-1` when it intersects,
-/// `0` when it is outside, and `-3` on invalid input.
 #[no_mangle]
 pub extern "C" fn fcr_frustum_test_aabb(
     _engine: *mut Engine,
@@ -677,8 +636,6 @@ pub extern "C" fn fcr_frustum_test_aabb(
     if x0 > x1 || y0 > y1 || z0 > z1 {
         return -3;
     }
-    // Rows of the column-major matrix: r0 = (m00,m10,m20,m30), r1 = (m01,m11,m21,m31),
-    // r2 = (m02,m12,m22,m32), r3 = (m03,m13,m23,m33).
     let r0 = [m[0], m[4], m[8], m[12]];
     let r1 = [m[1], m[5], m[9], m[13]];
     let r2 = [m[2], m[6], m[10], m[14]];
@@ -727,11 +684,6 @@ fn normalize_plane(plane: [f32; 4]) -> [f32; 4] {
     [plane[0] * inv, plane[1] * inv, plane[2] * inv, plane[3] * inv]
 }
 
-/// Computes squared distance keys for a batch of chunk task origins in one call.
-///
-/// `origins` holds `count * 3` integers (x, y, z). Each key is
-/// `(x + 0.5 - cam_x)^2 + (y + 0.5 - cam_y)^2 + (z + 0.5 - cam_z)^2`, the same priority key as
-/// the Java scheduler. Returns `count`, or `0` on invalid input.
 #[no_mangle]
 pub extern "C" fn fcr_tasks_distances(
     _engine: *mut Engine,
@@ -765,7 +717,6 @@ pub extern "C" fn fcr_tasks_distances(
     }
 }
 
-/// Writes the last error message into `buf` (UTF-8, not NUL terminated). Returns bytes written.
 #[no_mangle]
 pub extern "C" fn fcr_engine_last_error(engine: *mut Engine, buf: *mut u8, len: u32) -> u32 {
     let Some(engine) = engine_from_ptr(engine) else {
@@ -793,7 +744,6 @@ mod tests {
         (x & 15) | ((z & 15) << 4) | ((y & 15) << 8)
     }
 
-    /// Straightforward reference flood fill on booleans, matching the vanilla result.
     fn reference_resolve(opaque: &[bool; CELLS]) -> u64 {
         let mut open = 0u32;
         for cell in opaque.iter() {
@@ -938,7 +888,6 @@ mod tests {
     #[test]
     fn boundary_has_expected_size() {
         assert_eq!(BOUNDARY.len(), 1352);
-        // 16^3 - 14^3 = 1352 boundary cells
         assert_eq!(BOUNDARY.iter().filter(|&&c| edge_mask(c as usize) != 0).count(), 1352);
     }
 
@@ -1019,7 +968,6 @@ mod tests {
         assert_eq!(crossing, -1);
         let outside = fcr_frustum_test_aabb(std::ptr::null_mut(), identity.as_ptr(), 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 0.0, 0.0, 0.0);
         assert_eq!(outside, 0);
-        // Camera-relative bounds: box at x 9.5..10.5 with camera at x=10 is inside.
         let offset = fcr_frustum_test_aabb(std::ptr::null_mut(), identity.as_ptr(), 9.5, -0.5, -0.5, 10.5, 0.5, 0.5, 10.0, 0.0, 0.0);
         assert_eq!(offset, -2);
         assert_eq!(fcr_frustum_test_aabb(std::ptr::null_mut(), std::ptr::null(), 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0), -3);

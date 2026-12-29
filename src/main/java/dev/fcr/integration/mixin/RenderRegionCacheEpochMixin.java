@@ -9,10 +9,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * A RenderRegionCache lives for one extraction pass. Each new instance starts a new snapshot
- * epoch so block entity snapshots are never shared across frames.
- */
 @Mixin(RenderRegionCache.class)
 public abstract class RenderRegionCacheEpochMixin {
     @Inject(method = "<init>", at = @At("RETURN"))

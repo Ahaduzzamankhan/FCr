@@ -4,7 +4,6 @@ import java.util.EnumMap;
 import java.util.Map;
 import java.util.concurrent.atomic.LongAdder;
 
-/** Lock-free counters for optimizations and hooks. Cheap enough to call on hot paths. */
 public final class Counters {
     private final EnumMap<Counter, LongAdder> values = new EnumMap<>(Counter.class);
 

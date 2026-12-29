@@ -9,11 +9,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Times Sodium chunk job execution ({@code ChunkJobTyped.execute}) so compile counters and
- * benchmark prep columns reflect Sodium's actual compile work (the vanilla CompileTask hook
- * never runs while Sodium owns rendering).
- */
 @Mixin(value = ChunkJobTyped.class, remap = false)
 public abstract class SodiumChunkJobProfileMixin {
     @Unique
@@ -31,12 +26,9 @@ public abstract class SodiumChunkJobProfileMixin {
         if (start != null) {
             try {
                 FcrBridge.recordCompile(start);
-                // Feed the pacer prep-time EWMA shown in F3 (previously never recorded: the
-                // F3 line stayed at 0.00 ms forever).
                 dev.fcr.compatibility.nativebridge.NativeEngine.pacer()
                         .recordTimeToVisibleMs((System.nanoTime() - start) / 1_000_000.0);
             } catch (Throwable ignored) {
-                // Profiling must never affect Sodium job execution.
             }
         }
     }
