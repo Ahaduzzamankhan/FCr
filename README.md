@@ -1,7 +1,7 @@
 <div align="center">
   <img src="src/main/resources/assets/fcr/icon.png" alt="FCR icon" width="96" height="96">
   <h1>FCR — Fast Chunk Renderer</h1>
-  <p>A small Fabric mod that takes some of the CPU load off chunk preparation while Sodium handles rendering.</p>
+  <p>A small Fabric mod that takes some of the CPU load off chunk preparation — and accelerates supported Minecraft 26.4+ worldgen stages in Rust — while Sodium handles rendering.</p>
 
   <p>
     <img alt="Supported on Fabric" height="36" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/supported/fabric_vector.svg">
@@ -19,17 +19,30 @@
   </p>
 </div>
 
-FCR sits alongside **Sodium** for Minecraft **26.3.x** and **26.4.x**. Sodium stays in charge of the GPU pipeline, shaders, and rendering; FCR focuses on the CPU-heavy chunk prep work underneath it, using a bundled Rust library (FFM, ABI 5) with an automatic Java fallback if anything native fails to load.
+FCR sits alongside **Sodium** for Minecraft **26.3.x** and **26.4.x**. Sodium stays in charge of the GPU pipeline, shaders, and rendering; FCR focuses on the CPU-heavy chunk prep work underneath it (plus live-wired native biome upscaling and verified terrain AST acceleration on **26.4+**), using a bundled Rust library (FFM, **ABI 6**, Worldgen ABI 1) with an automatic Java fallback if anything native fails to load or encounters an unsupported worldgen node.
 
-It's built with laptops and lower-core CPUs in mind, where keeping chunk builds from starving the render thread matters more than chasing synthetic peak FPS.
+It's built with laptops and lower-core CPUs in mind, where keeping chunk builds from starving the render thread or integrated server matters more than chasing synthetic peak FPS.
 
 ## What it does
 
 - **Rust occlusion BFS** — packs 4,096-cell opaque bitsets and solves face-visibility masks in a Rust batch call through Java's Foreign Function & Memory API.
-- **CPU-aware worker pacing** — caps Sodium's chunk-builder thread count based on your cores and selected profile so the render thread and integrated server still have room to breathe.
+- **Native biome upscaling (`26.4+`)** — runs `createBiomes` (Stage 4: 4×4×4 → 16×16×16) in Rust via `NativeBiomeResolver`, with a single-biome chunk fast path, lazy fiddle computation, and `ThreadLocal` / `thread_local!` scratch buffers on both Java and Rust sides to avoid per-chunk allocations.
+- **Verified terrain AST & `MaterialRule` compiler (`26.4+`)** — compiles supported `NoiseRouter.finalDensity()` graphs (`Constant`, `BlendDensity` when empty blender, `Clamp`, `Pow` with constant exponent, `DistanceToPoint` Euclidean, `EndIsland`, `Unary`, `Binary`, `RangeChoice`, `IntervalSelect`, and Y-axis clamp-to-edge `Gradient`) and supported `MaterialRule` subtrees (`BlockRule`, `SequenceRule`, `ConditionRule` with exact `YCondition`, `StoneDepthCondition` floor, `WaterCondition`, `SteepCondition`) into flat bytecode executed in Rust with reusable scratch buffers and an all-air section skip on write-back.
+- **CPU-aware worker pacing** — caps background chunk worker counts while reserving 2 cores (clamped `1..=8`) so the render thread and integrated server mob AI stay responsive.
 - **Redstone rebuild folding** — tracks rapid dirty-section bursts from clocks, observers, and pistons and folds duplicate rebuilds without dropping the final update.
 - **Translucent sorting helpers** — works alongside Sodium's sorter for water, glass, and ice layers.
-- **Zero-crash fallback** — if the native library isn't available or doesn't match the expected ABI, FCR drops back to Java automatically and the game keeps running.
+- **Zero-crash fallback** — if the native library isn't available, doesn't match the expected ABI, or hits an unsupported custom/vanilla worldgen node, FCR drops back to Java automatically and the game keeps running.
+
+## Current worldgen coverage (`26.4+`)
+
+| Stage / Feature | Status | Notes |
+|---|---|---|
+| `createBiomes` (Stage 4) | **Live in Rust** | Falls back to vanilla `CachedChunkBiomeResolver` on any error |
+| `buildTerrain` (Stage 5) | **Partial (verified AST subset)** | Uses dynamic `BlockState[]` palette & flags; falls back on unsupported nodes or non-empty `Blender` |
+| `createNoiseBiomes` (Stage 3) | **Vanilla fallback** | Waiting on `NoiseFunction` + `Climate.ParameterList` seed extraction |
+| `NoiseFunction`, `ShiftNoiseFunction`, `SplineFunction`, `DomainWarpFunction`, `FindTopSurfaceFunction` | **Vanilla fallback** | `NormalNoise` octave fields and `RandomState.random` are private without `@Accessor` mixins |
+
+See [`native/chunk/IMPLEMENTATION.md`](native/chunk/IMPLEMENTATION.md) for the exact per-module status and roadmap.
 
 ## Installation
 
@@ -52,26 +65,27 @@ Press **F3** in-game to see live FCR stats (batch per frame, prep time, folded r
 
 ## Performance profiles
 
-- **Balanced** — default for most machines; leaves some cores free for rendering and singleplayer.
+- **Balanced** — default for most machines; reserves cores for rendering, mob AI, and singleplayer.
 - **Maximum Speed** — lets allowed threads push chunk prep as fast as possible.
 - **Maximum Efficiency** — limits chunk building to 1 worker thread to keep CPU usage and battery draw low (new chunks will appear slower).
 
-> Note: FCR accelerates chunk *preparation* and visibility checks, not server-side terrain generation. If brand-new chunks generate slowly on high render distance, a worldgen mod like C2ME helps with that side of the bottleneck.
+> Note: On Minecraft **26.4+**, FCR accelerates `createBiomes` and a verified subset of `buildTerrain`, while full noise-driven terrain generation (`createNoiseBiomes` and noise/spline/warp nodes) still runs in vanilla Java.
 
 ## Building from source
 
 You'll need **JDK 25**, **Gradle 9.9**, and **Rust (Cargo)**.
 
 ```powershell
+cargo fmt --manifest-path native/Cargo.toml
 cargo test --release --manifest-path native/Cargo.toml
 cargo build --release --manifest-path native/Cargo.toml
 Copy-Item -Force native/target/release/fcr_native.dll src/main/resources/native/windows-x86_64/fcr_native.dll
-gradle :26.4.1:test     # Build and test Minecraft 26.4.x
-gradle :26.3:build      # Build Minecraft 26.3.x
+gradle build             # Build all targets (26.3.x and 26.4.x)
+gradle :26.4.1:test      # Run Minecraft 26.4.x tests
 gradle :26.4.1:runClient
 ```
 
-FCR uses [Stonecutter](https://stonecutter.kikugie.dev) to build both **26.3.x** and **26.4.x** from one codebase. The Rust native library is identical across both versions. Full technical docs live in [`docs/index.html`](docs/index.html) (served by GitHub Pages via `.github/workflows/pages.yml`) and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+FCR uses [Stonecutter](https://stonecutter.kikugie.dev) to build **26.3.x** and **26.4.x** from one codebase. The Rust native library is identical across versions. Full technical docs live in [`docs/index.html`](docs/index.html) (served by GitHub Pages via `.github/workflows/pages.yml`), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and [`native/chunk/IMPLEMENTATION.md`](native/chunk/IMPLEMENTATION.md).
 
 ## Credits & license
 
