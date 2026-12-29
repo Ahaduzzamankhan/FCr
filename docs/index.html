@@ -98,7 +98,7 @@
     background: var(--bg);
     color: var(--text);
     font-family: var(--font-sans);
-    font-size: 17px;
+    font-size: clamp(17px, 1vw + 15px, 20px);
     line-height: 1.65;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
@@ -616,6 +616,7 @@
   }
 
   /* Code Blocks */
+  .hljs { background: transparent !important; }
   .code-block {
     margin: 16px 0 18px;
     border: 1px solid var(--border);
@@ -669,7 +670,7 @@
     margin: 0;
     padding: 14px 16px;
     overflow-x: auto;
-    font-size: 0.82rem;
+    font-size: 0.9rem;
     line-height: 1.62;
     color: var(--code-text);
   }
@@ -934,6 +935,8 @@
     }
   }
 </style>
+<link id="hljs-light" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
+<link id="hljs-dark" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" disabled>
 </head>
 <body>
 
@@ -1211,7 +1214,7 @@
             <span>Rust — cpu.rs worker budget policy</span>
             <button class="copy-btn" type="button" data-copy>Copy</button>
           </div>
-<pre><code>pub fn recommended_workers(available_cpus: usize, profile: u32) -> usize {
+<pre><code class="language-rust">pub fn recommended_workers(available_cpus: usize, profile: u32) -> usize {
     let cores = available_cpus.max(1);
     let budget = match profile {
         2 => 1,
@@ -1308,7 +1311,7 @@
             <span>fcr.properties — common keys</span>
             <button class="copy-btn" type="button" data-copy>Copy</button>
           </div>
-<pre><code>profile=balanced
+<pre><code class="language-ini">profile=balanced
 native.enabled=true
 native.maxThreads=0
 native.batchSize=16
@@ -1406,7 +1409,7 @@ compatibility.safeFallback=true</code></pre>
             <span>PowerShell — Build Native &amp; Mod Jars</span>
             <button class="copy-btn" type="button" data-copy>Copy</button>
           </div>
-<pre><code>cargo test --release --manifest-path native/Cargo.toml
+<pre><code class="language-powershell">cargo test --release --manifest-path native/Cargo.toml
 cargo build --release --manifest-path native/Cargo.toml
 Copy-Item -Force native/target/release/fcr_native.dll src/main/resources/native/windows-x86_64/fcr_native.dll
 
@@ -1428,7 +1431,7 @@ gradle :26.4.1:runClient     # Launch dev client (26.4.1)</code></pre>
             <span>latest.log — Startup Diagnostic</span>
             <button class="copy-btn" type="button" data-copy>Copy</button>
           </div>
-<pre><code>[FCR] Fast Chunk Renderer ready. Settings: Sodium Options &gt; FCR
+<pre><code class="nohighlight">[FCR] Fast Chunk Renderer ready. Settings: Sodium Options &gt; FCR
   | native: native Rust engine loaded (windows-x86_64), workers 3/4, 51 KiB native scratch</code></pre>
         </div>
 
@@ -1466,10 +1469,7 @@ gradle :26.4.1:runClient     # Launch dev client (26.4.1)</code></pre>
           <li><strong>Issue Tracker:</strong> <a href="https://github.com/Ahaduzzamankhan/FCr/issues" target="_blank" rel="noopener noreferrer">github.com/Ahaduzzamankhan/FCr/issues</a></li>
           <li><strong>License:</strong> Apache License, Version 2.0</li>
         </ul>
-        <div class="badges-row" aria-label="Community and source links">
-          <a href="https://github.com/Ahaduzzamankhan/FCr" target="_blank" rel="noopener noreferrer"><img alt="GitHub" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/social/github-singular_vector.svg"></a>
-          <a href="#overview"><img alt="GitHub Pages Documentation" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/documentation/ghpages_vector.svg"></a>
-        </div>
+
       </section>
 
       <footer class="footer">
@@ -1514,12 +1514,21 @@ gradle :26.4.1:runClient     # Launch dev client (26.4.1)</code></pre>
       ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'
       : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
   }
+  function updateHljsTheme() {
+    const isDark = root.getAttribute('data-theme') === 'dark';
+    const lightLink = document.getElementById('hljs-light');
+    const darkLink = document.getElementById('hljs-dark');
+    if (lightLink) lightLink.disabled = isDark;
+    if (darkLink) darkLink.disabled = !isDark;
+  }
   updateThemeIcon();
+  updateHljsTheme();
   themeToggle.addEventListener('click', () => {
     const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     root.setAttribute('data-theme', next);
     localStorage.setItem('fcr-docs-theme', next);
     updateThemeIcon();
+    updateHljsTheme();
   });
 
   // Mobile sidebar drawer
@@ -1653,5 +1662,8 @@ gradle :26.4.1:runClient     # Launch dev client (26.4.1)</code></pre>
   updateCalc();
 })();
 </script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/powershell.min.js"></script>
+<script>hljs.highlightAll();</script>
 </body>
 </html>
