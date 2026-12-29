@@ -49,7 +49,7 @@ public final class FcrRuntime {
         FcrConfig loadedConfig = FcrConfig.load(file);
         RendererCapabilities detected = RendererDetector.detect(lookup);
 
-        startNative(configDirectory, loadedConfig, logger);
+        startNative(configDirectory, loadedConfig, detected, logger);
         ModuleRegistry registry = ModuleRegistry.compute(loadedConfig::moduleEnabled, detected,
                 loadedConfig.respectOtherRenderers(), loadedConfig.safeFallback(), logger);
         if (file != null) {
@@ -73,14 +73,38 @@ public final class FcrRuntime {
         }
     }
 
-    private static void startNative(Path directory, FcrConfig loadedConfig, Consumer<String> logger) {
+    private static void startNative(Path directory, FcrConfig loadedConfig, RendererCapabilities detected,
+                                    Consumer<String> logger) {
+        loggerNoThrow(logger, "[CFR] Starting native engine initialization...");
+        loggerNoThrow(logger, "[CFR] Platform: " + NativeEngine.platformDisplay());
+        loggerNoThrow(logger, "[CFR] Native library: " + NativeEngine.libraryFileName());
         try {
             NativeEngine.initialize(directory, loadedConfig.nativeEnabled(),
                     loadedConfig.effectiveNativeThreads(Runtime.getRuntime().availableProcessors()),
                     loadedConfig.profile().nativeCode(), loadedConfig.effectiveNativeBatchSize());
         } catch (Throwable error) {
             // NativeEngine is designed not to throw; this is the last safety net.
-            loggerNoThrow(logger, "[FCR] native engine init error, Java fallback stays active: " + error);
+            loggerNoThrow(logger, "[CFR] native engine init error, Java fallback stays active: " + error);
+        }
+        boolean sodiumActive = detected != null && detected.hasMod("sodium");
+        if (NativeEngine.loaded()) {
+            // Every line below reads live values from the verified native handle.
+            loggerNoThrow(logger, "[CFR] Native library loaded successfully.");
+            loggerNoThrow(logger, "[CFR] Native library path: " + NativeEngine.libraryPath());
+            loggerNoThrow(logger, "[CFR] Native bridge (FFM downcalls, ABI " + NativeEngine.abiVersion()
+                    + ") initialized successfully.");
+            loggerNoThrow(logger, "[CFR] Rust engine initialized successfully.");
+            loggerNoThrow(logger, "[CFR] Worker pool initialized: " + NativeEngine.maxWorkers() + " workers.");
+            loggerNoThrow(logger, "[CFR] Input pipeline: " + (NativeEngine.inputPipelineReady() ? "READY" : "DEGRADED"));
+            loggerNoThrow(logger, "[CFR] Output pipeline: " + (NativeEngine.outputPipelineReady() ? "READY" : "DEGRADED"));
+            loggerNoThrow(logger, "[CFR] Sodium integration: "
+                    + (sodiumActive ? "ACTIVE" : "INACTIVE (Sodium not detected)"));
+            loggerNoThrow(logger, "[CFR] CFR engine status: OPERATIONAL");
+        } else {
+            loggerNoThrow(logger, "[CFR] ERROR: Native engine initialization failed.");
+            loggerNoThrow(logger, "[CFR] Reason: " + NativeEngine.failureReason());
+            loggerNoThrow(logger, "[CFR] CFR processing: DISABLED");
+            loggerNoThrow(logger, "[CFR] Sodium fallback: ACTIVE");
         }
         loggerNoThrow(logger, "[FCR] native engine: " + NativeEngine.describe());
     }

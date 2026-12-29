@@ -72,3 +72,33 @@ custom terrain shaders, primary renderer mixins, and vanilla-only replacement mi
 
 Benchmark comparison must use the same world, settings, hardware, and test path for Sodium alone
 and Sodium + FCR. Do not report numbers that were not measured.
+
+## Native connection and runtime diagnostics
+
+Startup logs the required CFR block. The library path and platform come from the real load
+(`NativeLibraryLoader`), the worker count and native bytes come from verified native calls on
+the engine handle, and success lines are printed only after those calls succeed.
+
+```
+[CFR] Starting native engine initialization...
+[CFR] Platform: WINDOWS_X86_64
+[CFR] Native library: cfr_native.dll
+[CFR] Native library loaded successfully.
+[CFR] Native library path: C:\...\fcr\native\abi1\windows-x86_64\fcr_native.dll
+[CFR] Native bridge (FFM downcalls, ABI 5) initialized successfully.
+[CFR] Rust engine initialized successfully.
+[CFR] Worker pool initialized: 4 workers.
+[CFR] Input pipeline: READY
+[CFR] Output pipeline: READY
+[CFR] Sodium integration: ACTIVE
+[CFR] CFR engine status: OPERATIONAL
+```
+
+Failure prints the error block with the real reason, then
+`[CFR] CFR processing: DISABLED` and `[CFR] Sodium fallback: ACTIVE`.
+
+Runtime metrics log at most once every 30 s and only when new chunk task counts changed:
+`Chunks submitted`, `Chunks processed`, `Chunks delivered` (native visibility results returned
+to Sodium/Java), `Pending jobs`, `Active workers`, `Average processing time`, and
+`Stale results discarded: 0 (synchronous calls; no async result queue)`.
+

@@ -39,6 +39,11 @@ public record NativePlatform(String os, String arch, String libraryFileName, boo
         return this.os + "-" + this.arch;
     }
 
+    /** Log form of the platform id, for example {@code WINDOWS_X86_64}. */
+    public String displayName() {
+        return (this.os + "_" + this.arch).toUpperCase(Locale.ROOT);
+    }
+
     /** Classpath resource path of the matching library, or null when the platform is unsupported. */
     public String resourcePath() {
         if (!this.supported || this.libraryFileName.isEmpty()) {

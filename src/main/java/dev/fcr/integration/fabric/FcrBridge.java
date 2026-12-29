@@ -37,9 +37,12 @@ public final class FcrBridge {
     private static final ThreadLocal<int[]> SPIN_COUNTER = ThreadLocal.withInitial(() -> new int[1]);
 
     private static volatile FrameSnapshotCache<Map<BlockPos, BlockEntity>, ImmutableMap<BlockPos, BlockEntity>> snapshotCache;
+    private static final long DIAGNOSTICS_INTERVAL_NANOS = 30_000_000_000L;
     private static long lastFrameNanos;
     private static long autoStopAtNanos = AUTO_STOP_UNSET;
     private static boolean autoStarted;
+    private static long nextDiagnosticsNanos;
+    private static long lastDiagnosticsSubmitted = -1L;
 
     private FcrBridge() {
     }
@@ -225,6 +228,37 @@ public final class FcrBridge {
             Path finished = stopBenchmarkRecording();
             LOGGER.info("[FCR] Benchmark mode finished -> {}", finished);
         }
+        maybeLogDiagnostics();
+    }
+
+    /**
+     * Periodic runtime metrics while chunk work is active. Logs at most once per 30 s and only
+     * when new chunk tasks arrived since the last report, so idle play stays silent.
+     */
+    private static void maybeLogDiagnostics() {
+        long now = System.nanoTime();
+        if (now < nextDiagnosticsNanos) {
+            return;
+        }
+        nextDiagnosticsNanos = now + DIAGNOSTICS_INTERVAL_NANOS;
+        long submitted = FcrRuntime.counters().get(Counter.TASKS_ADDED);
+        if (submitted == lastDiagnosticsSubmitted) {
+            return;
+        }
+        lastDiagnosticsSubmitted = submitted;
+        long processed = FcrRuntime.counters().get(Counter.COMPILE_TASKS);
+        long compileNanos = FcrRuntime.counters().get(Counter.COMPILE_NANOS);
+        double averageMs = processed > 0 ? compileNanos / (double) processed / 1_000_000.0 : 0.0;
+        int pending = NativeEngine.loaded() ? NativeEngine.schedSize() : 0;
+        int activeWorkers = NativeEngine.loaded() ? NativeEngine.activeWorkers() : 0;
+        long delivered = FcrRuntime.counters().get(Counter.NATIVE_VISIBILITY);
+        LOGGER.info("[CFR] Chunks submitted: {}", submitted);
+        LOGGER.info("[CFR] Chunks processed: {}", processed);
+        LOGGER.info("[CFR] Chunks delivered: {}", delivered);
+        LOGGER.info("[CFR] Pending jobs: {}", pending);
+        LOGGER.info("[CFR] Active workers: {}", activeWorkers);
+        LOGGER.info("[CFR] Average processing time: {} ms", String.format(java.util.Locale.ROOT, "%.3f", averageMs));
+        LOGGER.info("[CFR] Stale results discarded: 0 (synchronous calls; no async result queue)");
     }
 
     public static void onClientStopping() {
@@ -232,6 +266,8 @@ public final class FcrBridge {
         autoStopAtNanos = AUTO_STOP_UNSET;
         autoStarted = false;
         lastFrameNanos = 0L;
+        nextDiagnosticsNanos = 0L;
+        lastDiagnosticsSubmitted = -1L;
         FrameSnapshotCache<Map<BlockPos, BlockEntity>, ImmutableMap<BlockPos, BlockEntity>> cache = snapshotCache;
         if (cache != null) {
             cache.clear();
@@ -252,6 +288,8 @@ public final class FcrBridge {
         autoStopAtNanos = AUTO_STOP_UNSET;
         autoStarted = false;
         lastFrameNanos = 0L;
+        nextDiagnosticsNanos = 0L;
+        lastDiagnosticsSubmitted = -1L;
         FcrRuntime.releaseWorldResources();
         FcrRuntime.nextEpoch();
         NativeEngine.pacer().resetCounters();

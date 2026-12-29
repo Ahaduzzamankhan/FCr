@@ -29,6 +29,10 @@ public final class NativeEngine {
     private static Status status = Status.NOT_INITIALIZED;
     private static String detail = "not initialised";
     private static String platformId = "";
+    private static String platformDisplay = "UNKNOWN";
+    private static String libraryFileName = "";
+    private static String libraryPath = "";
+    private static String failureReason = "not initialised";
     private static volatile NativeBindings bindings;
     private static volatile MemorySegment engine = MemorySegment.NULL;
     private static volatile boolean available;
@@ -54,12 +58,16 @@ public final class NativeEngine {
             }
             NativePlatform platform = NativePlatform.current();
             platformId = platform.id();
+            platformDisplay = platform.displayName();
+            libraryFileName = platform.libraryFileName();
+            libraryPath = "";
             try {
                 NativeLibraryLoader.LoadResult result = NativeLibraryLoader.load(configDir);
                 if (!result.loaded()) {
                     unavailable("native library not loaded for " + result.platformId() + ": " + result.detail());
                     return;
                 }
+                libraryPath = result.detail();
                 NativeBindings createdBindings = new NativeBindings();
                 int abi = createdBindings.abiVersion();
                 if (abi < NativeBindings.MIN_ABI || abi > NativeBindings.SUPPORTED_ABI) {
@@ -72,6 +80,16 @@ public final class NativeEngine {
                 if (handle == null || handle.address() == 0L) {
                     createdBindings.close();
                     unavailable("native engine handle is null");
+                    return;
+                }
+                // Verify the new handle with real native calls before reporting success.
+                int poolWorkers = createdBindings.maxWorkers(handle);
+                int activeNow = createdBindings.activeWorkers(handle);
+                long bytesNow = createdBindings.nativeBytes(handle);
+                if (poolWorkers <= 0) {
+                    createdBindings.engineDestroy(handle);
+                    createdBindings.close();
+                    unavailable("native engine reported a 0 worker pool");
                     return;
                 }
                 bindings = createdBindings;
@@ -93,6 +111,7 @@ public final class NativeEngine {
         abiVersion = 0;
         status = Status.FALLBACK_JAVA;
         detail = why;
+        failureReason = why;
         engine = MemorySegment.NULL;
         engineGeneration++;
         closeBindings();
@@ -169,6 +188,45 @@ public final class NativeEngine {
     public static String detail() {
         synchronized (LOCK) {
             return detail;
+        }
+    }
+
+    public static String platformDisplay() {
+        synchronized (LOCK) {
+            return platformDisplay;
+        }
+    }
+
+    public static String libraryFileName() {
+        synchronized (LOCK) {
+            return libraryFileName;
+        }
+    }
+
+    public static String libraryPath() {
+        synchronized (LOCK) {
+            return libraryPath;
+        }
+    }
+
+    /** Actual reason the native engine is not in use, or the loaded detail. */
+    public static String failureReason() {
+        synchronized (LOCK) {
+            return available ? "" : failureReason;
+        }
+    }
+
+    /** True when the native input handles (scheduler batch calls, skip filter) are verified. */
+    public static boolean inputPipelineReady() {
+        synchronized (LOCK) {
+            return available && abiVersion >= 3 && bindings != null && bindings.supportsPacing();
+        }
+    }
+
+    /** True when the native output handles (visibility mask results) are verified. */
+    public static boolean outputPipelineReady() {
+        synchronized (LOCK) {
+            return available && bindings != null;
         }
     }
 
