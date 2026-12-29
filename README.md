@@ -78,11 +78,14 @@ Requirements: JDK 25, Gradle 9.9, Rust (Cargo), Minecraft 26.4.1, Sodium 0.9.4.
 cargo test --release --manifest-path native/Cargo.toml
 cargo build --release --manifest-path native/Cargo.toml
 Copy-Item -Force native/target/release/fcr_native.dll src/main/resources/native/windows-x86_64/fcr_native.dll
-gradle test
-gradle build
+gradle :26.4.1:test          # Minecraft 26.4.x build + tests
+gradle :26.3:build           # Minecraft 26.3.x build
 ```
 
-Dev client: `gradle runClient`. Architecture notes live in
+FCR supports Minecraft **26.3.x and 26.4.x** through
+[Stonecutter](https://stonecutter.kikugie.dev) — one shared codebase, a separate jar per
+version (`fcr-0.1.3+26.3.jar`, `fcr-0.1.3+26.4.1.jar`). The Rust native library is identical
+for every version. Dev client: `gradle :26.4.1:runClient`. Architecture notes live in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## 👥 Credits

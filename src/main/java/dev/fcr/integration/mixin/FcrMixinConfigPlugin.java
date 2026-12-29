@@ -38,6 +38,12 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         if (lastDot >= 0) {
             simple = simple.substring(lastDot + 1);
         }
+        // The vanilla debug-entry system only exists on 26.4+; its (stub) mixins must not be
+        // applied on 26.3 even though the stub classes carry a string @Mixin target.
+        if ((simple.equals("FcrDebugEntriesMixin") || simple.equals("FcrDebugEntryListMixin"))
+                && !isMinecraftAtLeast26_4()) {
+            return false;
+        }
         if (MixinBindings.isAlwaysApplied(simple)) {
             return true;
         }
@@ -50,6 +56,22 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         }
         OptimizationModule module = MixinBindings.moduleFor(simple);
         return module == null || FcrRuntime.active(module);
+    }
+
+    /** True on Minecraft 26.4+ (compares the first two numeric version components). */
+    private static boolean isMinecraftAtLeast26_4() {
+        try {
+            String version = net.fabricmc.loader.api.FabricLoader.getInstance()
+                    .getModContainer("minecraft")
+                    .map(c -> c.getMetadata().getVersion().getFriendlyString())
+                    .orElse("");
+            String[] parts = version.split("[^0-9]+");
+            int major = parts.length > 0 && !parts[0].isEmpty() ? Integer.parseInt(parts[0]) : 0;
+            int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+            return major > 26 || (major == 26 && minor >= 4);
+        } catch (Throwable ignored) {
+            return true;
+        }
     }
 
     @Override

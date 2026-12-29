@@ -114,15 +114,15 @@ jobs:
         with:
           gradle-version: '9.9.0'
 
-      - name: Build and test mod with all libraries
+      - name: Build and test mod with all libraries (Stonecutter: 26.3 + 26.4.1)
         run: |
           chmod +x gradlew 2>/dev/null || true
-          if [ -x ./gradlew ]; then ./gradlew clean test jar --no-daemon; else gradle clean test jar --no-daemon; fi
+          if [ -x ./gradlew ]; then ./gradlew :26.3:clean :26.3:build :26.4.1:build --no-daemon; else gradle :26.3:clean :26.3:build :26.4.1:build --no-daemon; fi
         shell: bash
 
-      - name: Upload mod JAR
+      - name: Upload mod JARs
         uses: actions/upload-artifact@v4
         with:
           name: fcr-mod-jar
-          path: build/libs/fcr-*.jar
+          path: versions/*/build/libs/fcr-*.jar
           if-no-files-found: error

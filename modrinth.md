@@ -22,8 +22,8 @@ Sodium handles the rendering — FCR makes everything *underneath* it faster.
 
 ## 📦 Installation
 
-1. Install **Fabric Loader 0.20.1** and **Fabric API** for Minecraft **26.4.1**
-2. Install **Sodium 0.9.4 or newer**
+1. Install **Fabric Loader 0.20.1** and **Fabric API** for Minecraft **26.3.x or 26.4.x**
+2. Install **Sodium 0.9.4** (matching your Minecraft version)
 3. Add **FCR** to your `mods` folder
 4. Launch and play — FCR is on by default!
 

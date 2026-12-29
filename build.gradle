@@ -1,9 +1,12 @@
+// Stonecutter central script: evaluated once per version node (versions/26.3, versions/26.4.1).
+// Shared sources live in the root src/ tree; per-version dependency versions come from
+// versions/<v>/gradle.properties. The Rust native library is version-independent (ABI 5).
 plugins {
     id 'fabric-loom' version "${loom_version}"
     id 'java'
 }
 
-version = project.mod_version
+version = "${project.mod_version}+${sc.current.version}"
 group = project.maven_group
 
 base {
@@ -23,14 +26,16 @@ repositories {
 }
 
 dependencies {
-    minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    // Minecraft 26.4.1 ships and runs with official Mojang names (no obfuscation), so no
+    minecraft "com.mojang:minecraft:${sc.current.version}"
+    // Minecraft 26.x ships and runs with official Mojang names (no obfuscation), so no
     // mappings dependency or remap step is needed. Fabric Loader and Fabric API are plain
     // compile/runtime dependencies in this mode.
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
-    // Compile-only: Sodium integration mixin is gated at runtime and never requires Sodium.
+    // Compile-only: Sodium hooks are gated at runtime; Sodium is a hard runtime dependency.
     compileOnly "net.caffeinemc:sodium-fabric:${project.sodium_version}"
+    // Compile-only: ModMenu entrypoint registration (no hard runtime dependency).
+    compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
 
     testImplementation platform("org.junit:junit-bom:${project.junit_version}")
     testImplementation 'org.junit.jupiter:junit-jupiter'
@@ -65,16 +70,12 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-// The tests and benchmark tool only use the pure-Java FCR core.
+// Main sources are the shared root src/ tree (Stonecutter preprocesses them per version).
+// Tests and benchmarks live in the root tests/ tree and only use the pure-Java core.
 sourceSets {
-    main {
-        java {
-            srcDirs = ['src/main/java']
-        }
-    }
     test {
         java {
-            srcDirs = ['tests/java']
+            srcDirs = [rootProject.file('tests/java')]
         }
     }
 }
@@ -93,12 +94,12 @@ tasks.register('fcrMicroBench', JavaExec) {
     dependsOn tasks.named('classes')
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'dev.fcr.benchmark.BenchmarkTool'
-    workingDir = projectDir
+    workingDir = rootProject.projectDir
     args = ['build/fcr-benchmarks']
 }
 
 jar {
-    from('LICENSE')
+    from(rootProject.file('LICENSE'))
     manifest {
         attributes(
             'Implementation-Title': 'FCR - Fast Chunk Renderer',
@@ -125,21 +126,21 @@ def hostNative() {
 tasks.register('fcrNativeTest', Exec) {
     group = 'fcr'
     description = 'Runs the Rust native engine unit tests for the host platform.'
-    workingDir = projectDir
-    commandLine 'cargo', 'test', '--release', '--manifest-path', 'native/Cargo.toml'
+    workingDir = rootProject.projectDir
+    commandLine 'cargo', 'test', '--release', '--manifest-path', rootProject.file('native/Cargo.toml').absolutePath
 }
 
 tasks.register('fcrNativeHost', Exec) {
     group = 'fcr'
     description = 'Builds the native Rust engine for the host platform and copies it into resources/native.'
-    workingDir = projectDir
-    commandLine 'cargo', 'build', '--release', '--manifest-path', 'native/Cargo.toml'
+    workingDir = rootProject.projectDir
+    commandLine 'cargo', 'build', '--release', '--manifest-path', rootProject.file('native/Cargo.toml').absolutePath
     doLast {
         def (platform, lib) = hostNative()
-        def destination = file("src/main/resources/native/${platform}")
+        def destination = rootProject.file("src/main/resources/native/${platform}")
         destination.mkdirs()
         copy {
-            from file("native/target/release/${lib}")
+            from rootProject.file("native/target/release/${lib}")
             into destination
         }
     }
