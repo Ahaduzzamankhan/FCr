@@ -265,6 +265,29 @@ public final class NativeEngine {
         return javaScratch.resolve(opaqueWords, openCells);
     }
 
+    public static boolean supportsVisGraphBuckets() {
+        synchronized (LOCK) {
+            return available && bindings != null && engine.address() != 0L && bindings.supportsVisGraphBuckets();
+        }
+    }
+
+    public static long[] resolveVisGraphBuckets(long[] opaqueWords) {
+        synchronized (LOCK) {
+            if (!available || bindings == null || engine.address() == 0L
+                    || !bindings.supportsVisGraphBuckets()) {
+                return null;
+            }
+            try {
+                long[] out = new long[4];
+                int written = bindings.visgraphBuckets(engine, opaqueWords, out);
+                return written == 4 ? out : null;
+            } catch (Throwable error) {
+                markFailedLocked("native visgraph call failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return null;
+            }
+        }
+    }
+
     public static long resolveNativeOnly(long[] opaqueWords, int openCells) {
         synchronized (LOCK) {
             if (!available || bindings == null || engine.address() == 0L) {

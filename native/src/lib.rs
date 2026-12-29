@@ -581,6 +581,131 @@ pub extern "C" fn fcr_engine_visibility_batch(
     }
 }
 
+const VISGRAPH_DIRECTION_SETS: [u32; 4] = [21, 22, 25, 37];
+const VISGRAPH_DELTAS: [i32; 6] = [-256, 256, -16, 16, -1, 1];
+
+#[inline]
+fn visgraph_out_of_bounds(cell: usize, direction: usize) -> bool {
+    match direction {
+        0 => (cell >> 8) & 15 == 0,
+        1 => (cell >> 8) & 15 == 15,
+        2 => (cell >> 4) & 15 == 0,
+        3 => (cell >> 4) & 15 == 15,
+        4 => cell & 15 == 0,
+        _ => cell & 15 == 15,
+    }
+}
+
+#[inline]
+fn visgraph_face_cell(source: usize, a: usize, b: usize) -> usize {
+    match source {
+        0 => a | (b << 4),
+        1 => a | (b << 4) | (15 << 8),
+        2 => a | (b << 8),
+        3 => a | (15 << 4) | (b << 8),
+        4 => (a << 4) | (b << 8),
+        _ => 15 | (a << 4) | (b << 8),
+    }
+}
+
+fn visgraph_buckets(opaque: &[u64; OPAQUE_WORDS], out: &mut [u64; 4]) {
+    let mut stack_cells = [0u16; CELLS];
+    let mut stack_dirs = [0u8; CELLS];
+    for (bucket, &direction_set) in VISGRAPH_DIRECTION_SETS.iter().enumerate() {
+        let mut pair_mask = 0u64;
+        let complement = (!direction_set) & 63;
+        for source in 0..6usize {
+            if complement & (1 << source) == 0 {
+                continue;
+            }
+            let mut visited = *opaque;
+            for a in 0..16usize {
+                for b in 0..16usize {
+                    let cell = visgraph_face_cell(source, a, b);
+                    let word = cell >> 6;
+                    let bit = 1u64 << (cell & 63);
+                    if visited[word] & bit != 0 {
+                        continue;
+                    }
+                    visited[word] |= bit;
+                    let mut exits = 0u32;
+                    stack_cells[0] = cell as u16;
+                    stack_dirs[0] = direction_set as u8;
+                    let mut sp = 1usize;
+                    while sp > 0 {
+                        let frame = sp - 1;
+                        let mask = stack_dirs[frame];
+                        if mask == 0 {
+                            sp -= 1;
+                            continue;
+                        }
+                        let direction = mask.trailing_zeros() as usize;
+                        stack_dirs[frame] = mask & !(1u8 << direction);
+                        let current = stack_cells[frame] as usize;
+                        if visgraph_out_of_bounds(current, direction) {
+                            exits |= 1u32 << direction;
+                            continue;
+                        }
+                        let neighbor = (current as i32 + VISGRAPH_DELTAS[direction]) as usize;
+                        let neighbor_word = neighbor >> 6;
+                        let neighbor_bit = 1u64 << (neighbor & 63);
+                        if visited[neighbor_word] & neighbor_bit != 0 {
+                            continue;
+                        }
+                        visited[neighbor_word] |= neighbor_bit;
+                        stack_cells[sp] = neighbor as u16;
+                        stack_dirs[sp] = direction_set as u8;
+                        sp += 1;
+                    }
+                    for to in 0..6usize {
+                        if exits & (1 << to) != 0 {
+                            pair_mask |= 1u64 << (source + to * 6);
+                            pair_mask |= 1u64 << (to + source * 6);
+                        }
+                    }
+                    pair_mask |= 1u64 << (source + source * 6);
+                }
+            }
+        }
+        out[bucket] = pair_mask;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_engine_visgraph_buckets(
+    engine: *mut Engine,
+    opaque_bits: *const u64,
+    out: *mut u64,
+) -> i32 {
+    let Some(engine) = engine_from_ptr(engine) else {
+        return 0;
+    };
+    if opaque_bits.is_null() || out.is_null() {
+        engine.set_error("visgraph_buckets: null pointer".to_string());
+        return 0;
+    }
+    match catch_unwind(AssertUnwindSafe(|| {
+        let slice = unsafe { std::slice::from_raw_parts(opaque_bits, OPAQUE_WORDS) };
+        let mut words = [0u64; OPAQUE_WORDS];
+        words.copy_from_slice(slice);
+        let mut buckets = [0u64; 4];
+        visgraph_buckets(&words, &mut buckets);
+        for (i, bucket) in buckets.iter().enumerate() {
+            unsafe { *out.add(i) = *bucket };
+        }
+        engine.completed_batches.fetch_add(1, Ordering::Relaxed);
+        engine.completed_sections.fetch_add(1, Ordering::Relaxed);
+        engine.last_active_workers.store(1, Ordering::Relaxed);
+        4i32
+    })) {
+        Ok(value) => value,
+        Err(_) => {
+            engine.set_error("visgraph_buckets: panic inside native engine".to_string());
+            0
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn fcr_engine_active_workers(engine: *mut Engine) -> u32 {
     engine_from_ptr(engine)

@@ -50,6 +50,7 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle setProfile;
     private final MethodHandle visibilityOne;
     private final MethodHandle visibilityBatch;
+    private final MethodHandle visgraphBuckets;
     private final MethodHandle activeWorkers;
     private final MethodHandle maxWorkers;
     private final MethodHandle profile;
@@ -110,6 +111,8 @@ public final class NativeBindings implements AutoCloseable {
         this.visibilityBatch = linker.downcallHandle(symbol(lookup, "fcr_engine_visibility_batch"),
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
                         ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+        this.visgraphBuckets = optionalHandle(linker, lookup, "fcr_engine_visgraph_buckets",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         this.activeWorkers = linker.downcallHandle(symbol(lookup, "fcr_engine_active_workers"),
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.maxWorkers = linker.downcallHandle(symbol(lookup, "fcr_engine_max_workers"),
@@ -286,6 +289,10 @@ public final class NativeBindings implements AutoCloseable {
 
     public int abiVersion() {
         return this.abi;
+    }
+
+    public boolean supportsVisGraphBuckets() {
+        return this.visgraphBuckets != null;
     }
 
     public boolean supportsMathExtensions() {
@@ -498,6 +505,29 @@ public final class NativeBindings implements AutoCloseable {
             return (long) this.visibilityOne.invokeExact(engine, input, openCells);
         } catch (Throwable t) {
             throw new NativeCallException("visibility call failed", t);
+        }
+    }
+
+    public int visgraphBuckets(MemorySegment engine, long[] opaqueWords, long[] out) {
+        try {
+            if (opaqueWords.length < OPAQUE_WORDS) {
+                throw new IllegalArgumentException("opaque map needs 64 longs");
+            }
+            if (out.length < 4) {
+                throw new IllegalArgumentException("visgraph output needs 4 longs");
+            }
+            MemorySegment input = this.singleInput.get();
+            MemorySegment.copy(opaqueWords, 0, input, ValueLayout.JAVA_LONG, 0, OPAQUE_WORDS);
+            try (Arena scoped = Arena.ofConfined()) {
+                MemorySegment output = scoped.allocate(32L, 8);
+                int written = (int) this.visgraphBuckets.invokeExact(engine, input, output);
+                if (written > 0) {
+                    MemorySegment.copy(output, ValueLayout.JAVA_LONG, 0, out, 0, Math.min(written, 4));
+                }
+                return written;
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("visgraph buckets call failed", t);
         }
     }
 
