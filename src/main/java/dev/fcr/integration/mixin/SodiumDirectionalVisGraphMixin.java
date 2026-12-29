@@ -73,6 +73,7 @@ public abstract class SodiumDirectionalVisGraphMixin {
             }
             // Match Sodium's two fast paths without crossing into native code.
             if (this.filled >= 4096) {
+                NativeEngine.pacer().recordSkippedOpaque();
                 VisibilitySet none = new VisibilitySet();
                 none.setAll(false);
                 cir.setReturnValue(new VisibilitySet[] { none });

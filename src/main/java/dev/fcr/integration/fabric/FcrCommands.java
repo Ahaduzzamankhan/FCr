@@ -94,13 +94,12 @@ public final class FcrCommands {
                 FcrRuntime.config().profile().displayName())));
         var pacer = NativeEngine.pacer();
         source.sendFeedback(Component.literal(String.format(Locale.ROOT,
-                " pacer: batch %d, upload %.0f KiB/f, skipped empty %d / opaque %d, coalesced %d, ttv %.2f ms",
+                " pacer: batch %d, upload %.0f KiB/f, skipped opaque %d, prep %.2f ms, redstone folded %d",
                 pacer.allowedTasksThisFrame(),
                 pacer.uploadBudgetBytesThisFrame() / 1024.0,
-                pacer.skippedEmptyCount(),
                 pacer.skippedOpaqueCount(),
-                pacer.coalescedCount(),
-                pacer.ewmaTimeToVisibleMs())));
+                pacer.ewmaTimeToVisibleMs(),
+                counters.get(Counter.REDSTONE_COALESCED))));
         return 1;
     }
 

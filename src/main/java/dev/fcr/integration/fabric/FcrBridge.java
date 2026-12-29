@@ -233,9 +233,9 @@ public final class FcrBridge {
                 : "Java fallback";
         return java.util.List.of(
                 "FCR: " + backend + ", batch " + pacer.allowedTasksThisFrame() + "/f",
-                String.format(java.util.Locale.ROOT, "FCR skip: %d/%d, ttv %.2f ms",
-                        pacer.skippedEmptyCount(), pacer.skippedOpaqueCount(),
-                        pacer.ewmaTimeToVisibleMs()));
+                String.format(java.util.Locale.ROOT, "FCR prep %.2f ms, skip opaque %d, folded %d",
+                        pacer.ewmaTimeToVisibleMs(), pacer.skippedOpaqueCount(),
+                        FcrRuntime.counters().get(Counter.REDSTONE_COALESCED)));
     }
 
     /** Starts writing a benchmark CSV. Returns the file, or null when it could not be created. */

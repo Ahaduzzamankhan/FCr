@@ -31,6 +31,10 @@ public abstract class SodiumChunkJobProfileMixin {
         if (start != null) {
             try {
                 FcrBridge.recordCompile(start);
+                // Feed the pacer prep-time EWMA shown in F3 (previously never recorded: the
+                // F3 line stayed at 0.00 ms forever).
+                dev.fcr.compatibility.nativebridge.NativeEngine.pacer()
+                        .recordTimeToVisibleMs((System.nanoTime() - start) / 1_000_000.0);
             } catch (Throwable ignored) {
                 // Profiling must never affect Sodium job execution.
             }
