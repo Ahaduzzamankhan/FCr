@@ -27,24 +27,32 @@ public abstract class SodiumDirectionalVisGraphMixin {
     @Shadow
     private int filled;
 
-    // Sodium's DirectionalVisGraph buckets: each bucket stores visibility rows for the three
-    // faces in the complement of that bucket's direction set. Restricting the full mask by row
-    // gives Sodium its normal directional culling instead of over-drawing all four buckets.
+    // Sodium's DirectionalVisGraph buckets: each bucket stores visibility pairs for the three
+    // faces in the complement of that bucket's direction set. A bucket can contain a pair where
+    // only one side is in the complement, and Sodium stores both directions of every pair.
+    // Keep every bit whose first OR second direction is in the complement so the result stays
+    // symmetric. Keeping only one side drops pairs in one direction and hides visible sections.
+    // Sodium's per-bucket search is a monotone walk, so this is a conservative superset of its
+    // result: it can only draw extra sections, never hide a visible one.
     private static final int[] DIRECTION_SETS = {21, 22, 25, 37};
-    private static final long[] BUCKET_ROW_MASKS = buildBucketRowMasks();
+    private static final long[] BUCKET_MASKS = buildBucketMasks();
 
-    private static long[] buildBucketRowMasks() {
+    private static long[] buildBucketMasks() {
         long[] masks = new long[DIRECTION_SETS.length];
         for (int bucket = 0; bucket < masks.length; bucket++) {
             int complement = (~DIRECTION_SETS[bucket]) & 63;
-            long rows = 0L;
-            for (int from = 0; from < 6; from++) {
-                if ((complement & (1 << from)) != 0) {
-                    rows |= 0x3FL << (from * 6);
-                    rows |= 1L << (from + from * 6);
+            long pairs = 0L;
+            for (int direction = 0; direction < 6; direction++) {
+                if ((complement & (1 << direction)) != 0) {
+                    // All pairs whose second direction is this face.
+                    pairs |= 0x3FL << (direction * 6);
+                    // All pairs whose first direction is this face.
+                    for (int to = 0; to < 6; to++) {
+                        pairs |= 1L << (direction + to * 6);
+                    }
                 }
             }
-            masks[bucket] = rows;
+            masks[bucket] = pairs;
         }
         return masks;
     }
@@ -89,7 +97,7 @@ public abstract class SodiumDirectionalVisGraphMixin {
                 VisibilitySet set = new VisibilitySet();
                 java.util.BitSet bits = ((VisibilitySetAccessor) set).fcr$data();
                 bits.clear();
-                long bucketMask = mask & BUCKET_ROW_MASKS[bucket];
+                long bucketMask = mask & BUCKET_MASKS[bucket];
                 long remaining = bucketMask & 0xFFFFFFFFFL;
                 while (remaining != 0L) {
                     bits.set(Long.numberOfTrailingZeros(remaining));

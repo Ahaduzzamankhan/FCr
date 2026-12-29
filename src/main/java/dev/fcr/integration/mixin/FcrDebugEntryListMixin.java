@@ -15,8 +15,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.Map;
 
 /**
- * Adds FCR to the default F3 profile the first time it is seen. Existing user choices in
- * debug-profile.json are preserved.
+ * Adds FCR to the debug screen with IN_OVERLAY status. The FCR lines show only while the F3
+ * overlay is on (F3 key toggled), and stay visible the whole time it is on. Existing user
+ * choices in debug-profile.json are preserved.
+ *
+ * <p>The status is restored on every rebuild because {@code load()} can return early and
+ * {@code resetToProfile()} replaces the whole status map.</p>
  */
 @Mixin(DebugScreenEntryList.class)
 public abstract class FcrDebugEntryListMixin {
@@ -24,14 +28,10 @@ public abstract class FcrDebugEntryListMixin {
     @Final
     private Map<ResourceKey<DebugScreenEntry>, DebugScreenEntryStatus> allStatuses;
 
-    @Shadow
-    public abstract void rebuildCurrentList();
-
-    @Inject(method = "load", at = @At("TAIL"))
-    private void fcr$enableByDefault(CallbackInfo ci) {
+    @Inject(method = "rebuildCurrentList", at = @At("HEAD"))
+    private void fcr$enableWithOverlay(CallbackInfo ci) {
         if (!this.allStatuses.containsKey(FcrDebugEntry.KEY)) {
-            this.allStatuses.put(FcrDebugEntry.KEY, DebugScreenEntryStatus.ALWAYS_ON);
-            this.rebuildCurrentList();
+            this.allStatuses.put(FcrDebugEntry.KEY, DebugScreenEntryStatus.IN_OVERLAY);
         }
     }
 }
