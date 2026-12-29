@@ -114,10 +114,10 @@ jobs:
         with:
           gradle-version: '9.9.0'
 
-      - name: Build and test mod with all libraries (Stonecutter: 26.3 + 26.4.1)
+      - name: Build and test mod with all libraries (Stonecutter: 26.3 + 26.4 + 26.4.1)
         run: |
           chmod +x gradlew 2>/dev/null || true
-          if [ -x ./gradlew ]; then ./gradlew :26.3:clean :26.3:build :26.4.1:build --no-daemon; else gradle :26.3:clean :26.3:build :26.4.1:build --no-daemon; fi
+          if [ -x ./gradlew ]; then ./gradlew :26.3:clean :26.3:build :26.4:build :26.4.1:build --no-daemon; else gradle :26.3:clean :26.3:build :26.4:build :26.4.1:build --no-daemon; fi
         shell: bash
 
       - name: Upload mod JARs
