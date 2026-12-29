@@ -18,6 +18,8 @@ import java.util.List;
 public abstract class FcrDebugOverlayLegacyMixin {
     @Unique
     private static final String FCR_PREFIX = "FCR ";
+    @Unique
+    private static final String FCR_COLON_PREFIX = "FCR:";
 
     @Inject(method = "extractLines", at = @At("TAIL"), require = 0)
     private void fcr$addLinesOnce(GuiGraphicsExtractor graphics, List<String> lines,
@@ -26,7 +28,8 @@ public abstract class FcrDebugOverlayLegacyMixin {
             if (!left || lines == null) {
                 return;
             }
-            lines.removeIf(line -> line != null && line.startsWith(FCR_PREFIX));
+            lines.removeIf(line -> line != null
+                    && (line.startsWith(FCR_PREFIX) || line.startsWith(FCR_COLON_PREFIX)));
             for (String line : FcrBridge.debugOverlayLines()) {
                 if (line != null && !line.isEmpty()) {
                     lines.add(line);
