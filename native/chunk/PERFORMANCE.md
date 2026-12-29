@@ -1,6 +1,13 @@
 # FCR Native Chunk Generation — Performance Notes (`native/chunk/PERFORMANCE.md`)
 
-> **Measurement Status:** No native chunk-generation benchmarks have been executed yet (the replacement pipeline is in Phase 1 research/design). Do **not** cite 3× or any speedup figure until identical-hardware vanilla-vs-FCR runs are recorded here.
+> **Measurement Status:** No native chunk-generation benchmarks have been executed yet. Do **not** cite 3× or any speedup figure until identical-hardware vanilla-vs-FCR runs are recorded here.
+
+## Live-Wired Optimizations (Implemented — Untested Locally)
+
+- **`native/src/worldgen/biome.rs` (`upscale_chunk_biomes`)**: uniform-chunk fast path (zero allocation and zero LCG fiddle math), `thread_local!` `FIDDLE_SCRATCH` buffer reuse, lazy `fiddle_ready` evaluation so uniform sections skip fiddle computation, slice `.iter().any(...)` uniformity checks, and `* 0.25` instead of `/ 4.0`.
+- **`src/main/java/dev/fcr/worldgen/NativeBiomeResolver.java` (`createBiomes`)**: single-biome chunk fast path skips the Rust FFM call and returns a uniform-palette `PalettedContainer` directly; `ThreadLocal<Scratch>` reuses `paddedIds`, `outSections`, `palette`, and `lookup` across chunks on the same thread.
+- **`src/main/java/dev/fcr/worldgen/RegistryPlanCompiler.java` (`buildTerrain`)**: exact-sized `ThreadLocal<TerrainScratch>` reuses `outBlocks`, `outCounters`, and `outHeightmaps` per worker thread.
+- **`src/main/java/dev/fcr/worldgen/GenerationPlan.java` (`applyTerrainOutput`)**: skips `setBlockState` and `recalcBlockCounts()` for all-air sections and skips writing air (`id == 0`) cells inside mixed sections.
 
 ---
 

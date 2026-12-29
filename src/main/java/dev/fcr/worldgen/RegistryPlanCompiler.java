@@ -10,7 +10,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.NoiseSettings;
-import net.minecraft.world.level.levelgen.TilingMode;
+import net.minecraft.world.level.levelgen.densityfunction.TilingMode;
 import net.minecraft.world.level.levelgen.VerticalAnchor;
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
 import net.minecraft.world.level.levelgen.densityfunction.DistanceMetric;
@@ -131,7 +131,7 @@ public final class RegistryPlanCompiler {
             boolean isFluid = !state.getFluidState().isEmpty();
             boolean isTickingBlock = state.isRandomlyTicking();
             boolean isTickingFluid = isFluid;
-            boolean blocksMotion = state.blocksMotion();
+            boolean blocksMotion = state.is(BlockTags.BLOCKS_MOTION_IN_HEIGHTMAP);
             boolean isLeaf = state.is(BlockTags.LEAVES);
             builder.addBlockFlag(isAir, isFluid, isTickingBlock, isTickingFluid, blocksMotion, isLeaf);
         }
