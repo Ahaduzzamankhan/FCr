@@ -132,7 +132,8 @@ pub fn upscale_chunk_biomes(
     assert_eq!(padded_noise_biomes.len(), total_quarts);
     assert_eq!(out_sections.len(), sections_count * SECTION_BLOCKS);
 
-    let q_index = |qx: usize, qy: usize, qz: usize| -> usize { (qx * PADDED_XZ + qz) * y_size + qy };
+    let q_index =
+        |qx: usize, qy: usize, qz: usize| -> usize { (qx * PADDED_XZ + qz) * y_size + qy };
 
     let mut fiddle = vec![0.0_f64; total_quarts * 3];
     for qx in 0..PADDED_XZ {

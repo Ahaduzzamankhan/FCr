@@ -1,4 +1,3 @@
-
 use crate::{resolve_inline, CELLS, OPAQUE_WORDS};
 
 pub const SIDE: usize = 18;

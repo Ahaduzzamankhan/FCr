@@ -1,4 +1,3 @@
-
 pub const DEFAULT_TARGET_FRAME_MS: f64 = 1000.0 / 60.0;
 const MAX_UPLOAD_BYTES: usize = 2 * 1024 * 1024;
 const MIN_UPLOAD_BYTES: usize = 16 * 1024;
@@ -30,7 +29,10 @@ mod tests {
     fn refresh_rate_and_budget_clamps_are_safe() {
         assert!((target_frame_ms(120.0) - 8.333_333).abs() < 0.01);
         assert!((target_frame_ms(0.0) - DEFAULT_TARGET_FRAME_MS).abs() < 0.001);
-        assert_eq!(upload_budget_bytes(0, usize::MAX), (MAX_UPLOAD_BYTES * 3) / 4);
+        assert_eq!(
+            upload_budget_bytes(0, usize::MAX),
+            (MAX_UPLOAD_BYTES * 3) / 4
+        );
         assert_eq!(upload_budget_bytes(2, usize::MAX), MAX_UPLOAD_BYTES / 4);
         assert_eq!(upload_budget_bytes(1, 1), MIN_UPLOAD_BYTES);
     }

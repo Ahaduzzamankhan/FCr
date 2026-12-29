@@ -1,6 +1,5 @@
 package dev.fcr.worldgen;
 
-//? if >=26.4 {
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -173,5 +172,3 @@ public final class NoiseRouterSerializer {
     private NoiseRouterSerializer() {
     }
 }
-//?} else {
-//?}

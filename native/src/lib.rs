@@ -1,4 +1,3 @@
-
 pub mod api;
 pub mod chunk;
 pub mod cpu;
@@ -266,10 +265,7 @@ impl Pool {
                 .name(format!("fcr-native-worker-{index}"))
                 .spawn(move || worker_loop(worker_slot, worker_pending))
                 .ok();
-            workers.push(Worker {
-                slot,
-                handle,
-            });
+            workers.push(Worker { slot, handle });
         }
         Pool { workers, pending }
     }
@@ -314,12 +310,15 @@ impl Pool {
         if dispatched > 0 {
             let (pending_lock, _) = &*self.pending;
             {
-                let mut remaining = pending_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut remaining = pending_lock
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 *remaining += dispatched;
             }
             let mut sent = 0usize;
             for (i, task) in slices[1..].iter().enumerate() {
-                if sent >= dispatched || i >= self.workers.len() || self.workers[i].handle.is_none() {
+                if sent >= dispatched || i >= self.workers.len() || self.workers[i].handle.is_none()
+                {
                     continue;
                 }
                 let (lock, cv) = &*self.workers[i].slot;
@@ -332,7 +331,9 @@ impl Pool {
             let (lock, cv) = &*self.pending;
             let mut remaining = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             while *remaining > 0 {
-                remaining = cv.wait(remaining).unwrap_or_else(|poisoned| poisoned.into_inner());
+                remaining = cv
+                    .wait(remaining)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
             }
         } else {
             run_task(slices[0]);
@@ -352,14 +353,18 @@ fn worker_loop(slot: Arc<(Mutex<SlotState>, Condvar)>, pending: Arc<(Mutex<usize
                 if state.shutdown {
                     break None;
                 }
-                state = cv.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
+                state = cv
+                    .wait(state)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
             }
         };
         match task {
             Some(task) => {
                 run_task(task);
                 let (pending_lock, pending_cv) = &*pending;
-                let mut remaining = pending_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut remaining = pending_lock
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 *remaining = remaining.saturating_sub(1);
                 if *remaining == 0 {
                     pending_cv.notify_all();
@@ -401,7 +406,9 @@ pub struct Engine {
 
 impl Engine {
     fn new(requested_workers: u32, profile: u32) -> Engine {
-        let available = thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+        let available = thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
         let profile = profile.min(2);
         let workers = cpu::cap_workers(available, requested_workers as usize, profile);
         let pool = Pool::new(workers);
@@ -421,7 +428,10 @@ impl Engine {
     }
 
     fn threads_for_batch(&self, batches: usize) -> usize {
-        let available = thread::available_parallelism().map(|n| n.get()).unwrap_or(1).max(1);
+        let available = thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .max(1);
         worker::threads_for_batch(
             self.profile.load(Ordering::Relaxed),
             available,
@@ -460,7 +470,9 @@ pub extern "C" fn fcr_native_abi_version() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn fcr_engine_create(max_workers: u32, profile: u32) -> *mut Engine {
-    match catch_unwind(AssertUnwindSafe(|| Box::into_raw(Box::new(Engine::new(max_workers, profile))))) {
+    match catch_unwind(AssertUnwindSafe(|| {
+        Box::into_raw(Box::new(Engine::new(max_workers, profile)))
+    })) {
         Ok(ptr) => ptr,
         Err(_) => std::ptr::null_mut(),
     }
@@ -538,12 +550,16 @@ pub extern "C" fn fcr_engine_visibility_batch(
         let open_slice = unsafe { std::slice::from_raw_parts(open_cells, total) };
         for (i, &open) in open_slice.iter().enumerate() {
             if open > CELLS as u32 {
-                engine.set_error(format!("visibility_batch: batch {i} has invalid open cell count {open}"));
+                engine.set_error(format!(
+                    "visibility_batch: batch {i} has invalid open cell count {open}"
+                ));
                 return 0u32;
             }
         }
         let active = engine.threads_for_batch(total).max(1);
-        engine.last_active_workers.store(active as u32, Ordering::Relaxed);
+        engine
+            .last_active_workers
+            .store(active as u32, Ordering::Relaxed);
         engine.pool.run(
             opaque_bits as usize,
             open_cells as usize,
@@ -551,7 +567,9 @@ pub extern "C" fn fcr_engine_visibility_batch(
             total,
             active,
         );
-        engine.completed_sections.fetch_add(total as u64, Ordering::Relaxed);
+        engine
+            .completed_sections
+            .fetch_add(total as u64, Ordering::Relaxed);
         engine.completed_batches.fetch_add(1, Ordering::Relaxed);
         batches
     })) {
@@ -572,7 +590,9 @@ pub extern "C" fn fcr_engine_active_workers(engine: *mut Engine) -> u32 {
 
 #[no_mangle]
 pub extern "C" fn fcr_engine_max_workers(engine: *mut Engine) -> u32 {
-    engine_from_ptr(engine).map(|e| e.max_workers as u32).unwrap_or(0)
+    engine_from_ptr(engine)
+        .map(|e| e.max_workers as u32)
+        .unwrap_or(0)
 }
 
 #[no_mangle]
@@ -598,7 +618,9 @@ pub extern "C" fn fcr_engine_completed_batches(engine: *mut Engine) -> u64 {
 
 #[no_mangle]
 pub extern "C" fn fcr_engine_native_bytes(engine: *mut Engine) -> u64 {
-    engine_from_ptr(engine).map(|e| e.native_bytes()).unwrap_or(0)
+    engine_from_ptr(engine)
+        .map(|e| e.native_bytes())
+        .unwrap_or(0)
 }
 
 #[no_mangle]
@@ -622,9 +644,11 @@ pub extern "C" fn fcr_frustum_test_aabb(
     let mut m = [0f32; 16];
     m.copy_from_slice(values);
     let all_finite = m.iter().all(|v| v.is_finite())
-        && [min_x, min_y, min_z, max_x, max_y, max_z, cam_x, cam_y, cam_z]
-            .iter()
-            .all(|v| v.is_finite());
+        && [
+            min_x, min_y, min_z, max_x, max_y, max_z, cam_x, cam_y, cam_z,
+        ]
+        .iter()
+        .all(|v| v.is_finite());
     if !all_finite {
         return -3;
     }
@@ -643,9 +667,25 @@ pub extern "C" fn fcr_frustum_test_aabb(
     let r3 = [m[3], m[7], m[11], m[15]];
     let mut planes = [[0f32; 4]; 6];
     for index in 0..3 {
-        let row = if index == 0 { r0 } else if index == 1 { r1 } else { r2 };
-        let negative = [r3[0] + row[0], r3[1] + row[1], r3[2] + row[2], r3[3] + row[3]];
-        let positive = [r3[0] - row[0], r3[1] - row[1], r3[2] - row[2], r3[3] - row[3]];
+        let row = if index == 0 {
+            r0
+        } else if index == 1 {
+            r1
+        } else {
+            r2
+        };
+        let negative = [
+            r3[0] + row[0],
+            r3[1] + row[1],
+            r3[2] + row[2],
+            r3[3] + row[3],
+        ];
+        let positive = [
+            r3[0] - row[0],
+            r3[1] - row[1],
+            r3[2] - row[2],
+            r3[3] - row[3],
+        ];
         planes[index * 2] = normalize_plane(negative);
         planes[index * 2 + 1] = normalize_plane(positive);
     }
@@ -682,7 +722,12 @@ fn normalize_plane(plane: [f32; 4]) -> [f32; 4] {
         return plane;
     }
     let inv = 1.0 / length_sq.sqrt();
-    [plane[0] * inv, plane[1] * inv, plane[2] * inv, plane[3] * inv]
+    [
+        plane[0] * inv,
+        plane[1] * inv,
+        plane[2] * inv,
+        plane[3] * inv,
+    ]
 }
 
 #[no_mangle]
@@ -774,12 +819,13 @@ mod tests {
                 let x = cell & 15;
                 let z = (cell >> 4) & 15;
                 let y = (cell >> 8) & 15;
-                let mut push = |n: usize, visited: &mut [bool; CELLS], queue: &mut VecDeque<usize>| {
-                    if !opaque[n] && !visited[n] {
-                        visited[n] = true;
-                        queue.push_back(n);
-                    }
-                };
+                let mut push =
+                    |n: usize, visited: &mut [bool; CELLS], queue: &mut VecDeque<usize>| {
+                        if !opaque[n] && !visited[n] {
+                            visited[n] = true;
+                            queue.push_back(n);
+                        }
+                    };
                 if y > 0 {
                     push(cell - Y_STEP, &mut visited, &mut queue);
                 }
@@ -849,7 +895,11 @@ mod tests {
         for &density in &[0u64, 1, 5, 20, 40, 60, 80, 95, 99, 100] {
             for _ in 0..20 {
                 let (words, open, bools) = build_case(density, &mut rng);
-                assert_eq!(scratch.resolve(&words, open), reference_resolve(&bools), "density {density}");
+                assert_eq!(
+                    scratch.resolve(&words, open),
+                    reference_resolve(&bools),
+                    "density {density}"
+                );
             }
         }
     }
@@ -882,14 +932,24 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(scratch.resolve(&words, open), reference_resolve(&bools), "pattern {p}");
+            assert_eq!(
+                scratch.resolve(&words, open),
+                reference_resolve(&bools),
+                "pattern {p}"
+            );
         }
     }
 
     #[test]
     fn boundary_has_expected_size() {
         assert_eq!(BOUNDARY.len(), 1352);
-        assert_eq!(BOUNDARY.iter().filter(|&&c| edge_mask(c as usize) != 0).count(), 1352);
+        assert_eq!(
+            BOUNDARY
+                .iter()
+                .filter(|&&c| edge_mask(c as usize) != 0)
+                .count(),
+            1352
+        );
     }
 
     #[test]
@@ -923,11 +983,8 @@ mod tests {
             assert!(fcr_engine_active_workers(engine) >= 1);
             assert!(fcr_engine_native_bytes(engine) > 0);
             for b in 0..batches {
-                let single = fcr_engine_visibility_one(
-                    engine,
-                    input[b * OPAQUE_WORDS..].as_ptr(),
-                    open[b],
-                );
+                let single =
+                    fcr_engine_visibility_one(engine, input[b * OPAQUE_WORDS..].as_ptr(), open[b]);
                 assert_eq!(single, expected[b], "single {b} profile {profile}");
             }
             fcr_engine_destroy(engine);
@@ -937,7 +994,16 @@ mod tests {
     #[test]
     fn ffi_rejects_bad_input() {
         let engine = fcr_engine_create(2, 0);
-        assert_eq!(fcr_engine_visibility_batch(engine, std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), 1), 0);
+        assert_eq!(
+            fcr_engine_visibility_batch(
+                engine,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                1
+            ),
+            0
+        );
         let input = [0u64; OPAQUE_WORDS];
         let open = [CELLS as u32 + 1];
         let mut out = [0u64; 1];
@@ -952,34 +1018,120 @@ mod tests {
         assert!(message.contains("invalid open cell count"), "{message}");
         fcr_engine_destroy(engine);
         fcr_engine_destroy(std::ptr::null_mut());
-        assert_eq!(fcr_engine_visibility_one(std::ptr::null_mut(), input.as_ptr(), 4096), 0);
+        assert_eq!(
+            fcr_engine_visibility_one(std::ptr::null_mut(), input.as_ptr(), 4096),
+            0
+        );
     }
 
     #[test]
     fn frustum_aabb_test_matches_identity_frustum() {
         let identity: [f32; 16] = [
-            1.0, 0.0, 0.0, 0.0,
-            0.0, 1.0, 0.0, 0.0,
-            0.0, 0.0, 1.0, 0.0,
-            0.0, 0.0, 0.0, 1.0,
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         ];
-        let inside = fcr_frustum_test_aabb(std::ptr::null_mut(), identity.as_ptr(), -0.5, -0.5, -0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0);
+        let inside = fcr_frustum_test_aabb(
+            std::ptr::null_mut(),
+            identity.as_ptr(),
+            -0.5,
+            -0.5,
+            -0.5,
+            0.5,
+            0.5,
+            0.5,
+            0.0,
+            0.0,
+            0.0,
+        );
         assert_eq!(inside, -2);
-        let crossing = fcr_frustum_test_aabb(std::ptr::null_mut(), identity.as_ptr(), 0.5, -0.5, -0.5, 1.5, 0.5, 0.5, 0.0, 0.0, 0.0);
+        let crossing = fcr_frustum_test_aabb(
+            std::ptr::null_mut(),
+            identity.as_ptr(),
+            0.5,
+            -0.5,
+            -0.5,
+            1.5,
+            0.5,
+            0.5,
+            0.0,
+            0.0,
+            0.0,
+        );
         assert_eq!(crossing, -1);
-        let outside = fcr_frustum_test_aabb(std::ptr::null_mut(), identity.as_ptr(), 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 0.0, 0.0, 0.0);
+        let outside = fcr_frustum_test_aabb(
+            std::ptr::null_mut(),
+            identity.as_ptr(),
+            2.0,
+            2.0,
+            2.0,
+            3.0,
+            3.0,
+            3.0,
+            0.0,
+            0.0,
+            0.0,
+        );
         assert_eq!(outside, 0);
-        let offset = fcr_frustum_test_aabb(std::ptr::null_mut(), identity.as_ptr(), 9.5, -0.5, -0.5, 10.5, 0.5, 0.5, 10.0, 0.0, 0.0);
+        let offset = fcr_frustum_test_aabb(
+            std::ptr::null_mut(),
+            identity.as_ptr(),
+            9.5,
+            -0.5,
+            -0.5,
+            10.5,
+            0.5,
+            0.5,
+            10.0,
+            0.0,
+            0.0,
+        );
         assert_eq!(offset, -2);
-        assert_eq!(fcr_frustum_test_aabb(std::ptr::null_mut(), std::ptr::null(), 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0), -3);
-        assert_eq!(fcr_frustum_test_aabb(std::ptr::null_mut(), identity.as_ptr(), 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0), -3);
+        assert_eq!(
+            fcr_frustum_test_aabb(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                1.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0
+            ),
+            -3
+        );
+        assert_eq!(
+            fcr_frustum_test_aabb(
+                std::ptr::null_mut(),
+                identity.as_ptr(),
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0
+            ),
+            -3
+        );
     }
 
     #[test]
     fn task_distance_batch_matches_formula() {
         let origins: [i32; 9] = [0, 0, 0, 16, 32, -16, -5, 100, 7];
         let mut out = [0.0f64; 3];
-        let processed = fcr_tasks_distances(std::ptr::null_mut(), origins.as_ptr(), 3, 1.5, 2.5, 3.5, out.as_mut_ptr());
+        let processed = fcr_tasks_distances(
+            std::ptr::null_mut(),
+            origins.as_ptr(),
+            3,
+            1.5,
+            2.5,
+            3.5,
+            out.as_mut_ptr(),
+        );
         assert_eq!(processed, 3);
         let sq = |value: f64| value * value;
         let expected = [
@@ -988,11 +1140,49 @@ mod tests {
             sq(-4.5 - 1.5) + sq(100.5 - 2.5) + sq(7.5 - 3.5),
         ];
         for i in 0..3 {
-            assert!((out[i] - expected[i]).abs() < 1e-9, "index {i}: {} vs {}", out[i], expected[i]);
+            assert!(
+                (out[i] - expected[i]).abs() < 1e-9,
+                "index {i}: {} vs {}",
+                out[i],
+                expected[i]
+            );
         }
-        assert_eq!(fcr_tasks_distances(std::ptr::null_mut(), std::ptr::null(), 1, 0.0, 0.0, 0.0, out.as_mut_ptr()), 0);
-        assert_eq!(fcr_tasks_distances(std::ptr::null_mut(), origins.as_ptr(), 0, 0.0, 0.0, 0.0, out.as_mut_ptr()), 0);
-        assert_eq!(fcr_tasks_distances(std::ptr::null_mut(), origins.as_ptr(), 1, f64::NAN, 0.0, 0.0, out.as_mut_ptr()), 0);
+        assert_eq!(
+            fcr_tasks_distances(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                1,
+                0.0,
+                0.0,
+                0.0,
+                out.as_mut_ptr()
+            ),
+            0
+        );
+        assert_eq!(
+            fcr_tasks_distances(
+                std::ptr::null_mut(),
+                origins.as_ptr(),
+                0,
+                0.0,
+                0.0,
+                0.0,
+                out.as_mut_ptr()
+            ),
+            0
+        );
+        assert_eq!(
+            fcr_tasks_distances(
+                std::ptr::null_mut(),
+                origins.as_ptr(),
+                1,
+                f64::NAN,
+                0.0,
+                0.0,
+                out.as_mut_ptr()
+            ),
+            0
+        );
     }
 
     #[test]
@@ -1002,8 +1192,18 @@ mod tests {
         let input = vec![0u64; batches * OPAQUE_WORDS];
         let open = vec![CELLS as u32; batches];
         let mut out = vec![0u64; batches];
-        fcr_engine_visibility_batch(engine, input.as_ptr(), open.as_ptr(), out.as_mut_ptr(), batches as u32);
-        assert_eq!(fcr_engine_active_workers(engine), 1, "max efficiency profile uses the caller only");
+        fcr_engine_visibility_batch(
+            engine,
+            input.as_ptr(),
+            open.as_ptr(),
+            out.as_mut_ptr(),
+            batches as u32,
+        );
+        assert_eq!(
+            fcr_engine_active_workers(engine),
+            1,
+            "max efficiency profile uses the caller only"
+        );
         assert!(out.iter().all(|&m| m == ALL_PAIRS));
         fcr_engine_set_profile(engine, 1);
         assert_eq!(fcr_engine_profile(engine), 1);

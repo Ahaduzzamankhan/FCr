@@ -22,7 +22,17 @@ impl DensityVolume {
         min_block_y: i32,
         min_block_z: i32,
     ) -> Self {
-        Self::with_step(size_x, size_y, size_z, min_block_x, min_block_y, min_block_z, 1, 1, 1)
+        Self::with_step(
+            size_x,
+            size_y,
+            size_z,
+            min_block_x,
+            min_block_y,
+            min_block_z,
+            1,
+            1,
+            1,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -326,7 +336,8 @@ fn end_island_height(x: i32, z: i32, seed: i64) -> f32 {
             let ox = chunk_x + dx;
             let oz = chunk_z + dz;
             if ox * ox + oz * oz <= 4096 {
-                let mut h = (ox as i64).wrapping_mul(341873128712)
+                let mut h = (ox as i64)
+                    .wrapping_mul(341873128712)
                     .wrapping_add((oz as i64).wrapping_mul(132897987541))
                     .wrapping_add(seed);
                 h ^= h >> 30;
@@ -336,7 +347,8 @@ fn end_island_height(x: i32, z: i32, seed: i64) -> f32 {
                     let island_scale = ((h >> 16) as u64 % 14 + 9) as f64;
                     let gx = (sub_x - dx * 2) as f64;
                     let gz = (sub_z - dz * 2) as f64;
-                    let candidate = (100.0 - (gx * gx + gz * gz).sqrt() * island_scale).clamp(-100.0, 80.0);
+                    let candidate =
+                        (100.0 - (gx * gx + gz * gz).sqrt() * island_scale).clamp(-100.0, 80.0);
                     if candidate > dist {
                         dist = candidate;
                     }
@@ -423,11 +435,9 @@ impl DensityProgram {
                                 let sx = bx + pool[*shift_x].data[idx] as f64;
                                 let sy = by + pool[*shift_y].data[idx] as f64;
                                 let sz = bz + pool[*shift_z].data[idx] as f64;
-                                pool[i].data[idx] = noise.get(
-                                    sx * *xz_scale,
-                                    sy * *y_scale,
-                                    sz * *xz_scale,
-                                ) * *amplitude;
+                                pool[i].data[idx] =
+                                    noise.get(sx * *xz_scale, sy * *y_scale, sz * *xz_scale)
+                                        * *amplitude;
                                 idx += 1;
                             }
                         }
@@ -539,19 +549,31 @@ impl DensityProgram {
                     for ix in 0..volume.size_x {
                         let fx = (ix as f32 / cw).floor() * cw;
                         let nx = (fx + cw).min((volume.size_x - 1) as f32);
-                        let tx = if nx > fx { (ix as f32 - fx) / (nx - fx) } else { 0.0 };
+                        let tx = if nx > fx {
+                            (ix as f32 - fx) / (nx - fx)
+                        } else {
+                            0.0
+                        };
                         let x0 = fx as usize;
                         let x1 = nx as usize;
                         for iz in 0..volume.size_z {
                             let fz = (iz as f32 / cw).floor() * cw;
                             let nz = (fz + cw).min((volume.size_z - 1) as f32);
-                            let tz = if nz > fz { (iz as f32 - fz) / (nz - fz) } else { 0.0 };
+                            let tz = if nz > fz {
+                                (iz as f32 - fz) / (nz - fz)
+                            } else {
+                                0.0
+                            };
                             let z0 = fz as usize;
                             let z1 = nz as usize;
                             for iy in 0..volume.size_y {
                                 let fy = (iy as f32 / ch).floor() * ch;
                                 let ny = (fy + ch).min((volume.size_y - 1) as f32);
-                                let ty = if ny > fy { (iy as f32 - fy) / (ny - fy) } else { 0.0 };
+                                let ty = if ny > fy {
+                                    (iy as f32 - fy) / (ny - fy)
+                                } else {
+                                    0.0
+                                };
                                 let y0 = fy as usize;
                                 let y1 = ny as usize;
                                 let c000 = src[volume.index_unchecked(x0, y0, z0)];
@@ -651,7 +673,11 @@ impl DensityProgram {
                     for idx in 0..len {
                         let d = pool[*input].data[idx];
                         let a = pool[*alpha].data[idx].clamp(0.0, 1.0);
-                        pool[i].data[idx] = if d < 0.0 { d * (1.0 - a) } else { d + a * (1.0 - d) };
+                        pool[i].data[idx] = if d < 0.0 {
+                            d * (1.0 - a)
+                        } else {
+                            d + a * (1.0 - d)
+                        };
                     }
                 }
                 DensityNode::EndIsland { seed } => {
@@ -842,7 +868,10 @@ mod tests {
         let mut pool = Vec::new();
         program.eval_volume(&vol, 2, &mut pool);
         let expected_slice = pool[0].data[2];
-        assert!(pool[1].data.iter().all(|v| (*v - expected_slice).abs() < 1e-5));
+        assert!(pool[1]
+            .data
+            .iter()
+            .all(|v| (*v - expected_slice).abs() < 1e-5));
         assert!(pool[2].data.iter().all(|v| (*v - 1.0).abs() < 1e-5));
     }
 }

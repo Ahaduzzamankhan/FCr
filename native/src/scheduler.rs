@@ -1,4 +1,3 @@
-
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
@@ -258,7 +257,11 @@ impl Scheduler {
         if target_frame_ms.is_finite() && target_frame_ms >= 2.0 {
             self.target_frame_ms = target_frame_ms;
         }
-        let alpha = if frame_ms > self.ewma_frame_ms { 0.35 } else { 0.12 };
+        let alpha = if frame_ms > self.ewma_frame_ms {
+            0.35
+        } else {
+            0.12
+        };
         self.ewma_frame_ms += alpha * (frame_ms - self.ewma_frame_ms);
 
         let ratio = self.ewma_frame_ms / self.target_frame_ms;
@@ -286,7 +289,12 @@ impl Scheduler {
             .min(self.max_upload_budget_bytes);
     }
 
-    pub fn set_profile_pacing(&mut self, profile: u32, max_batch: u32, max_upload_budget_bytes: usize) {
+    pub fn set_profile_pacing(
+        &mut self,
+        profile: u32,
+        max_batch: u32,
+        max_upload_budget_bytes: usize,
+    ) {
         let safe_upload = crate::gpu::upload_budget_bytes(profile, max_upload_budget_bytes);
         self.set_pacing_limits(max_batch, safe_upload);
     }
@@ -305,7 +313,8 @@ impl Scheduler {
         self.initial.clear();
         self.recompile.clear();
         self.rekey_scratch.clear();
-        self.rekey_scratch.extend(self.queued.iter().map(|(&id, &p)| (id, p)));
+        self.rekey_scratch
+            .extend(self.queued.iter().map(|(&id, &p)| (id, p)));
         for i in 0..self.rekey_scratch.len() {
             let (id, pending) = self.rekey_scratch[i];
             let score = self.score(pending.x, pending.y, pending.z);
@@ -372,7 +381,12 @@ impl Scheduler {
         Some((chosen.id, chosen.recompile))
     }
 
-    pub fn poll_batch(&mut self, out_ids: &mut [u64], out_recompile: &mut [u32], respect_budget: bool) -> usize {
+    pub fn poll_batch(
+        &mut self,
+        out_ids: &mut [u64],
+        out_recompile: &mut [u32],
+        respect_budget: bool,
+    ) -> usize {
         let cap = out_ids.len().min(out_recompile.len());
         let limit = if respect_budget {
             cap.min(self.current_batch as usize)

@@ -1,35 +1,10 @@
-
 use std::collections::HashMap;
 
 pub const STAGE_COUNT: usize = 11;
 
-const URGENCY: [f64; STAGE_COUNT] = [
-    1.0,
-    2.0,
-    3.0,
-    2.5,
-    3.5,
-    8.0,
-    6.0,
-    7.0,
-    9.0,
-    9.5,
-    4.0,
-];
+const URGENCY: [f64; STAGE_COUNT] = [1.0, 2.0, 3.0, 2.5, 3.5, 8.0, 6.0, 7.0, 9.0, 9.5, 4.0];
 
-const COST_CLASS: [u8; STAGE_COUNT] = [
-    0,
-    1,
-    2,
-    1,
-    0,
-    2,
-    2,
-    1,
-    1,
-    0,
-    0,
-];
+const COST_CLASS: [u8; STAGE_COUNT] = [0, 1, 2, 1, 0, 2, 2, 1, 1, 0, 0];
 
 const MAX_ENTRIES: usize = 8192;
 const DEFAULT_MAX_IN_FLIGHT: u32 = 32;
@@ -137,20 +112,19 @@ impl FacpScheduler {
 
     pub fn recommend_cap(available_cpus: usize, profile: u32, frame_ms: f64) -> u32 {
         let workers = crate::cpu::recommended_workers(available_cpus, profile) as u64;
-        let mut cap = (workers * 8).clamp(4, 256) as u32;
+        let max_server_safe = (available_cpus.saturating_sub(2)).max(1) as u64;
+        let mut cap = workers.min(max_server_safe).clamp(1, 8) as u32;
         let ratio = if frame_ms.is_finite() && frame_ms > 0.0 {
             frame_ms / TARGET_FRAME_MS
         } else {
             0.5
         };
         if ratio >= 1.15 {
-            cap = (cap / 4).max(1);
-        } else if ratio >= 0.85 {
             cap = (cap / 2).max(1);
-        } else if ratio >= 0.65 {
-            cap = (cap * 3 / 4).max(1);
+        } else if ratio >= 0.85 {
+            cap = cap.saturating_sub(1).max(1);
         }
-        cap.clamp(1, 256)
+        cap.clamp(1, 8)
     }
 
     fn score(&self, pending: &Pending) -> f64 {
@@ -177,7 +151,12 @@ impl FacpScheduler {
         score
     }
 
-    pub fn submit(&mut self, packed_positions: &[i64], stages: &[i32], ticket_levels: &[i32]) -> u32 {
+    pub fn submit(
+        &mut self,
+        packed_positions: &[i64],
+        stages: &[i32],
+        ticket_levels: &[i32],
+    ) -> u32 {
         let n = packed_positions
             .len()
             .min(stages.len())
@@ -218,7 +197,12 @@ impl FacpScheduler {
         accepted
     }
 
-    pub fn poll(&mut self, max_count: u32, out_positions: &mut [i64], out_stages: &mut [i32]) -> u32 {
+    pub fn poll(
+        &mut self,
+        max_count: u32,
+        out_positions: &mut [i64],
+        out_stages: &mut [i32],
+    ) -> u32 {
         let allowed = (max_count.min(self.allowed_in_flight())) as usize;
         if allowed == 0 || out_positions.is_empty() || out_stages.is_empty() {
             return 0;
@@ -280,7 +264,11 @@ mod tests {
         let pos = [packed(1, 2)];
         assert_eq!(s.submit(&pos, &[5], &[0]), 1);
         assert_eq!(s.submit(&pos, &[5], &[0]), 0);
-        assert_eq!(s.submit(&pos, &[6], &[0]), 1, "different stage is a different intent");
+        assert_eq!(
+            s.submit(&pos, &[6], &[0]),
+            1,
+            "different stage is a different intent"
+        );
         assert_eq!(s.stats().deduped, 1);
     }
 
@@ -319,7 +307,11 @@ mod tests {
         }
         let mut out_pos = [0i64; 32];
         let mut out_stage = [0i32; 32];
-        assert_eq!(s.poll(32, &mut out_pos, &mut out_stage), 20, "cheap frames: full budget");
+        assert_eq!(
+            s.poll(32, &mut out_pos, &mut out_stage),
+            20,
+            "cheap frames: full budget"
+        );
         for i in 0..20 {
             s.submit(&[packed(i, 1)], &[5], &[0]);
         }
@@ -327,16 +319,19 @@ mod tests {
             s.report_frame(48.0);
         }
         let allowed = s.poll(32, &mut out_pos, &mut out_stage);
-        assert!(allowed <= 8, "pressured frames: budget quartered, got {allowed}");
+        assert!(
+            allowed <= 8,
+            "pressured frames: budget quartered, got {allowed}"
+        );
     }
 
     #[test]
     fn recommend_cap_scales_and_clamps() {
-        assert_eq!(FacpScheduler::recommend_cap(4, 0, 8.0), 24);
-        assert_eq!(FacpScheduler::recommend_cap(4, 1, 8.0), 32);
-        assert_eq!(FacpScheduler::recommend_cap(64, 1, 8.0), 256);
-        assert_eq!(FacpScheduler::recommend_cap(4, 1, 48.0), 8);
-        assert_eq!(FacpScheduler::recommend_cap(1, 2, 8.0), 8);
+        assert_eq!(FacpScheduler::recommend_cap(4, 0, 8.0), 2);
+        assert_eq!(FacpScheduler::recommend_cap(4, 1, 8.0), 2);
+        assert_eq!(FacpScheduler::recommend_cap(64, 1, 8.0), 8);
+        assert_eq!(FacpScheduler::recommend_cap(4, 1, 48.0), 1);
+        assert_eq!(FacpScheduler::recommend_cap(1, 2, 8.0), 1);
     }
 
     #[test]

@@ -344,60 +344,71 @@ pub fn build_terrain_chunk(
         return false;
     }
 
-    let vol = DensityVolume::new(16, height, 16, chunk_min_x, min_y, chunk_min_z);
-    let mut pool: Vec<DensityBuffer> = Vec::new();
-    program.eval_volume(&vol, final_density_root, &mut pool);
-    let density = &pool[final_density_root].data;
+    thread_local! {
+        static SCRATCH: std::cell::RefCell<(Vec<DensityBuffer>, Vec<[u32; SECTION_BLOCKS]>)> =
+            const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+    }
 
-    let mut sections = vec![[CELL_AIR; SECTION_BLOCKS]; sections_count];
-    for ix in 0..16usize {
-        let bx = chunk_min_x + ix as i32;
-        for iz in 0..16usize {
-            let bz = chunk_min_z + iz as i32;
-            let mut solid_depth = 0i32;
-            for iy in (0..height).rev() {
-                let by = min_y + iy as i32;
-                let d = density[vol.index_unchecked(ix, iy, iz)];
-                let cell = aquifer.compute_substance_disabled(by, d);
-                let final_id = if cell == CELL_SOLID {
-                    solid_depth += 1;
-                    let ctx = SurfaceContext {
-                        block_x: bx,
-                        block_y: by,
-                        block_z: bz,
-                        solid_above_depth: solid_depth,
-                        solid_below_depth: iy as i32,
-                        fluid_height: aquifer.sea_level,
-                        biome_id: 0,
-                        gradient_x: 0,
-                        gradient_z: 0,
+    let vol = DensityVolume::new(16, height, 16, chunk_min_x, min_y, chunk_min_z);
+    SCRATCH.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let (ref mut pool, ref mut sections) = *guard;
+        program.eval_volume(&vol, final_density_root, pool);
+        let density = &pool[final_density_root].data;
+
+        if sections.len() < sections_count {
+            sections.resize(sections_count, [CELL_AIR; SECTION_BLOCKS]);
+        }
+        let sec_slice = &mut sections[..sections_count];
+        for ix in 0..16usize {
+            let bx = chunk_min_x + ix as i32;
+            for iz in 0..16usize {
+                let bz = chunk_min_z + iz as i32;
+                let mut solid_depth = 0i32;
+                for iy in (0..height).rev() {
+                    let by = min_y + iy as i32;
+                    let d = density[vol.index_unchecked(ix, iy, iz)];
+                    let cell_val = aquifer.compute_substance_disabled(by, d);
+                    let final_id = if cell_val == CELL_SOLID {
+                        solid_depth += 1;
+                        let ctx = SurfaceContext {
+                            block_x: bx,
+                            block_y: by,
+                            block_z: bz,
+                            solid_above_depth: solid_depth,
+                            solid_below_depth: iy as i32,
+                            fluid_height: aquifer.sea_level,
+                            biome_id: 0,
+                            gradient_x: 0,
+                            gradient_z: 0,
+                        };
+                        surface.evaluate(&ctx).unwrap_or(default_block_id)
+                    } else {
+                        solid_depth = 0;
+                        cell_val
                     };
-                    surface.evaluate(&ctx).unwrap_or(default_block_id)
-                } else {
-                    solid_depth = 0;
-                    cell
-                };
-                sections[iy >> 4][block_index(ix, iy & 15, iz)] = final_id;
+                    sec_slice[iy >> 4][block_index(ix, iy & 15, iz)] = final_id;
+                }
             }
         }
-    }
 
-    for (s, sec) in sections.iter().enumerate() {
-        let dst = &mut out_blocks[s * SECTION_BLOCKS..(s + 1) * SECTION_BLOCKS];
-        dst.copy_from_slice(sec);
-        let packed = pack_section(sec, flags_table, 15);
-        let cb = s * 4;
-        out_counters[cb] = packed.non_empty_count;
-        out_counters[cb + 1] = packed.fluid_count;
-        out_counters[cb + 2] = packed.ticking_block_count;
-        out_counters[cb + 3] = packed.ticking_fluid_count;
-    }
+        for (s, sec) in sec_slice.iter().enumerate() {
+            let dst = &mut out_blocks[s * SECTION_BLOCKS..(s + 1) * SECTION_BLOCKS];
+            dst.copy_from_slice(sec);
+            let packed = pack_section(sec, flags_table, 15);
+            let cb = s * 4;
+            out_counters[cb] = packed.non_empty_count;
+            out_counters[cb + 1] = packed.fluid_count;
+            out_counters[cb + 2] = packed.ticking_block_count;
+            out_counters[cb + 3] = packed.ticking_fluid_count;
+        }
 
-    let hm: HeightmapSet = HeightmapSet::compute_from_sections(&sections, min_y, flags_table);
-    out_heightmaps[0..256].copy_from_slice(&hm.world_surface);
-    out_heightmaps[256..512].copy_from_slice(&hm.ocean_floor);
-    out_heightmaps[512..768].copy_from_slice(&hm.motion_blocking);
-    out_heightmaps[768..1024].copy_from_slice(&hm.motion_blocking_no_leaves);
+        let hm: HeightmapSet = HeightmapSet::compute_from_sections(sec_slice, min_y, flags_table);
+        out_heightmaps[0..256].copy_from_slice(&hm.world_surface);
+        out_heightmaps[256..512].copy_from_slice(&hm.ocean_floor);
+        out_heightmaps[512..768].copy_from_slice(&hm.motion_blocking);
+        out_heightmaps[768..1024].copy_from_slice(&hm.motion_blocking_no_leaves);
+    });
     true
 }
 
@@ -412,28 +423,39 @@ mod tests {
         const GRASS: u32 = 2;
         const WATER: u32 = 3;
 
-        let raw_nodes: [f32; NODE_STRIDE_F32] = [
-            OP_Y_GRADIENT as f32,
-            0.0,
-            15.0,
-            1.0,
-            -1.0,
-            0.0,
-            0.0,
-            0.0,
-        ];
+        let raw_nodes: [f32; NODE_STRIDE_F32] =
+            [OP_Y_GRADIENT as f32, 0.0, 15.0, 1.0, -1.0, 0.0, 0.0, 0.0];
         let program = decode_density_program_full(Vec::new(), &raw_nodes, 1).unwrap();
         let raw_ops: [i32; SURFACE_OP_STRIDE_I32 * 3] = [
-            SOP_JUMP_IF_DEPTH_ABOVE, 1, 2,
-            SOP_BLOCK, GRASS as i32, 0,
-            SOP_BLOCK, STONE as i32, 0,
+            SOP_JUMP_IF_DEPTH_ABOVE,
+            1,
+            2,
+            SOP_BLOCK,
+            GRASS as i32,
+            0,
+            SOP_BLOCK,
+            STONE as i32,
+            0,
         ];
         let surface = decode_surface_program(&raw_ops, 3).unwrap();
         let flags = vec![
-            BlockFlags { is_air: true, ..BlockFlags::default() },
-            BlockFlags { blocks_motion: true, ..BlockFlags::default() },
-            BlockFlags { blocks_motion: true, ..BlockFlags::default() },
-            BlockFlags { is_fluid: true, is_ticking_fluid: true, ..BlockFlags::default() },
+            BlockFlags {
+                is_air: true,
+                ..BlockFlags::default()
+            },
+            BlockFlags {
+                blocks_motion: true,
+                ..BlockFlags::default()
+            },
+            BlockFlags {
+                blocks_motion: true,
+                ..BlockFlags::default()
+            },
+            BlockFlags {
+                is_fluid: true,
+                is_ticking_fluid: true,
+                ..BlockFlags::default()
+            },
         ];
         let aq = AquiferConfig {
             sea_level: 4,

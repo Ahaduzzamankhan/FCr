@@ -1,4 +1,3 @@
-
 #[derive(Clone, Copy)]
 pub struct Camera {
     pub matrix: [f32; 16],
@@ -37,7 +36,8 @@ impl Default for FrameState {
 impl FrameState {
     pub fn begin(&mut self, matrix: [f32; 16], x: f64, y: f64, z: f64) {
         self.frame_index = self.frame_index.wrapping_add(1);
-        let finite = matrix.iter().all(|v| v.is_finite()) && x.is_finite() && y.is_finite() && z.is_finite();
+        let finite =
+            matrix.iter().all(|v| v.is_finite()) && x.is_finite() && y.is_finite() && z.is_finite();
         self.camera = Camera {
             matrix,
             x,

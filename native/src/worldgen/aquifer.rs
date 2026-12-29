@@ -391,7 +391,15 @@ impl NoiseBasedAquifer {
         let mut cached_barrier = None;
         let s2 = self.get_or_compute_status(i2, block_x, block_y, block_z, sample_noise);
         let b12 = sim12
-            * self.calculate_pressure(block_x, block_y, block_z, &mut cached_barrier, s1, s2, sample_barrier);
+            * self.calculate_pressure(
+                block_x,
+                block_y,
+                block_z,
+                &mut cached_barrier,
+                s1,
+                s2,
+                sample_barrier,
+            );
         if density + b12 > 0.0 {
             self.should_schedule_fluid_update = false;
             return CELL_SOLID;
@@ -402,7 +410,15 @@ impl NoiseBasedAquifer {
         if sim13 > 0.0 {
             let b13 = sim12
                 * sim13
-                * self.calculate_pressure(block_x, block_y, block_z, &mut cached_barrier, s1, s3, sample_barrier);
+                * self.calculate_pressure(
+                    block_x,
+                    block_y,
+                    block_z,
+                    &mut cached_barrier,
+                    s1,
+                    s3,
+                    sample_barrier,
+                );
             if density + b13 > 0.0 {
                 self.should_schedule_fluid_update = false;
                 return CELL_SOLID;
@@ -413,7 +429,15 @@ impl NoiseBasedAquifer {
         if sim23 > 0.0 {
             let b23 = sim12
                 * sim23
-                * self.calculate_pressure(block_x, block_y, block_z, &mut cached_barrier, s2, s3, sample_barrier);
+                * self.calculate_pressure(
+                    block_x,
+                    block_y,
+                    block_z,
+                    &mut cached_barrier,
+                    s2,
+                    s3,
+                    sample_barrier,
+                );
             if density + b23 > 0.0 {
                 self.should_schedule_fluid_update = false;
                 return CELL_SOLID;
@@ -546,9 +570,23 @@ mod tests {
         };
         let rng = XoroshiroPositionalRandomFactory::new(12345, 67890);
         let mut aq = NoiseBasedAquifer::new(cfg, rng, 0, -64, 0, 15, 319, 15, 64);
-        let solid = aq.compute_substance(4, 20, 4, 0.5, &mut |_, _, _| (0.0, 0.0, 0.0, 0.0), &mut |_, _, _| 0.0);
+        let solid = aq.compute_substance(
+            4,
+            20,
+            4,
+            0.5,
+            &mut |_, _, _| (0.0, 0.0, 0.0, 0.0),
+            &mut |_, _, _| 0.0,
+        );
         assert_eq!(solid, CELL_SOLID);
-        let sky = aq.compute_substance(4, 200, 4, -1.0, &mut |_, _, _| (0.0, 0.0, 0.0, 0.0), &mut |_, _, _| 0.0);
+        let sky = aq.compute_substance(
+            4,
+            200,
+            4,
+            -1.0,
+            &mut |_, _, _| (0.0, 0.0, 0.0, 0.0),
+            &mut |_, _, _| 0.0,
+        );
         assert_eq!(sky, CELL_AIR);
         assert!(!aq.should_schedule_fluid_update);
     }

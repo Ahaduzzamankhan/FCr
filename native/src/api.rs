@@ -1,6 +1,5 @@
-
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use crate::Engine;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 #[inline]
 fn engine(ptr: *mut Engine) -> Option<&'static Engine> {
@@ -9,15 +8,26 @@ fn engine(ptr: *mut Engine) -> Option<&'static Engine> {
 
 #[no_mangle]
 pub extern "C" fn fcr_sched_configure(engine_ptr: *mut Engine, quota: u32, rekey_distance: f64) {
-    let Some(engine) = engine(engine_ptr) else { return; };
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
     if let Ok(mut scheduler) = engine.scheduler.lock() {
         *scheduler = crate::scheduler::Scheduler::new(quota, rekey_distance);
     }
 }
 
 #[no_mangle]
-pub extern "C" fn fcr_sched_add(engine_ptr: *mut Engine, task_id: u64, x: i32, y: i32, z: i32, recompile: u32) -> i32 {
-    let Some(engine) = engine(engine_ptr) else { return 0; };
+pub extern "C" fn fcr_sched_add(
+    engine_ptr: *mut Engine,
+    task_id: u64,
+    x: i32,
+    y: i32,
+    z: i32,
+    recompile: u32,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
     match engine.scheduler.lock() {
         Ok(mut scheduler) => scheduler.add(task_id, x, y, z, recompile != 0) as i32,
         Err(_) => 0,
@@ -26,22 +36,38 @@ pub extern "C" fn fcr_sched_add(engine_ptr: *mut Engine, task_id: u64, x: i32, y
 
 #[no_mangle]
 pub extern "C" fn fcr_sched_remove(engine_ptr: *mut Engine, task_id: u64) -> i32 {
-    let Some(engine) = engine(engine_ptr) else { return 0; };
-    engine.scheduler.lock().map(|mut s| s.remove(task_id) as i32).unwrap_or(0)
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    engine
+        .scheduler
+        .lock()
+        .map(|mut s| s.remove(task_id) as i32)
+        .unwrap_or(0)
 }
 
 #[no_mangle]
 pub extern "C" fn fcr_sched_set_camera(engine_ptr: *mut Engine, x: f64, y: f64, z: f64) {
-    let Some(engine) = engine(engine_ptr) else { return; };
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
     if let Ok(mut scheduler) = engine.scheduler.lock() {
         scheduler.set_camera(x, y, z);
     }
 }
 
 #[no_mangle]
-pub extern "C" fn fcr_sched_poll(engine_ptr: *mut Engine, out_id: *mut u64, out_recompile: *mut u32) -> i32 {
-    let Some(engine) = engine(engine_ptr) else { return 0; };
-    if out_id.is_null() { return 0; }
+pub extern "C" fn fcr_sched_poll(
+    engine_ptr: *mut Engine,
+    out_id: *mut u64,
+    out_recompile: *mut u32,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if out_id.is_null() {
+        return 0;
+    }
     let result = match engine.scheduler.lock() {
         Ok(mut s) => s.poll(),
         Err(_) => None,
@@ -49,43 +75,83 @@ pub extern "C" fn fcr_sched_poll(engine_ptr: *mut Engine, out_id: *mut u64, out_
     if let Some((id, recompile)) = result {
         unsafe {
             *out_id = id;
-            if !out_recompile.is_null() { *out_recompile = recompile as u32; }
+            if !out_recompile.is_null() {
+                *out_recompile = recompile as u32;
+            }
         }
         1
-    } else { 0 }
+    } else {
+        0
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn fcr_sched_size(engine_ptr: *mut Engine) -> u32 {
-    engine(engine_ptr).map(|e| e.scheduler.lock().map(|s| s.size() as u32).unwrap_or(0)).unwrap_or(0)
+    engine(engine_ptr)
+        .map(|e| e.scheduler.lock().map(|s| s.size() as u32).unwrap_or(0))
+        .unwrap_or(0)
 }
 
 #[no_mangle]
 pub extern "C" fn fcr_sched_clear(engine_ptr: *mut Engine) -> u32 {
-    engine(engine_ptr).map(|e| e.scheduler.lock().map(|mut s| s.clear().len() as u32).unwrap_or(0)).unwrap_or(0)
+    engine(engine_ptr)
+        .map(|e| {
+            e.scheduler
+                .lock()
+                .map(|mut s| s.clear().len() as u32)
+                .unwrap_or(0)
+        })
+        .unwrap_or(0)
 }
 
 #[no_mangle]
-pub extern "C" fn fcr_sched_set_camera_motion(engine_ptr: *mut Engine, x: f64, y: f64, z: f64,
-    look_x: f64, look_y: f64, look_z: f64, vel_x: f64, vel_y: f64, vel_z: f64) {
-    let Some(engine) = engine(engine_ptr) else { return; };
+pub extern "C" fn fcr_sched_set_camera_motion(
+    engine_ptr: *mut Engine,
+    x: f64,
+    y: f64,
+    z: f64,
+    look_x: f64,
+    look_y: f64,
+    look_z: f64,
+    vel_x: f64,
+    vel_y: f64,
+    vel_z: f64,
+) {
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
     if let Ok(mut scheduler) = engine.scheduler.lock() {
         scheduler.set_camera_motion(x, y, z, look_x, look_y, look_z, vel_x, vel_y, vel_z);
     }
 }
 
 #[no_mangle]
-pub extern "C" fn fcr_sched_report_frame_time(engine_ptr: *mut Engine, frame_ms: f64, target_frame_ms: f64) -> u32 {
-    let Some(engine) = engine(engine_ptr) else { return 1; };
+pub extern "C" fn fcr_sched_report_frame_time(
+    engine_ptr: *mut Engine,
+    frame_ms: f64,
+    target_frame_ms: f64,
+) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 1;
+    };
     match engine.scheduler.lock() {
-        Ok(mut s) => { s.report_frame_time_ms(frame_ms, target_frame_ms); s.recommended_batch() }
+        Ok(mut s) => {
+            s.report_frame_time_ms(frame_ms, target_frame_ms);
+            s.recommended_batch()
+        }
         Err(_) => 1,
     }
 }
 
 #[no_mangle]
-pub extern "C" fn fcr_sched_set_pacing_limits(engine_ptr: *mut Engine, max_batch: u32, max_upload_budget_bytes: u32) {
-    let Some(engine) = engine(engine_ptr) else { return; };
+pub extern "C" fn fcr_sched_set_pacing_limits(
+    engine_ptr: *mut Engine,
+    max_batch: u32,
+    max_upload_budget_bytes: u32,
+) {
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
     if let Ok(mut s) = engine.scheduler.lock() {
         let profile = engine.profile.load(std::sync::atomic::Ordering::Relaxed);
         s.set_profile_pacing(profile, max_batch, max_upload_budget_bytes as usize);
@@ -93,9 +159,15 @@ pub extern "C" fn fcr_sched_set_pacing_limits(engine_ptr: *mut Engine, max_batch
 }
 
 #[no_mangle]
-pub extern "C" fn fcr_redstone_observe(engine_ptr: *mut Engine, section_key: u64,
-    now_nanos: u64, window_nanos: u64) -> i32 {
-    let Some(engine) = engine(engine_ptr) else { return -1; };
+pub extern "C" fn fcr_redstone_observe(
+    engine_ptr: *mut Engine,
+    section_key: u64,
+    now_nanos: u64,
+    window_nanos: u64,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return -1;
+    };
     match engine.redstone.lock() {
         Ok(mut table) => table.observe(section_key, now_nanos, window_nanos) as i32,
         Err(_) => -1,
@@ -104,66 +176,127 @@ pub extern "C" fn fcr_redstone_observe(engine_ptr: *mut Engine, section_key: u64
 
 #[no_mangle]
 pub extern "C" fn fcr_redstone_reset(engine_ptr: *mut Engine) {
-    let Some(engine) = engine(engine_ptr) else { return; };
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
     if let Ok(mut table) = engine.redstone.lock() {
         table.reset();
     }
 }
 
 #[no_mangle]
-pub extern "C" fn fcr_redstone_stats(engine_ptr: *mut Engine, out_seen: *mut u64,
-    out_coalesced: *mut u64, out_entries: *mut u32) -> i32 {
-    let Some(engine) = engine(engine_ptr) else { return 0; };
-    let Ok(table) = engine.redstone.lock() else { return 0; };
+pub extern "C" fn fcr_redstone_stats(
+    engine_ptr: *mut Engine,
+    out_seen: *mut u64,
+    out_coalesced: *mut u64,
+    out_entries: *mut u32,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    let Ok(table) = engine.redstone.lock() else {
+        return 0;
+    };
     let stats = table.stats();
     unsafe {
-        if !out_seen.is_null() { *out_seen = stats.seen; }
-        if !out_coalesced.is_null() { *out_coalesced = stats.coalesced; }
-        if !out_entries.is_null() { *out_entries = stats.entries; }
+        if !out_seen.is_null() {
+            *out_seen = stats.seen;
+        }
+        if !out_coalesced.is_null() {
+            *out_coalesced = stats.coalesced;
+        }
+        if !out_entries.is_null() {
+            *out_entries = stats.entries;
+        }
     }
     1
 }
 
 #[no_mangle]
-pub extern "C" fn fcr_sched_poll_batch(engine_ptr: *mut Engine, out_ids: *mut u64, out_recompile: *mut u32,
-    max_count: u32, respect_budget: u32) -> u32 {
-    let Some(engine) = engine(engine_ptr) else { return 0; };
-    if out_ids.is_null() || out_recompile.is_null() || max_count == 0 { return 0; }
+pub extern "C" fn fcr_sched_poll_batch(
+    engine_ptr: *mut Engine,
+    out_ids: *mut u64,
+    out_recompile: *mut u32,
+    max_count: u32,
+    respect_budget: u32,
+) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    if out_ids.is_null() || out_recompile.is_null() || max_count == 0 {
+        return 0;
+    }
     let n = max_count as usize;
-    let Ok(mut scheduler) = engine.scheduler.lock() else { return 0; };
+    let Ok(mut scheduler) = engine.scheduler.lock() else {
+        return 0;
+    };
     let ids = unsafe { std::slice::from_raw_parts_mut(out_ids, n) };
     let rec = unsafe { std::slice::from_raw_parts_mut(out_recompile, n) };
     scheduler.poll_batch(ids, rec, respect_budget != 0) as u32
 }
 
 #[no_mangle]
-pub extern "C" fn fcr_sched_stats(engine_ptr: *mut Engine, out_queued: *mut u64, out_dedup: *mut u64,
-    out_polled: *mut u64, out_recommended_batch: *mut u32, out_upload_budget_bytes: *mut u32,
-    out_ewma_frame_ms: *mut f64) -> i32 {
-    let Some(engine) = engine(engine_ptr) else { return 0; };
-    let Ok(scheduler) = engine.scheduler.lock() else { return 0; };
+pub extern "C" fn fcr_sched_stats(
+    engine_ptr: *mut Engine,
+    out_queued: *mut u64,
+    out_dedup: *mut u64,
+    out_polled: *mut u64,
+    out_recommended_batch: *mut u32,
+    out_upload_budget_bytes: *mut u32,
+    out_ewma_frame_ms: *mut f64,
+) -> i32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    let Ok(scheduler) = engine.scheduler.lock() else {
+        return 0;
+    };
     let st = scheduler.stats();
     unsafe {
-        if !out_queued.is_null() { *out_queued = st.queued; }
-        if !out_dedup.is_null() { *out_dedup = st.deduplicated; }
-        if !out_polled.is_null() { *out_polled = st.polled; }
-        if !out_recommended_batch.is_null() { *out_recommended_batch = st.recommended_batch; }
-        if !out_upload_budget_bytes.is_null() { *out_upload_budget_bytes = st.upload_budget_bytes; }
-        if !out_ewma_frame_ms.is_null() { *out_ewma_frame_ms = st.ewma_frame_ms; }
+        if !out_queued.is_null() {
+            *out_queued = st.queued;
+        }
+        if !out_dedup.is_null() {
+            *out_dedup = st.deduplicated;
+        }
+        if !out_polled.is_null() {
+            *out_polled = st.polled;
+        }
+        if !out_recommended_batch.is_null() {
+            *out_recommended_batch = st.recommended_batch;
+        }
+        if !out_upload_budget_bytes.is_null() {
+            *out_upload_budget_bytes = st.upload_budget_bytes;
+        }
+        if !out_ewma_frame_ms.is_null() {
+            *out_ewma_frame_ms = st.ewma_frame_ms;
+        }
     }
     1
 }
 
 #[no_mangle]
 pub extern "C" fn fcr_section_should_skip(opaque_words: *const u64, non_air_blocks: u32) -> u32 {
-    if non_air_blocks == 0 { return 1; }
-    if opaque_words.is_null() { return 0; }
+    if non_air_blocks == 0 {
+        return 1;
+    }
+    if opaque_words.is_null() {
+        return 0;
+    }
     let words = unsafe { std::slice::from_raw_parts(opaque_words, crate::OPAQUE_WORDS) };
-    if words.iter().all(|&w| w == u64::MAX) { 2 } else { 0 }
+    if words.iter().all(|&w| w == u64::MAX) {
+        2
+    } else {
+        0
+    }
 }
 
 #[no_mangle]
-pub extern "C" fn fcr_sort_translucent_quads(keys: *const f32, indices: *mut u32, count: u32) -> u32 {
+pub extern "C" fn fcr_sort_translucent_quads(
+    keys: *const f32,
+    indices: *mut u32,
+    count: u32,
+) -> u32 {
     if keys.is_null() || indices.is_null() || count == 0 || count > 1_000_000 {
         return 0;
     }
@@ -178,15 +311,21 @@ pub extern "C" fn fcr_sort_translucent_quads(keys: *const f32, indices: *mut u32
                 break;
             }
         }
-        if invalid { return 0u32; }
+        if invalid {
+            return 0u32;
+        }
         fn sift_down(keys: &[f32], idx: &mut [u32], mut root: usize, end: usize) {
             loop {
                 let mut child = root * 2 + 1;
-                if child >= end { break; }
+                if child >= end {
+                    break;
+                }
                 if child + 1 < end && keys[idx[child] as usize] > keys[idx[child + 1] as usize] {
                     child += 1;
                 }
-                if keys[idx[root] as usize] <= keys[idx[child] as usize] { break; }
+                if keys[idx[root] as usize] <= keys[idx[child] as usize] {
+                    break;
+                }
                 idx.swap(root, child);
                 root = child;
             }
@@ -205,10 +344,11 @@ pub extern "C" fn fcr_sort_translucent_quads(keys: *const f32, indices: *mut u32
     }
 }
 
-
 #[no_mangle]
 pub extern "C" fn fcr_facp_configure(engine_ptr: *mut Engine, max_in_flight_cap: u32) {
-    let Some(engine) = engine(engine_ptr) else { return; };
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
     if let Ok(mut facp) = engine.facp.lock() {
         facp.configure(max_in_flight_cap);
     }
@@ -221,16 +361,25 @@ pub extern "C" fn fcr_facp_recommend_cap(cores: u32, profile: u32, frame_ms: f64
 
 #[no_mangle]
 pub extern "C" fn fcr_facp_set_player(engine_ptr: *mut Engine, x: f64, z: f64, vx: f64, vz: f64) {
-    let Some(engine) = engine(engine_ptr) else { return; };
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
     if let Ok(mut facp) = engine.facp.lock() {
         facp.set_player(x, z, vx, vz);
     }
 }
 
 #[no_mangle]
-pub extern "C" fn fcr_facp_submit(engine_ptr: *mut Engine, positions: *const i64,
-    stages: *const i32, ticket_levels: *const i32, count: u32) -> u32 {
-    let Some(engine) = engine(engine_ptr) else { return 0; };
+pub extern "C" fn fcr_facp_submit(
+    engine_ptr: *mut Engine,
+    positions: *const i64,
+    stages: *const i32,
+    ticket_levels: *const i32,
+    count: u32,
+) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
     if positions.is_null() || stages.is_null() || ticket_levels.is_null() || count == 0 {
         return 0;
     }
@@ -248,9 +397,15 @@ pub extern "C" fn fcr_facp_submit(engine_ptr: *mut Engine, positions: *const i64
 }
 
 #[no_mangle]
-pub extern "C" fn fcr_facp_poll(engine_ptr: *mut Engine, out_positions: *mut i64,
-    out_stages: *mut i32, max_count: u32) -> u32 {
-    let Some(engine) = engine(engine_ptr) else { return 0; };
+pub extern "C" fn fcr_facp_poll(
+    engine_ptr: *mut Engine,
+    out_positions: *mut i64,
+    out_stages: *mut i32,
+    max_count: u32,
+) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
     if out_positions.is_null() || out_stages.is_null() || max_count == 0 {
         return 0;
     }
@@ -268,7 +423,9 @@ pub extern "C" fn fcr_facp_poll(engine_ptr: *mut Engine, out_positions: *mut i64
 
 #[no_mangle]
 pub extern "C" fn fcr_facp_report_frame(engine_ptr: *mut Engine, frame_ms: f64) {
-    let Some(engine) = engine(engine_ptr) else { return; };
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
     if let Ok(mut facp) = engine.facp.lock() {
         facp.report_frame(frame_ms);
     }
@@ -276,7 +433,9 @@ pub extern "C" fn fcr_facp_report_frame(engine_ptr: *mut Engine, frame_ms: f64) 
 
 #[no_mangle]
 pub extern "C" fn fcr_facp_reset(engine_ptr: *mut Engine) {
-    let Some(engine) = engine(engine_ptr) else { return; };
+    let Some(engine) = engine(engine_ptr) else {
+        return;
+    };
     if let Ok(mut facp) = engine.facp.lock() {
         facp.reset();
     }
@@ -284,13 +443,24 @@ pub extern "C" fn fcr_facp_reset(engine_ptr: *mut Engine) {
 
 #[no_mangle]
 pub extern "C" fn fcr_facp_stats(engine_ptr: *mut Engine, out: *mut u64) -> i32 {
-    let Some(engine) = engine(engine_ptr) else { return 0; };
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
     if out.is_null() {
         return 0;
     }
-    let Ok(facp) = engine.facp.lock() else { return 0; };
+    let Ok(facp) = engine.facp.lock() else {
+        return 0;
+    };
     let st = facp.stats();
-    let values = [st.queued, st.submitted, st.deduped, st.polled, st.stale_dropped, st.rejected];
+    let values = [
+        st.queued,
+        st.submitted,
+        st.deduped,
+        st.polled,
+        st.stale_dropped,
+        st.rejected,
+    ];
     unsafe {
         for (i, value) in values.iter().enumerate() {
             *out.add(i) = *value;
@@ -307,7 +477,10 @@ mod tests {
     fn translucent_sort_orders_far_to_near() {
         let keys = [1.0f32, 9.0, 4.0, 16.0, 0.5, 2.0];
         let mut indices = [0u32, 1, 2, 3, 4, 5];
-        assert_eq!(fcr_sort_translucent_quads(keys.as_ptr(), indices.as_mut_ptr(), 6), 6);
+        assert_eq!(
+            fcr_sort_translucent_quads(keys.as_ptr(), indices.as_mut_ptr(), 6),
+            6
+        );
         assert_eq!(indices, [3, 1, 2, 5, 0, 4]);
     }
 
@@ -315,10 +488,22 @@ mod tests {
     fn translucent_sort_rejects_bad_input() {
         let keys = [1.0f32, f32::NAN];
         let mut indices = [0u32, 1];
-        assert_eq!(fcr_sort_translucent_quads(keys.as_ptr(), indices.as_mut_ptr(), 2), 0);
-        assert_eq!(fcr_sort_translucent_quads(std::ptr::null(), indices.as_mut_ptr(), 2), 0);
-        assert_eq!(fcr_sort_translucent_quads(keys.as_ptr(), std::ptr::null_mut(), 2), 0);
+        assert_eq!(
+            fcr_sort_translucent_quads(keys.as_ptr(), indices.as_mut_ptr(), 2),
+            0
+        );
+        assert_eq!(
+            fcr_sort_translucent_quads(std::ptr::null(), indices.as_mut_ptr(), 2),
+            0
+        );
+        assert_eq!(
+            fcr_sort_translucent_quads(keys.as_ptr(), std::ptr::null_mut(), 2),
+            0
+        );
         let mut bad = [0u32, 7];
-        assert_eq!(fcr_sort_translucent_quads(keys.as_ptr(), bad.as_mut_ptr(), 2), 0);
+        assert_eq!(
+            fcr_sort_translucent_quads(keys.as_ptr(), bad.as_mut_ptr(), 2),
+            0
+        );
     }
 }

@@ -1,4 +1,3 @@
-
 use crate::cpu;
 
 pub fn threads_for_batch(profile: u32, available: usize, max_workers: usize, jobs: usize) -> usize {

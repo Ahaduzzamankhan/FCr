@@ -42,12 +42,10 @@ public final class WorldgenParityTest {
 
     @Test
     void serializerRejectsUnsupportedNodes() {
-        //? if >=26.4 {
         NoiseRouterSerializer.Builder b = new NoiseRouterSerializer.Builder();
         int root = b.addYGradient(0, 15, 1.0f, -1.0f);
         assertTrue(b.build(root, 4, -54, 3, 4, true, 1).isPresent());
         b.markUnsupported();
         assertTrue(b.build(root, 4, -54, 3, 4, true, 1).isEmpty());
-        //?}
     }
 }

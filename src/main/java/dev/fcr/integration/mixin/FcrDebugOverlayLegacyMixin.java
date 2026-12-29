@@ -20,6 +20,8 @@ public abstract class FcrDebugOverlayLegacyMixin {
     private static final String FCR_PREFIX = "FCR ";
     @Unique
     private static final String FCR_COLON_PREFIX = "FCR:";
+    @Unique
+    private static final String FACP_COLON_PREFIX = "FACP:";
 
     @Inject(method = "extractLines", at = @At("TAIL"), require = 0)
     private void fcr$addLinesOnce(GuiGraphicsExtractor graphics, List<String> lines,
@@ -29,7 +31,9 @@ public abstract class FcrDebugOverlayLegacyMixin {
                 return;
             }
             lines.removeIf(line -> line != null
-                    && (line.startsWith(FCR_PREFIX) || line.startsWith(FCR_COLON_PREFIX)));
+                    && (line.startsWith(FCR_PREFIX)
+                    || line.startsWith(FCR_COLON_PREFIX)
+                    || line.startsWith(FACP_COLON_PREFIX)));
             for (String line : FcrBridge.debugOverlayLines()) {
                 if (line != null && !line.isEmpty()) {
                     lines.add(line);

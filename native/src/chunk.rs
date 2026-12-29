@@ -1,4 +1,3 @@
-
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct SectionKey {
     pub x: i32,

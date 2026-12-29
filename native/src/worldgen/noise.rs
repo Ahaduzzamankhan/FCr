@@ -75,7 +75,11 @@ pub fn lerp(delta: f32, start: f32, end: f32) -> f32 {
 
 #[inline]
 pub fn lerp2(delta_x: f32, delta_y: f32, x0y0: f32, x1y0: f32, x0y1: f32, x1y1: f32) -> f32 {
-    lerp(delta_y, lerp(delta_x, x0y0, x1y0), lerp(delta_x, x0y1, x1y1))
+    lerp(
+        delta_y,
+        lerp(delta_x, x0y0, x1y0),
+        lerp(delta_x, x0y1, x1y1),
+    )
 }
 
 #[inline]

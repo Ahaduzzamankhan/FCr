@@ -1,4 +1,3 @@
-
 pub const LAYERS: usize = 3;
 
 #[derive(Default)]

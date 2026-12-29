@@ -56,9 +56,7 @@ pub const fn upgrade_seed_to_128bit(legacy_seed: i64) -> Seed128bit {
 }
 
 pub const fn mth_get_seed(x: i32, y: i32, z: i32) -> i64 {
-    let mut seed = (x as i64)
-        .wrapping_mul(3129871)
-        ^ ((z as i64).wrapping_mul(116129781));
+    let mut seed = (x as i64).wrapping_mul(3129871) ^ ((z as i64).wrapping_mul(116129781));
     seed = seed
         .wrapping_mul(seed)
         .wrapping_mul(42317861)

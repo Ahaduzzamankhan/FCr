@@ -1,4 +1,3 @@
-
 #[inline]
 pub fn recommended_workers(available_cpus: usize, profile: u32) -> usize {
     let cores = available_cpus.max(1);

@@ -1,4 +1,3 @@
-
 pub const BFS_QUEUE_BYTES: u64 = (crate::CELLS * 2) as u64;
 pub const VISITED_BYTES: u64 = (crate::OPAQUE_WORDS * 8) as u64;
 
@@ -20,6 +19,9 @@ mod tests {
     fn scratch_is_fixed_and_scales_only_with_workers() {
         assert_eq!(per_worker_scratch_bytes(), 512 + 8192);
         assert!(scratch_bytes(1) > scratch_bytes(0));
-        assert_eq!(scratch_bytes(4) - scratch_bytes(1), per_worker_scratch_bytes() * 3);
+        assert_eq!(
+            scratch_bytes(4) - scratch_bytes(1),
+            per_worker_scratch_bytes() * 3
+        );
     }
 }

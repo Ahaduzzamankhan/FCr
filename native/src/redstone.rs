@@ -1,4 +1,3 @@
-
 const TABLE_SIZE: usize = 512;
 const TABLE_MASK: usize = TABLE_SIZE - 1;
 

@@ -5,7 +5,9 @@ use super::biome::{
     QUARTS_PER_SECTION, SECTION_BLOCKS,
 };
 use super::carver::CarvingMask;
-use super::density::{BinaryOp, DensityBuffer, DensityNode, DensityProgram, DensityVolume, UnaryOp};
+use super::density::{
+    BinaryOp, DensityBuffer, DensityNode, DensityProgram, DensityVolume, UnaryOp,
+};
 
 pub const WORLDGEN_ABI_VERSION: u32 = 1;
 pub const WG_OK: i32 = 0;
@@ -203,7 +205,8 @@ pub unsafe extern "C" fn fcr_chunk_gen_noise_biomes_with_program(
                 max_root = ri;
             }
         }
-        let raw_params = std::slice::from_raw_parts(climate_params_i64, ec * CLIMATE_ENTRY_STRIDE_I64);
+        let raw_params =
+            std::slice::from_raw_parts(climate_params_i64, ec * CLIMATE_ENTRY_STRIDE_I64);
         let raw_ids = std::slice::from_raw_parts(climate_biome_ids, ec);
         let table = decode_climate_table(raw_params, raw_ids, ec);
         let vol = DensityVolume::with_step(
@@ -430,7 +433,9 @@ pub unsafe extern "C" fn fcr_worldgen_build_terrain_plan(
     if node_count == 0 || sections_count == 0 {
         return WG_ERR_BAD_ARG;
     }
-    if stack_count > 0 && (stack_layer_counts.is_null() || (total_layers > 0 && layers_f64.is_null())) {
+    if stack_count > 0
+        && (stack_layer_counts.is_null() || (total_layers > 0 && layers_f64.is_null()))
+    {
         return WG_ERR_NULL;
     }
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -455,7 +460,11 @@ pub unsafe extern "C" fn fcr_worldgen_build_terrain_plan(
             program_nodes_f32,
             node_count as usize * super::plan::NODE_STRIDE_F32,
         );
-        let program = match super::plan::decode_density_program_full(noises, raw_nodes, node_count as usize) {
+        let program = match super::plan::decode_density_program_full(
+            noises,
+            raw_nodes,
+            node_count as usize,
+        ) {
             Some(p) => p,
             None => return WG_ERR_BAD_ARG,
         };
@@ -467,7 +476,8 @@ pub unsafe extern "C" fn fcr_worldgen_build_terrain_plan(
                 surface_op_count as usize * super::plan::SURFACE_OP_STRIDE_I32,
             )
         };
-        let surface = match super::plan::decode_surface_program(raw_ops, surface_op_count as usize) {
+        let surface = match super::plan::decode_surface_program(raw_ops, surface_op_count as usize)
+        {
             Some(s) => s,
             None => return WG_ERR_BAD_ARG,
         };
@@ -527,8 +537,8 @@ mod tests {
     #[test]
     fn noise_biomes_ffi_resolves_nearest_entry() {
         let params: [i64; 26] = [
-            -100, 0, -100, 0, -100, 100, -100, 100, 0, 0, -100, 100, 0,
-            10, 100, 10, 100, -100, 100, -100, 100, 0, 0, -100, 100, 0,
+            -100, 0, -100, 0, -100, 100, -100, 100, 0, 0, -100, 100, 0, 10, 100, 10, 100, -100,
+            100, -100, 100, 0, 0, -100, 100, 0,
         ];
         let ids: [u32; 2] = [7, 42];
         let temp = [-50i64, 50i64];
@@ -557,8 +567,18 @@ mod tests {
     #[test]
     fn noise_biomes_with_program_evaluates_and_resolves() {
         let nodes: [f32; 12] = [
-            OP_CONSTANT as f32, -0.5, 0.0, 0.0, 0.0, 0.0,
-            OP_CONSTANT as f32, 0.0, 0.0, 0.0, 0.0, 0.0,
+            OP_CONSTANT as f32,
+            -0.5,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            OP_CONSTANT as f32,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
         ];
         let roots: [u32; 6] = [0, 0, 1, 1, 1, 1];
         let params: [i64; 26] = [
