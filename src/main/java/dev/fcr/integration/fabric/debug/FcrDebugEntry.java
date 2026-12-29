@@ -1,6 +1,5 @@
 package dev.fcr.integration.fabric.debug;
 
-//? if >=26.4 {
 import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.integration.fabric.FcrBridge;
 import net.minecraft.client.core.registries.ClientRegistries;
@@ -12,15 +11,8 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
-//?}
 
-/**
- * Native F3 debug entry (26.4+). It uses vanilla's own debug group, background, font scale
- * and F3 toggle system, so FCR lines stay small and match vanilla debug text.
- * On 26.3 the vanilla debug-entry system does not exist yet, so this type is an inert stub
- * and the registration mixins below are no-ops.
- */
-//? if >=26.4 {
+/** Native F3 debug entry for Minecraft 26.4+. */
 public final class FcrDebugEntry implements DebugScreenEntry {
     public static final ResourceKey<DebugScreenEntry> KEY = ResourceKey.create(
             ClientRegistries.DEBUG_SCREEN_ENTRY,
@@ -50,9 +42,3 @@ public final class FcrDebugEntry implements DebugScreenEntry {
         return DebugEntryCategory.RENDERER;
     }
 }
-//?} else {
-/*public final class FcrDebugEntry {
-    private FcrDebugEntry() {
-    }
-}
-*///?}

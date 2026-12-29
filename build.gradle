@@ -71,8 +71,20 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 // Main sources are the shared root src/ tree (Stonecutter preprocesses them per version).
-// Tests and benchmarks live in the root tests/ tree and only use the pure-Java core.
+// Minecraft 26.3 predates the debug-entry registry (26.4+); exclude those two Java types
+// and the 26.4-only registration mixins in the 26.3 build instance. The legacy
+// FcrDebugOverlayLegacyMixin is compiled for 26.3 by its own target method.
 sourceSets {
+    main {
+        if (stonecutter.current.version == '26.3') {
+            java {
+                exclude 'dev/fcr/integration/fabric/debug/FcrDebugEntry.java'
+                exclude 'dev/fcr/integration/mixin/FcrDebugEntriesMixin.java'
+                exclude 'dev/fcr/integration/mixin/FcrDebugEntryListMixin.java'
+            }
+        }
+    }
+
     test {
         java {
             srcDirs = [rootProject.file('tests/java')]

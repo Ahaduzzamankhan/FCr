@@ -50,9 +50,9 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         if (FabricBootstrap.c2meLoaded() && FACP_GENERATION_HOOKS.contains(simple)) {
             return false;
         }
-        // The vanilla debug-entry system only exists on 26.4+; its (stub) mixins must not be
-        // applied on 26.3 even though the stub classes carry a string @Mixin target. The
-        // legacy overlay mixin is the inverse: 26.3 only.
+        // The vanilla debug-entry system only exists on 26.4+; legacy overlay is 26.3 only.
+        // Both paths are compile-safe across Stonecutter versions, but the plugin gate ensures
+        // classes are never applied in a version where their target API cannot exist.
         if ((simple.equals("FcrDebugEntriesMixin") || simple.equals("FcrDebugEntryListMixin"))
                 && !isMinecraftAtLeast26_4()) {
             return false;
