@@ -21,6 +21,10 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
      */
     private static final Set<String> FACP_GENERATION_HOOKS = Set.of("FacpDispatcherCapMixin");
 
+    /** Mixins that are present only in the 26.4+ JAR. */
+    private static final Set<String> DEBUG_ENTRY_26_4 = Set.of(
+            "FcrDebugEntriesMixin", "FcrDebugEntryListMixin");
+
     private String mixinPackage;
 
     @Override

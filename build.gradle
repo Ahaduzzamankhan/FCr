@@ -63,6 +63,10 @@ processResources {
     filesMatching('fabric.mod.json') {
         expand 'version': project.version
     }
+    // 26.3 predates the vanilla DebugScreenEntry registry. Removing these entries from
+    // the packaged fcr.mixins.json is stronger than plugin gating: Mixin never sees the
+    // missing classes at PREPARE time (preLaunch/preLaunch entrypoints load first).
+
 }
 
 tasks.withType(JavaCompile).configureEach {

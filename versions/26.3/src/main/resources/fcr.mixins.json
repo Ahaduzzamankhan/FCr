@@ -1,0 +1,25 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.fcr.integration.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "plugin": "dev.fcr.integration.mixin.FcrMixinConfigPlugin",
+  "client": [
+    "FcrDebugOverlayLegacyMixin",
+    "SectionCopySnapshotMixin",
+    "RenderRegionCacheEpochMixin",
+    "CompileTaskProfileMixin",
+    "FacpDispatcherCapMixin",
+    "SodiumChunkBuilderMixin",
+    "SodiumChunkJobProfileMixin",
+    "SodiumRedstoneCoalescerMixin",
+    "SodiumDirectionalVisGraphMixin",
+    "SodiumSortingTaskMixin",
+    "SodiumBitArrayAccessor",
+    "VisibilitySetAccessor",
+    "LevelRendererFrameMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
