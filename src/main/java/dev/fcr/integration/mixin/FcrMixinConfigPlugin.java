@@ -19,7 +19,7 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
      * Mixins that hook chunk-generation dispatch (FACP). Gated off entirely when C2ME is
      * installed so FCR can never conflict with it, whether C2ME is present or not.
      */
-    private static final Set<String> FACP_GENERATION_HOOKS = Set.of();
+    private static final Set<String> FACP_GENERATION_HOOKS = Set.of("FacpDispatcherCapMixin");
 
     private String mixinPackage;
 

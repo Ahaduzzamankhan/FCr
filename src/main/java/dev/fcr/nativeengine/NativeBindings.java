@@ -15,8 +15,8 @@ import java.lang.invoke.MethodHandle;
  */
 public final class NativeBindings implements AutoCloseable {
     public static final int MIN_ABI = 1;
-    /** Current library ABI (5 adds bounded native redstone burst folding; ABI 4 sorting stays). */
-    public static final int SUPPORTED_ABI = 5;
+    /** Current library ABI (6 adds the FACP generation scheduler; ABI 5 redstone stays). */
+    public static final int SUPPORTED_ABI = 6;
     private static final int OPAQUE_BYTES = 64 * 8;
     private static final int OPAQUE_WORDS = 64;
 
@@ -84,6 +84,14 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle redstoneObserve;
     private final MethodHandle redstoneReset;
     private final MethodHandle redstoneStats;
+    private final MethodHandle facpConfigure;
+    private final MethodHandle facpRecommendCap;
+    private final MethodHandle facpSetPlayer;
+    private final MethodHandle facpSubmit;
+    private final MethodHandle facpPoll;
+    private final MethodHandle facpReportFrame;
+    private final MethodHandle facpReset;
+    private final MethodHandle facpStats;
 
     public NativeBindings() {
         this.arena = Arena.ofShared();
@@ -211,6 +219,43 @@ public final class NativeBindings implements AutoCloseable {
         this.redstoneObserve = redstoneObserve;
         this.redstoneReset = redstoneReset;
         this.redstoneStats = redstoneStats;
+        MethodHandle facpConfigure = null;
+        MethodHandle facpRecommendCap = null;
+        MethodHandle facpSetPlayer = null;
+        MethodHandle facpSubmit = null;
+        MethodHandle facpPoll = null;
+        MethodHandle facpReportFrame = null;
+        MethodHandle facpReset = null;
+        MethodHandle facpStats = null;
+        if (this.abi >= 6) {
+            facpConfigure = optionalHandle(linker, lookup, "fcr_facp_configure",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+            facpRecommendCap = optionalHandle(linker, lookup, "fcr_facp_recommend_cap",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_DOUBLE));
+            facpSetPlayer = optionalHandle(linker, lookup, "fcr_facp_set_player",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_DOUBLE,
+                            ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE));
+            facpSubmit = optionalHandle(linker, lookup, "fcr_facp_submit",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+            facpPoll = optionalHandle(linker, lookup, "fcr_facp_poll",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+            facpReportFrame = optionalHandle(linker, lookup, "fcr_facp_report_frame",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_DOUBLE));
+            facpReset = optionalHandle(linker, lookup, "fcr_facp_reset",
+                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+            facpStats = optionalHandle(linker, lookup, "fcr_facp_stats",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+        }
+        this.facpConfigure = facpConfigure;
+        this.facpRecommendCap = facpRecommendCap;
+        this.facpSetPlayer = facpSetPlayer;
+        this.facpSubmit = facpSubmit;
+        this.facpPoll = facpPoll;
+        this.facpReportFrame = facpReportFrame;
+        this.facpReset = facpReset;
+        this.facpStats = facpStats;
         this.schedConfigure = schedConfigure;
         this.schedAdd = schedAdd;
         this.schedRemove = schedRemove;
@@ -266,6 +311,126 @@ public final class NativeBindings implements AutoCloseable {
     /** True when the loaded library exports the bounded redstone burst table. */
     public boolean supportsRedstone() {
         return this.abi >= 5 && this.redstoneObserve != null && this.redstoneReset != null && this.redstoneStats != null;
+    }
+
+    /** True when the loaded library exports the FACP generation scheduler (ABI 6). */
+    public boolean supportsFacp() {
+        return this.abi >= 6 && this.facpConfigure != null && this.facpRecommendCap != null
+                && this.facpSetPlayer != null && this.facpSubmit != null && this.facpPoll != null
+                && this.facpReportFrame != null && this.facpReset != null && this.facpStats != null;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // FACP (ABI 6): Rust chunk-generation execution scheduler
+    // ---------------------------------------------------------------------------------------
+
+    public void facpConfigure(MemorySegment engine, int maxInFlightCap) {
+        try {
+            require(this.facpConfigure, "fcr_facp_configure");
+            this.facpConfigure.invokeExact(engine, maxInFlightCap);
+        } catch (Throwable t) {
+            throw new NativeCallException("facp configure failed", t);
+        }
+    }
+
+    /** Pure policy call (no engine state): recommended in-flight cap for the dispatcher. */
+    public int facpRecommendCap(int cores, int profileCode, double frameMs) {
+        try {
+            require(this.facpRecommendCap, "fcr_facp_recommend_cap");
+            return (int) this.facpRecommendCap.invokeExact(cores, profileCode, frameMs);
+        } catch (Throwable t) {
+            throw new NativeCallException("facp recommend cap failed", t);
+        }
+    }
+
+    public void facpSetPlayer(MemorySegment engine, double x, double z, double vx, double vz) {
+        try {
+            require(this.facpSetPlayer, "fcr_facp_set_player");
+            this.facpSetPlayer.invokeExact(engine, x, z, vx, vz);
+        } catch (Throwable t) {
+            throw new NativeCallException("facp set player failed", t);
+        }
+    }
+
+    /** Submits candidate intents; returns how many were newly accepted. */
+    public int facpSubmit(MemorySegment engine, long[] packedPositions, int[] stages, int[] ticketLevels) {
+        try {
+            require(this.facpSubmit, "fcr_facp_submit");
+            int count = Math.min(packedPositions.length, Math.min(stages.length, ticketLevels.length));
+            if (count <= 0) {
+                return 0;
+            }
+            try (Arena confined = Arena.ofConfined()) {
+                MemorySegment posSeg = confined.allocate(count * 8L, 8);
+                MemorySegment stageSeg = confined.allocate(count * 4L, 4);
+                MemorySegment ticketSeg = confined.allocate(count * 4L, 4);
+                MemorySegment.copy(packedPositions, 0, posSeg, ValueLayout.JAVA_LONG, 0, count);
+                MemorySegment.copy(stages, 0, stageSeg, ValueLayout.JAVA_INT, 0, count);
+                MemorySegment.copy(ticketLevels, 0, ticketSeg, ValueLayout.JAVA_INT, 0, count);
+                return (int) this.facpSubmit.invokeExact(engine, posSeg, stageSeg, ticketSeg, count);
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("facp submit failed", t);
+        }
+    }
+
+    /** Polls up to maxCount best-scoring intents; returns how many were written. */
+    public int facpPoll(MemorySegment engine, long[] outPositions, int[] outStages, int maxCount) {
+        try {
+            require(this.facpPoll, "fcr_facp_poll");
+            int count = Math.min(maxCount, Math.min(outPositions.length, outStages.length));
+            if (count <= 0) {
+                return 0;
+            }
+            try (Arena confined = Arena.ofConfined()) {
+                MemorySegment posSeg = confined.allocate(count * 8L, 8);
+                MemorySegment stageSeg = confined.allocate(count * 4L, 4);
+                int written = (int) this.facpPoll.invokeExact(engine, posSeg, stageSeg, count);
+                if (written > 0) {
+                    MemorySegment.copy(posSeg, ValueLayout.JAVA_LONG, 0, outPositions, 0, written);
+                    MemorySegment.copy(stageSeg, ValueLayout.JAVA_INT, 0, outStages, 0, written);
+                }
+                return written;
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("facp poll failed", t);
+        }
+    }
+
+    public void facpReportFrame(MemorySegment engine, double frameMs) {
+        try {
+            require(this.facpReportFrame, "fcr_facp_report_frame");
+            this.facpReportFrame.invokeExact(engine, frameMs);
+        } catch (Throwable t) {
+            throw new NativeCallException("facp report frame failed", t);
+        }
+    }
+
+    public void facpReset(MemorySegment engine) {
+        try {
+            require(this.facpReset, "fcr_facp_reset");
+            this.facpReset.invokeExact(engine);
+        } catch (Throwable t) {
+            throw new NativeCallException("facp reset failed", t);
+        }
+    }
+
+    /** Writes [queued, submitted, deduped, polled, stale_dropped, rejected] into out. */
+    public boolean facpStats(MemorySegment engine, long[] out) {
+        try {
+            require(this.facpStats, "fcr_facp_stats");
+            try (Arena confined = Arena.ofConfined()) {
+                MemorySegment seg = confined.allocate(6L * 8, 8);
+                int ok = (int) this.facpStats.invokeExact(engine, seg);
+                if (ok == 0) {
+                    return false;
+                }
+                MemorySegment.copy(seg, ValueLayout.JAVA_LONG, 0, out, 0, Math.min(6, out.length));
+                return true;
+            }
+        } catch (Throwable t) {
+            throw new NativeCallException("facp stats failed", t);
+        }
     }
 
     public int redstoneObserve(MemorySegment engine, long sectionKey, long nowNanos, long windowNanos) {

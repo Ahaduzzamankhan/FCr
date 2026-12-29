@@ -57,6 +57,13 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                         "Enables FCR's translucent sort helpers and job counters beside Sodium's sorter.",
                         OptionImpact.MEDIUM));
 
+        OptionGroupBuilder facp = builder.createOptionGroup()
+                .setName(Component.literal("Chunk Generation (FACP)"))
+                .addOption(this.booleanOption(builder, "optimization.facp.enabled",
+                        "FACP Generation Scheduling",
+                        "Adaptive Rust-backed in-flight chunk-generation cap for singleplayer/integrated worlds. Vanilla generation algorithms and results are unchanged. Automatically stands down when C2ME is installed.",
+                        OptionImpact.MEDIUM));
+
         OptionGroupBuilder engine = builder.createOptionGroup()
                 .setName(Component.literal("Native Engine"))
                 .addOption(this.booleanOption(builder, "native.enabled",
@@ -76,6 +83,7 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
         OptionPageBuilder page = builder.createOptionPage()
                 .setName(Component.literal("FCR"))
                 .addOptionGroup(chunk)
+                .addOptionGroup(facp)
                 .addOptionGroup(engine);
 
         mod.addPage(page);

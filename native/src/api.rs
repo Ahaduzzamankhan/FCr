@@ -218,6 +218,115 @@ pub extern "C" fn fcr_sort_translucent_quads(keys: *const f32, indices: *mut u32
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// FACP (ABI 6): Rust chunk-generation execution scheduler. Java submits primitive candidate
+// batches (packed chunk pos, stage index, ticket level) and polls ordered intents; all
+// scoring/dedup/cap decisions happen here. No generation math crosses this boundary.
+// ---------------------------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn fcr_facp_configure(engine_ptr: *mut Engine, max_in_flight_cap: u32) {
+    let Some(engine) = engine(engine_ptr) else { return; };
+    if let Ok(mut facp) = engine.facp.lock() {
+        facp.configure(max_in_flight_cap);
+    }
+}
+
+/// Recommended static in-flight cap for the dispatcher, from CPU count, profile and the
+/// caller's current frame EWMA. Pure policy helper (also usable without an engine state).
+#[no_mangle]
+pub extern "C" fn fcr_facp_recommend_cap(cores: u32, profile: u32, frame_ms: f64) -> u32 {
+    crate::facp::FacpScheduler::recommend_cap(cores as usize, profile, frame_ms)
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_facp_set_player(engine_ptr: *mut Engine, x: f64, z: f64, vx: f64, vz: f64) {
+    let Some(engine) = engine(engine_ptr) else { return; };
+    if let Ok(mut facp) = engine.facp.lock() {
+        facp.set_player(x, z, vx, vz);
+    }
+}
+
+/// Submits `count` candidate intents. Returns how many were newly accepted
+/// (duplicates and rejects are not counted).
+#[no_mangle]
+pub extern "C" fn fcr_facp_submit(engine_ptr: *mut Engine, positions: *const i64,
+    stages: *const i32, ticket_levels: *const i32, count: u32) -> u32 {
+    let Some(engine) = engine(engine_ptr) else { return 0; };
+    if positions.is_null() || stages.is_null() || ticket_levels.is_null() || count == 0 {
+        return 0;
+    }
+    let total = count as usize;
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let pos = unsafe { std::slice::from_raw_parts(positions, total) };
+        let st = unsafe { std::slice::from_raw_parts(stages, total) };
+        let tk = unsafe { std::slice::from_raw_parts(ticket_levels, total) };
+        match engine.facp.lock() {
+            Ok(mut facp) => facp.submit(pos, st, tk),
+            Err(_) => 0,
+        }
+    }));
+    result.unwrap_or(0)
+}
+
+/// Polls up to `max_count` best-scoring intents into the output buffers.
+/// Returns how many intents were written.
+#[no_mangle]
+pub extern "C" fn fcr_facp_poll(engine_ptr: *mut Engine, out_positions: *mut i64,
+    out_stages: *mut i32, max_count: u32) -> u32 {
+    let Some(engine) = engine(engine_ptr) else { return 0; };
+    if out_positions.is_null() || out_stages.is_null() || max_count == 0 {
+        return 0;
+    }
+    let total = max_count as usize;
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let pos = unsafe { std::slice::from_raw_parts_mut(out_positions, total) };
+        let st = unsafe { std::slice::from_raw_parts_mut(out_stages, total) };
+        match engine.facp.lock() {
+            Ok(mut facp) => facp.poll(max_count, pos, st),
+            Err(_) => 0,
+        }
+    }));
+    result.unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_facp_report_frame(engine_ptr: *mut Engine, frame_ms: f64) {
+    let Some(engine) = engine(engine_ptr) else { return; };
+    if let Ok(mut facp) = engine.facp.lock() {
+        facp.report_frame(frame_ms);
+    }
+}
+
+/// Invalidates all pending intents (world change). Stale entries are dropped on
+/// next poll and counted in stats.
+#[no_mangle]
+pub extern "C" fn fcr_facp_reset(engine_ptr: *mut Engine) {
+    let Some(engine) = engine(engine_ptr) else { return; };
+    if let Ok(mut facp) = engine.facp.lock() {
+        facp.reset();
+    }
+}
+
+/// Writes [queued, submitted, deduped, polled, stale_dropped, rejected].
+/// Returns 1 on success, 0 on invalid input.
+#[no_mangle]
+pub extern "C" fn fcr_facp_stats(engine_ptr: *mut Engine, out: *mut u64) -> i32 {
+    let Some(engine) = engine(engine_ptr) else { return 0; };
+    if out.is_null() {
+        return 0;
+    }
+    let Ok(facp) = engine.facp.lock() else { return 0; };
+    let st = facp.stats();
+    let values = [st.queued, st.submitted, st.deduped, st.polled, st.stale_dropped, st.rejected];
+    unsafe {
+        for (i, value) in values.iter().enumerate() {
+            *out.add(i) = *value;
+        }
+    }
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,6 +8,7 @@ import java.util.Set;
 /** Maps each remaining mixin class to the module that owns it. */
 public final class MixinBindings {
     private static final Map<String, OptimizationModule> BINDINGS = Map.ofEntries(
+            Map.entry("FacpDispatcherCapMixin", OptimizationModule.FACP_GENERATION),
             Map.entry("SodiumChunkBuilderMixin", OptimizationModule.SODIUM_WORKER_PACING),
             Map.entry("SodiumChunkJobProfileMixin", OptimizationModule.PROFILING),
             Map.entry("LevelRendererFrameMixin", OptimizationModule.PROFILING),

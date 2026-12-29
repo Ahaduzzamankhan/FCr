@@ -103,6 +103,24 @@ public final class FcrBridge {
     }
 
     public static void onClientTick(Minecraft client) {
+        // FACP is exercised only by the thin player/frame update bridge: Rust owns score,
+        // queue, dedup, player look-ahead and adaptive in-flight decisions. Java only samples
+        // primitive player position/velocity and frame time.
+        if (FcrRuntime.active(OptimizationModule.FACP_GENERATION)
+                && !FabricBootstrap.c2meLoaded()) {
+            try {
+                if (client.player != null) {
+                    var pos = client.player.position();
+                    var vel = client.player.getDeltaMovement();
+                    NativeEngine.facpSetPlayer(pos.x, pos.z, vel.x, vel.z);
+                }
+                NativeEngine.facpReportFrame(lastFrameNanos > 0
+                        ? (System.nanoTime() - lastFrameNanos) / 1_000_000.0
+                        : 16.0);
+            } catch (Throwable ignored) {
+                // FACP is always optional; it must never affect vanilla generation or the tick loop.
+            }
+        }
         if (!FcrRuntime.active(OptimizationModule.PROFILING)) {
             return;
         }
@@ -193,6 +211,7 @@ public final class FcrBridge {
         FcrRuntime.nextEpoch();
         NativeEngine.pacer().resetCounters();
         NativeEngine.redstoneReset();
+        NativeEngine.facpReset();
         LOGGER.info("[FCR] world changed; native engine: {}", NativeEngine.describe());
     }
 
@@ -209,6 +228,16 @@ public final class FcrBridge {
         String backend = NativeEngine.loaded()
                 ? "Native " + NativeEngine.activeWorkers() + "/" + NativeEngine.maxWorkers()
                 : "Java fallback";
+        long[] facpStats = NativeEngine.facpStats();
+        if (facpStats != null) {
+            return java.util.List.of(
+                    "FCR: " + backend + ", batch " + pacer.allowedTasksThisFrame() + "/f",
+                    String.format(java.util.Locale.ROOT, "FCR prep %.2f ms, skip opaque %d, folded %d",
+                            pacer.ewmaTimeToVisibleMs(), pacer.skippedOpaqueCount(),
+                            FcrRuntime.counters().get(Counter.REDSTONE_COALESCED)),
+                    String.format(java.util.Locale.ROOT, "FACP: q=%d p=%d dedup=%d stale=%d reject=%d",
+                            facpStats[0], facpStats[3], facpStats[2], facpStats[4], facpStats[5]));
+        }
         return java.util.List.of(
                 "FCR: " + backend + ", batch " + pacer.allowedTasksThisFrame() + "/f",
                 String.format(java.util.Locale.ROOT, "FCR prep %.2f ms, skip opaque %d, folded %d",

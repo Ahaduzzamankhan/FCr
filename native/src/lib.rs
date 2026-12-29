@@ -11,6 +11,7 @@
 pub mod api;
 pub mod chunk;
 pub mod cpu;
+pub mod facp;
 pub mod frame;
 pub mod frustum;
 pub mod gpu;
@@ -27,7 +28,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
-pub const ABI_VERSION: u32 = 5;
+pub const ABI_VERSION: u32 = 6;
 pub const GRID: usize = 16;
 pub const CELLS: usize = GRID * GRID * GRID;
 pub const FACINGS: usize = 6;
@@ -419,6 +420,7 @@ pub struct Engine {
     last_error: Mutex<String>,
     pub(crate) scheduler: Mutex<scheduler::Scheduler>,
     pub(crate) redstone: Mutex<redstone::RedstoneCoalescer>,
+    pub(crate) facp: Mutex<facp::FacpScheduler>,
 }
 
 impl Engine {
@@ -438,6 +440,7 @@ impl Engine {
             last_error: Mutex::new(String::new()),
             scheduler: Mutex::new(scheduler::Scheduler::new(4, 32.0)),
             redstone: Mutex::new(redstone::RedstoneCoalescer::new()),
+            facp: Mutex::new(facp::FacpScheduler::new()),
         }
     }
 

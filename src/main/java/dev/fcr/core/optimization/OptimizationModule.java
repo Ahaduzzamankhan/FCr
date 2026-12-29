@@ -109,6 +109,14 @@ public enum OptimizationModule {
             true,
             "Counts large translucent sorting jobs beside Sodium's authoritative sorter; the Rust contiguous sorter serves flat batch callers.",
             List.of(),
+            Set.of()),
+    FACP_GENERATION(
+            "optimization.facp.enabled",
+            "FACP generation scheduling",
+            Category.SCHEDULER,
+            true,
+            "Adaptive Rust-backed in-flight chunk-generation cap (integrated server). Vanilla generation algorithms/results are unchanged; stands down when C2ME is present.",
+            List.of(),
             Set.of());
 
     public enum Category {

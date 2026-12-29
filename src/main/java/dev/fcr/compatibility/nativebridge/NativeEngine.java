@@ -803,6 +803,147 @@ public final class NativeEngine {
      * Rust contiguous translucent quad-index sort (far to near). Returns the number of sorted
      * indices, or -1 when the native sorter is unavailable (caller keeps Sodium's Java sorter).
      */
+    // ---------------------------------------------------------------------------------------
+    // FACP (ABI 6): Rust chunk-generation execution scheduler facade
+    // ---------------------------------------------------------------------------------------
+
+    /** True when the loaded library exports the FACP generation scheduler. */
+    public static boolean supportsFacp() {
+        synchronized (LOCK) {
+            return available && abiVersion >= 6 && bindings != null && bindings.supportsFacp();
+        }
+    }
+
+    /**
+     * Recommended dispatcher in-flight cap from the Rust policy (identical Java mirror when
+     * the native library/symbols are unavailable, so behavior is stable either way).
+     */
+    public static int facpRecommendCap(int cores, int profileCode, double frameMs) {
+        synchronized (LOCK) {
+            if (available && bindings != null && bindings.supportsFacp()) {
+                try {
+                    return Math.max(1, bindings.facpRecommendCap(Math.max(1, cores), profileCode, frameMs));
+                } catch (Throwable error) {
+                    markFailedLocked("native facp recommend cap failed: " + error);
+                }
+            }
+        }
+        int safeCores = Math.max(1, cores);
+        int workers = switch (profileCode) {
+            case 2 -> 1;
+            case 1 -> safeCores;
+            default -> Math.max(1, safeCores - Math.max(1, safeCores / 4));
+        };
+        int cap = Math.max(4, Math.min(256, workers * 8));
+        double ratio = frameMs > 0 ? frameMs / 16.0 : 0.5;
+        if (ratio >= 1.15) {
+            cap = Math.max(1, cap / 4);
+        } else if (ratio >= 0.85) {
+            cap = Math.max(1, cap / 2);
+        } else if (ratio >= 0.65) {
+            cap = Math.max(1, cap * 3 / 4);
+        }
+        return cap;
+    }
+
+    public static void facpConfigure(int maxInFlightCap) {
+        synchronized (LOCK) {
+            if (!available || bindings == null || !bindings.supportsFacp()) {
+                return;
+            }
+            try {
+                bindings.facpConfigure(engine, maxInFlightCap);
+            } catch (Throwable error) {
+                markFailedLocked("native facp configure failed: " + error);
+            }
+        }
+    }
+
+    public static void facpReset() {
+        synchronized (LOCK) {
+            if (!available || bindings == null || !bindings.supportsFacp()) {
+                return;
+            }
+            try {
+                bindings.facpReset(engine);
+            } catch (Throwable error) {
+                markFailedLocked("native facp reset failed: " + error);
+            }
+        }
+    }
+
+    public static void facpSetPlayer(double x, double z, double vx, double vz) {
+        synchronized (LOCK) {
+            if (!available || bindings == null || !bindings.supportsFacp()) {
+                return;
+            }
+            try {
+                bindings.facpSetPlayer(engine, x, z, vx, vz);
+            } catch (Throwable error) {
+                markFailedLocked("native facp set player failed: " + error);
+            }
+        }
+    }
+
+    /** Submits candidate intents; returns accepted count, or -1 when FACP is unavailable. */
+    public static int facpSubmit(long[] packedPositions, int[] stages, int[] ticketLevels) {
+        synchronized (LOCK) {
+            if (!available || bindings == null || !bindings.supportsFacp()) {
+                return -1;
+            }
+            try {
+                return bindings.facpSubmit(engine, packedPositions, stages, ticketLevels);
+            } catch (Throwable error) {
+                markFailedLocked("native facp submit failed: " + error);
+                return -1;
+            }
+        }
+    }
+
+    /** Polls best-scoring intents; returns written count, or -1 when FACP is unavailable. */
+    public static int facpPoll(long[] outPositions, int[] outStages, int maxCount) {
+        synchronized (LOCK) {
+            if (!available || bindings == null || !bindings.supportsFacp()) {
+                return -1;
+            }
+            try {
+                return bindings.facpPoll(engine, outPositions, outStages, maxCount);
+            } catch (Throwable error) {
+                markFailedLocked("native facp poll failed: " + error);
+                return -1;
+            }
+        }
+    }
+
+    public static void facpReportFrame(double frameMs) {
+        synchronized (LOCK) {
+            if (!available || bindings == null || !bindings.supportsFacp()) {
+                return;
+            }
+            try {
+                bindings.facpReportFrame(engine, frameMs);
+            } catch (Throwable error) {
+                markFailedLocked("native facp report frame failed: " + error);
+            }
+        }
+    }
+
+    /** Returns [queued, submitted, deduped, polled, stale_dropped, rejected], or null. */
+    public static long[] facpStats() {
+        synchronized (LOCK) {
+            if (!available || bindings == null || !bindings.supportsFacp()) {
+                return null;
+            }
+            try {
+                long[] out = new long[6];
+                return bindings.facpStats(engine, out) ? out : null;
+            } catch (Throwable error) {
+                markFailedLocked("native facp stats failed: " + error);
+                return null;
+            }
+        }
+    }
+
     public static int sortTranslucentQuads(float[] keys, int[] indices, int count) {
         synchronized (LOCK) {
             if (!available || abiVersion < 4 || bindings == null || engine == null || engine.address() == 0L || count <= 0) {

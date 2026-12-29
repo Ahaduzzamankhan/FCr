@@ -31,6 +31,7 @@ public final class FcrConfig {
         add("optimization.sodium.workerPacing", "true", "Apply FCR's adaptive chunk-builder worker cap and rebuild pacing beside Sodium.");
         add("optimization.sodium.redstoneCoalescing", "true", "Coalesce rapid repeated dirty-section rebuild marks from redstone bursts.");
         add("optimization.sodium.translucentSorting", "true", "Use the Rust contiguous translucent quad-index sort for large batches beside Sodium.");
+        add("optimization.facp.enabled", "true", "FACP: Rust generation-dispatch scheduling and adaptive in-flight caps for the integrated server. Stands down automatically when C2ME is installed.");
         add("optimization.scheduler.spinBackoff", "true", "Park briefly in the terrain upload retry loop instead of burning CPU.");
         add("optimization.visibility.frustumReuse", "true", "Reuse the offset cull frustum instead of allocating one per frame.");
         add("optimization.visibility.visgraphFast", "true", "Resolve section face visibility with a primitive bitmask flood fill.");
