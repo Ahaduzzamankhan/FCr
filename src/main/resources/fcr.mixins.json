@@ -19,7 +19,9 @@
     "SodiumSortingTaskMixin",
     "SodiumBitArrayAccessor",
     "VisibilitySetAccessor",
-    "LevelRendererFrameMixin"
+    "LevelRendererFrameMixin",
+    "ChunkGeneratorBiomesMixin",
+    "NoiseBasedChunkGeneratorMixin"
   ],
   "injectors": {
     "defaultRequire": 1

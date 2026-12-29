@@ -42,7 +42,10 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         if (FabricBootstrap.c2meLoaded() && FACP_GENERATION_HOOKS.contains(simple)) {
             return false;
         }
-        if ((simple.equals("FcrDebugEntriesMixin") || simple.equals("FcrDebugEntryListMixin"))
+        if ((simple.equals("FcrDebugEntriesMixin")
+                || simple.equals("FcrDebugEntryListMixin")
+                || simple.equals("ChunkGeneratorBiomesMixin")
+                || simple.equals("NoiseBasedChunkGeneratorMixin"))
                 && !isMinecraftAtLeast26_4()) {
             return false;
         }

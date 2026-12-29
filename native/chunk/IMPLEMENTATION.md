@@ -27,22 +27,28 @@
 - [x] Documented `Strategy` indexing, `NoiseRouter` (8 fields), `NoiseChunk`, `ChunkTerrainBuilder`, `Aquifer`, and `CarvingMask`.
 - [x] Authored `RESEARCH.md`, `ARCHITECTURE.md`, `IMPLEMENTATION.md`, `COMPATIBILITY.md`, and `PERFORMANCE.md`.
 
-### Phase 2 — Core Math & Parity Harnesses (Next)
-- [ ] Implement bit-exact `rng.rs` (`Xoroshiro128++`, `LegacyRandomSource`) and unit tests matching Java outputs.
-- [ ] Implement `noise.rs` (Perlin/Normal/Shift/Simplex) with golden parity test vectors from vanilla.
-- [ ] Implement `density.rs` (IR + evaluator) covering every vanilla `densityfunction/generator/*` and `densityfunction/op/*` node found in 26.4.
+### Phase 2 — Core Math & Parity Harnesses (Code Written — Untested Locally)
+- [x] Implemented bit-exact `native/src/worldgen/rng.rs` (`Xoroshiro128PlusPlus`, `XoroshiroRandomSource`, `XoroshiroPositionalRandomFactory`, `LegacyRandomSource`, `mix_stafford13`, `upgrade_seed_to_128bit`) + unit tests.
+- [x] Implemented Minecraft 26.4 `native/src/worldgen/noise.rs` (`GradientNoise`, `PerlinNoise` with `add_to_volume`, `NoiseStack`, `build_normal_octaves`, `compute_normalization_factor`) + unit tests.
+- [x] Implemented `native/src/worldgen/density.rs` (`DensityVolume`, `DensityBuffer`, `DensityProgram` with `Constant`, `YGradient`, `Noise`, `ShiftNoise`, `Unary`, `Binary`, `Clamp`, `Lerp`, `RangeChoice`, `Spline`, `DomainWarp`, `Upscale`, `FindTopSurface`, `IntervalSelect`, `Pow`, `Round`, `Slice`, `BlendDensity`, `EndIsland`, `DistanceToPoint`) + unit tests.
+- [x] Exported `pub mod worldgen;` in `native/src/lib.rs`.
+- [ ] Run `cargo test --release --manifest-path native/Cargo.toml` locally to verify compilation and tests.
+- [ ] Generate Java golden parity vectors for RNG, noise, and density evaluation (requires local JVM/Gradle execution).
 
-### Phase 3 — `NOISE_BIOMES` & `BIOMES` Replacement
-- [ ] Implement `biome.rs` (6D climate parameter tree + 16×16×16 upscaler).
-- [ ] Add `fcr_chunk_gen_noise_biomes` & `fcr_chunk_gen_biomes_upscale` FFM entrypoints.
-- [ ] Inject `ChunkGenerator.createNoiseBiomes` / `createBiomes` Mixin (only when `PlanHandle` is valid and `Blender` is empty).
+### Phase 3 — `NOISE_BIOMES` & `BIOMES` Replacement (Code & Mixin Hooks Written — Untested)
+- [x] Implemented `native/src/worldgen/biome.rs` (6D climate parameter lookup via `ClimateTable::find_nearest` + 16×16×16 `upscale_chunk_biomes` matching `CachedChunkBiomeResolver` padded quart grid with uniform-section/cell fast paths) + unit tests.
+- [x] Added `native/src/worldgen/ffi.rs` (`WORLDGEN_ABI_VERSION = 1`, `catch_unwind`-guarded `fcr_worldgen_abi_version`, `fcr_chunk_gen_noise_biomes`, `fcr_worldgen_upscale_biomes`, `fcr_worldgen_carve_ellipsoid_batch`) + unit test.
+- [x] Added `dev.fcr.worldgen.WorldgenBindings` (Java 25 FFM bindings) and `dev.fcr.worldgen.GenerationPlan` (validated plan state & `Blender` empty guards).
+- [x] Added `ChunkGeneratorBiomesMixin` (gated to MC 26.4+ in `FcrMixinConfigPlugin`, currently safe fallback until plan write-back is enabled).
 
-### Phase 4 — Unified `TERRAIN` Stage Replacement
-- [ ] Implement `aquifer.rs` + fused single-pass `NoiseColumn` generator.
-- [ ] Implement `carver.rs` (17×17 neighborhood ellipsoid carving).
-- [ ] Implement `surface.rs` (`MaterialRule` bytecode VM + `SurfaceExtensions`).
-- [ ] Implement `section.rs` (palette packing, 4 section counters, 4 `FINAL_HEIGHTMAPS`, fluid update list).
-- [ ] Inject `NoiseBasedChunkGenerator.buildTerrain` Mixin to bypass vanilla `buildTerrain` and `Heightmap.primeHeightmaps` completely on success.
+### Phase 4 — Unified `TERRAIN` Stage Replacement (Code & Mixin Hooks Written — Untested)
+- [x] Implemented `native/src/worldgen/aquifer.rs` (`AquiferConfig`, `FluidStatus`, full `NoiseBasedAquifer` with 26.4 grid constants/pressure/4-closest lookup, fused single-pass `ColumnBuffer::build_single_pass`) + unit tests.
+- [x] Implemented `native/src/worldgen/carver.rs` (word-aligned `u64` column `CarvingMask`, `carve_ellipsoid`, `apply_filter`) + unit tests.
+- [x] Implemented `native/src/worldgen/surface.rs` (flat `MaterialRule` bytecode VM: `SurfaceContext`, `SurfaceOp`, `SurfaceProgram::evaluate`) + unit tests.
+- [x] Implemented `native/src/worldgen/section.rs` (`BlockFlags`, `PackedSection`, `pack_section` with exact `0/4/5..=8/global` bit widths + 4 counters, and simultaneous `HeightmapSet::compute_from_sections`) + unit tests.
+- [x] Updated `native/src/worldgen/mod.rs` to export all 9 submodules (`aquifer`, `biome`, `carver`, `density`, `ffi`, `noise`, `rng`, `section`, `surface`).
+- [x] Added `NoiseBasedChunkGeneratorMixin` (gated to MC 26.4+ in `FcrMixinConfigPlugin`, currently safe fallback until chunk write-back + `Heightmap` commit are enabled).
+- [ ] Populate full section/biome/heightmap write-back into `ChunkAccess` / `ProtoChunk` inside `GenerationPlan.try*` once native tests pass.
 
 ### Phase 5 — Verification, Benchmarks & Packaging
 - [ ] Golden-chunk parity suite: compare section block states, biomes, heightmaps, and fluid marks against vanilla across multiple seeds (Overworld, Nether, End).

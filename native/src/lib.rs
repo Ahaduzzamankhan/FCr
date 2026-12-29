@@ -12,6 +12,7 @@ pub mod scheduler;
 pub mod section;
 pub mod visibility;
 pub mod worker;
+pub mod worldgen;
 
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
