@@ -29,8 +29,6 @@ jobs:
             target: aarch64-unknown-linux-gnu
             platform: linux-aarch64
             lib: libfcr_native.so
-          # Built on the Intel macOS image: Rust cross-compiles to aarch64-apple-darwin with the
-          # Xcode linker there. The arm64 runner label often sits in the queue for a long time.
           - os: macos-15-intel
             target: aarch64-apple-darwin
             platform: macos-aarch64
@@ -71,7 +69,7 @@ jobs:
           if-no-files-found: error
 
   package:
-    name: Build mod JAR with all native libraries
+    name: Build 26.3 / 26.4 / 26.4.1 mod JARs
     needs: native
     runs-on: ubuntu-22.04
     steps:
@@ -114,15 +112,34 @@ jobs:
         with:
           gradle-version: '9.9.0'
 
-      - name: Build and test mod with all libraries (Stonecutter: 26.3 + 26.4 + 26.4.1)
-        run: |
-          chmod +x gradlew 2>/dev/null || true
-          if [ -x ./gradlew ]; then ./gradlew :26.3:clean :26.3:build :26.4:build :26.4.1:build --no-daemon; else gradle :26.3:clean :26.3:build :26.4:build :26.4.1:build --no-daemon; fi
+      - name: Build and test all Stonecutter versions
         shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew 2>/dev/null || true
+          if [ -x ./gradlew ]; then
+            ./gradlew :26.3:test :26.3:build :26.4:test :26.4:build :26.4.1:test :26.4.1:build --no-daemon
+          else
+            gradle :26.3:test :26.3:build :26.4:test :26.4:build :26.4.1:test :26.4.1:build --no-daemon
+          fi
 
-      - name: Upload mod JARs
+      - name: Upload 26.3 JAR
         uses: actions/upload-artifact@v4
         with:
-          name: fcr-mod-jar
-          path: versions/*/build/libs/fcr-*.jar
+          name: fcr-mod-jar-26.3
+          path: versions/26.3/build/libs/fcr-*.jar
+          if-no-files-found: error
+
+      - name: Upload 26.4 JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: fcr-mod-jar-26.4
+          path: versions/26.4/build/libs/fcr-*.jar
+          if-no-files-found: error
+
+      - name: Upload 26.4.1 JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: fcr-mod-jar-26.4.1
+          path: versions/26.4.1/build/libs/fcr-*.jar
           if-no-files-found: error
