@@ -3,7 +3,7 @@ name = "fcr_native"
 version = "0.1.0"
 edition = "2021"
 description = "FCR native chunk-preparation engine (visibility mask resolution with an adaptive worker pool)"
-license = "MIT"
+license = "Apache-2.0"
 
 [lib]
 name = "fcr_native"

@@ -1,7 +1,7 @@
 # AGENT.md — FCR (Fast Chunk Renderer) Engineering Guide
 
 ## Mission
-Build **FCR** into a **100% Sodium-independent** Rust-powered primary chunk renderer for **Minecraft 26.4.1** that surpasses Sodium in both rendering quality and performance — especially on **integrated GPUs (iGPUs)** — while remaining clean, memory-efficient, and compatible with modern mod GUIs.
+Build **FCR** into a fast Rust-accelerated **Sodium integration** for **Minecraft 26.4.1**: Sodium remains the sole renderer, while FCR offloads visibility BFS, paces chunk-builder workers, observes redstone rebuild bursts and helps translucent sorting — with a pure-Java fallback for every native path. Settings live in Sodium's options screen (FCR page).
 
 ## Target Environment
 - **Repo**: `C:\Users\Fluxenite\Documents\FCr`

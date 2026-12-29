@@ -1,54 +1,102 @@
 # FCR — Fast Chunk Renderer
 
-FCR is a client-side Fabric mod for **Minecraft Java Edition 26.4.1** (Java 25) and
-**Sodium 0.9.4**. Sodium remains the sole rendering engine. FCR accelerates CPU chunk preparation
-with coarse Rust batch kernels and keeps a pure-Java fallback.
+![Version](https://img.shields.io/github/v/tag/Ahaduzzamankhan/FCr?label=version&color=38bdf8)
+![Minecraft](https://img.shields.io/badge/Minecraft-26.4.1-7dd3fc)
+![Sodium](https://img.shields.io/badge/Sodium-0.9.4%2B-fda4af)
+![Java](https://img.shields.io/badge/Java-25-orange)
+![Platform](https://img.shields.io/badge/Platform-Windows%20x86_64-lightgrey)
+![License](https://img.shields.io/badge/License-Apache%202.0-blue)
+![Build](https://img.shields.io/github/actions/workflow/status/Ahaduzzamankhan/FCr/native-build.yml?label=build)
 
-Source code: <https://github.com/Ahaduzzamankhan/FCr>
+**FCR makes your chunks load smarter.** It works right alongside Sodium and helps your PC prepare
+new terrain faster — especially on smaller laptops and integrated graphics, where every bit of
+CPU headroom counts.
 
-## What FCR does
+**Author:** [Ahaduzzaman Khan](https://github.com/Ahaduzzamankhan) · **Co-author:** FluxeniteMC
 
-- Chooses worker and memory budgets from the current CPU size and Java heap, with headroom for
-  the render thread and integrated server.
-- Offloads Sodium's `DirectionalVisGraph` occlusion BFS to Rust: one 512-byte opaque bitset in,
-  one 36-bit face-visibility mask out.
-- Tracks adaptive rebuild pacing, empty/opaque section skips, and redstone rebuild bursts.
-- Provides a contiguous Rust translucent quad-index sorter for flat large batches and tests.
-- Adds compact FCR lines through Minecraft's own F3 debug entry system, matching vanilla font
-  size, background and toggle behavior.
-- Falls back to the Java path when the native library is missing or a native call fails.
+🌐 [GitHub repository](https://github.com/Ahaduzzamankhan/FCr) · 🐛 [Report an issue](https://github.com/Ahaduzzamankhan/FCr/issues)
 
-## What FCR does not do
+---
 
-- It does not replace Sodium or own terrain shaders, vertex formats, GPU buffers, or draw passes.
-- It does not load without Sodium.
-- It does not use a primary-renderer takeover or renderer ownership.
-- It does not replace or redesign the vanilla F3 screen.
+## 🚀 What FCR does for you
 
-## Configuration and GUI
+- **Faster chunk preparation** — FCR sends the heavy visibility math to a fast Rust engine
+  (the same code that ships inside the mod), so your PC spends less time figuring out
+  "which chunks can I actually see right now?"
+- **Smoother frame pacing** — FCR watches your frame times and politely paces chunk building,
+  so exploring new areas causes fewer stutter spikes.
+- **Smarter rebuild handling** — rapid redstone clocks, observers and pistons causing storms
+  of chunk rebuilds? FCR spots the bursts and folds duplicates together.
+- **Tidy translucent sorting** — water, glass and ice layers get counted and handled smoothly
+  alongside Sodium's sorter.
+- **Automatic safety net** — if anything native ever hiccups, FCR instantly falls back to the
+  built-in Java path. The game never crashes because of it; you just keep playing.
+- **Built for every PC size** — worker budgets adapt to your CPU cores and RAM automatically,
+  leaving headroom for the render thread and your singleplayer world.
 
-Sodium is a required dependency; FCR does not load without Sodium 0.9.4 or newer. Settings live
-only in Sodium's options screen as the **FCR** mod page, with Sodium's own widgets, colors and
-search. The old standalone FCR screen, F8 key, pause button, ModMenu screen and `/fcr gui` command
-were removed. Config is `config/fcr.properties`. Sodium toggles include:
+Sodium stays in charge of rendering (it's great at it!) — FCR makes the CPU side of chunk
+loading quicker and calmer underneath it.
 
-- `optimization.sodium.directionalVisGraph`
-- `optimization.sodium.workerPacing`
-- `optimization.sodium.redstoneCoalescing`
-- `optimization.sodium.translucentSorting`
+## 🎮 How to use it
 
-Commands: `/fcr status`, `/fcr stats`, `/fcr bench start`, `/fcr bench stop`.
+1. Install **Fabric Loader 0.20.1**, **Fabric API** and **Sodium 0.9.4+** for Minecraft 26.4.1.
+2. Drop the FCR jar into your `mods` folder, next to Sodium.
+3. Launch the game — that's it! FCR is on by default.
 
-## Build
+### Settings
+
+Open **Sodium Options** in the video settings menu and look for the **FCR** page — it lives
+right inside Sodium's screen, with Sodium's own style and search. You'll find:
+
+- **Rust Occlusion BFS** — the fast visibility engine
+- **Worker Pacing** — calm, budgeted chunk building
+- **Performance Profile** — Balanced / Maximum Speed / Maximum Efficiency
+- **Native Worker Limit & Batch Size** — fine-tuning for your PC
+
+Press **F3** while playing to see live FCR stats in the debug screen (batch per frame,
+prep time, folded redstone marks, active workers).
+
+### Commands
+
+| Command | What it shows |
+|---|---|
+| `/fcr status` | Engine, modules and what's active right now |
+| `/fcr stats` | FPS, compiles, visibility and pacing numbers |
+| `/fcr bench start` / `/fcr bench stop` | Records a benchmark CSV you can compare |
+
+## ⚙️ Performance profiles
+
+- **Balanced** — the sweet spot for most PCs (reserves some cores for rendering)
+- **Maximum Speed** — every allowed thread works on chunk prep: fastest loading
+- **Maximum Efficiency** — minimum CPU overhead: great for laptops on battery
+
+## 🛠️ For developers
+
+Requirements: JDK 25, Gradle 9.9, Rust (Cargo), Minecraft 26.4.1, Sodium 0.9.4.
 
 ```powershell
-cargo test --manifest-path native/Cargo.toml
+cargo test --release --manifest-path native/Cargo.toml
 cargo build --release --manifest-path native/Cargo.toml
 Copy-Item -Force native/target/release/fcr_native.dll src/main/resources/native/windows-x86_64/fcr_native.dll
 gradle test
 gradle build
 ```
 
-Run the client with `gradle runClient` (Windows, Git Bash) or `gradle runClient` from PowerShell.
+Dev client: `gradle runClient`. Architecture notes live in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-See `docs/ARCHITECTURE.md` and `docs/MIGRATION_PLAN.md` for module details and the migration record.
+## 👥 Credits
+
+- **Author:** Ahaduzzaman Khan
+- **Co-author:** FluxeniteMC
+
+Made with Rust 🦀 and Java ☕ for Minecraft 26.4.1.
+
+## 📄 License
+
+Licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE). You're welcome
+to use, study and build on FCR with attribution.
+
+---
+
+*FCR — Fast Chunk Renderer · Minecraft 26.4.1 · Sodium 0.9.4+*
