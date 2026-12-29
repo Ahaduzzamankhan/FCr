@@ -12,12 +12,13 @@
     "FcrDebugEntriesMixin",
     "FcrDebugEntryListMixin",
     "SodiumChunkBuilderMixin",
+    "SodiumChunkJobProfileMixin",
     "SodiumRedstoneCoalescerMixin",
     "SodiumDirectionalVisGraphMixin",
     "SodiumSortingTaskMixin",
     "SodiumBitArrayAccessor",
     "VisibilitySetAccessor",
-    "SodiumTextureAtlasCompatMixin"
+    "LevelRendererFrameMixin"
   ],
   "injectors": {
     "defaultRequire": 1

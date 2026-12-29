@@ -40,16 +40,30 @@ public abstract class SodiumChunkBuilderMixin {
         }
     }
 
+    // Sodium's getThreadCount() only consults getOptimalThreadCount when the user's Sodium
+    // setting is 0 (auto); an explicit setting goes straight to the max-thread clamp, so the
+    // FCR cap must be applied here too or it is silently bypassed.
+    @Inject(method = "getThreadCount", at = @At("RETURN"), cancellable = true, require = 0)
+    private static void fcr$capSodiumThreads(CallbackInfoReturnable<Integer> cir) {
+        try {
+            int sodiumThreads = cir.getReturnValueI();
+            int cores = Runtime.getRuntime().availableProcessors();
+            int fcrBudget = FcrRuntime.config().effectiveNativeThreads(cores);
+            if (sodiumThreads > fcrBudget && fcrBudget >= 1) {
+                cir.setReturnValue(fcrBudget);
+            }
+        } catch (Throwable ignored) {
+            // Never interfere with Sodium startup if config is unavailable.
+        }
+    }
+
     @Inject(method = "scheduleTask", at = @At("HEAD"), require = 0)
     private void fcr$trackScheduledTask(ChunkBuilderTask<?> task, boolean important,
                                         Consumer<?> consumer, CallbackInfoReturnable<ChunkJobTyped<?, ?>> cir) {
         try {
             FcrRuntime.counters().increment(Counter.TASKS_ADDED);
-            if (!important && NativeEngine.pacer().ewmaFrameMs() >= 18.0) {
-                NativeEngine.pacer().recordCoalesced();
-            }
         } catch (Throwable ignored) {
-            // Telemetry/pacing hook must never disrupt chunk scheduling.
+            // Telemetry hook must never disrupt chunk scheduling.
         }
     }
 }

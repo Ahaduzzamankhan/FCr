@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "fcr",
   "version": "${version}",
-  "name": "FCR - Fast Chunk Renderer Companion",
-  "description": "Rust-powered chunk-preparation companion for Sodium 0.9.4 on Minecraft 26.4.1. Sodium remains the sole renderer; FCR accelerates visibility BFS, rebuild pacing, update coalescing and translucent sorting with a Java fallback and an in-game settings GUI.",
+  "name": "FCR - Fast Chunk Renderer",
+  "description": "Rust-powered chunk-preparation mod for Sodium 0.9.4 on Minecraft 26.4.1. Sodium remains the sole renderer; FCR accelerates visibility BFS and rebuild pacing, and observes redstone bursts and translucent sorting, with a Java fallback and settings inside Sodium's options screen.",
   "authors": [
     "FCR"
   ],

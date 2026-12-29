@@ -99,7 +99,7 @@ public enum OptimizationModule {
             "Sodium rebuild coalescing",
             Category.SCHEDULER,
             true,
-            "Coalesces rapid repeated dirty-section rebuild marks from redstone bursts.",
+            "Observes rapid repeated dirty-section rebuild marks from redstone bursts and counts folded duplicates (Sodium still schedules every job).",
             List.of(),
             Set.of()),
     SODIUM_TRANSLUCENT_SORTING(
@@ -107,7 +107,7 @@ public enum OptimizationModule {
             "Sodium translucent sorting",
             Category.CHUNK_RENDERING,
             true,
-            "Uses the Rust contiguous index sorter for large translucent batches beside Sodium.",
+            "Counts large translucent sorting jobs beside Sodium's authoritative sorter; the Rust contiguous sorter serves flat batch callers.",
             List.of(),
             Set.of());
 

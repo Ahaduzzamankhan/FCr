@@ -1,4 +1,4 @@
-//! GPU-safe pacing policy for the companion layer.
+//! GPU-safe pacing policy for the integration layer.
 //!
 //! Sodium owns the graphics device, buffers and draw submission. This module never calls a GPU
 //! API. It only supplies conservative CPU-side frame and upload budgets so chunk bursts do not

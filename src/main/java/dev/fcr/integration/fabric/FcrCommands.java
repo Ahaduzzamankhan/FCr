@@ -48,7 +48,7 @@ public final class FcrCommands {
                 source.sendFeedback(Component.literal(" adapter error: " + error));
             }
         }
-        source.sendFeedback(Component.literal(" mode: Sodium companion (Sodium owns all rendering)"));
+        source.sendFeedback(Component.literal(" mode: Sodium integration (Sodium owns all rendering)"));
         source.sendFeedback(Component.literal(" " + NativeEngine.describe()));
         for (OptimizationModule module : OptimizationModule.values()) {
             ModuleState state = registry.state(module);

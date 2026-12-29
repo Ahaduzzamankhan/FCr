@@ -1,5 +1,8 @@
 package dev.fcr.integration.mixin;
 
+import dev.fcr.compatibility.fallback.FcrRuntime;
+import dev.fcr.compatibility.nativebridge.NativeEngine;
+import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.integration.fabric.FcrBridge;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.world.phys.AABB;
@@ -36,6 +39,11 @@ public abstract class FrustumVisibilityMixin {
 
     @Inject(method = "isVisible", at = @At("HEAD"), cancellable = true)
     private void fcr$nativeIsVisible(AABB box, CallbackInfoReturnable<Boolean> cir) {
+        // Cheap early-out before copying the matrix: when the module was turned off at runtime
+        // (safe fallback) or no native engine is loaded, vanilla math runs unchanged.
+        if (!FcrRuntime.active(OptimizationModule.FRUSTUM_REUSE) || !NativeEngine.loaded()) {
+            return;
+        }
         float[] m = fcr$MATRIX.get();
         Matrix4f mat = this.matrix;
         m[0] = mat.m00();

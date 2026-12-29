@@ -8,7 +8,7 @@ import java.util.Locale;
  */
 public enum PerformanceProfile {
     BALANCED("balanced", "Balanced",
-            "Adaptive speed and CPU efficiency. Uses half of the CPU threads for native batches."),
+            "Adaptive speed and CPU efficiency. Reserves 25% of cores (at least one) for the render thread and server; the rest is the budget."),
     MAX_SPEED("maxSpeed", "Maximum Speed",
             "Prioritize chunk preparation throughput. Uses all allowed native worker threads."),
     MAX_EFFICIENCY("maxEfficiency", "Maximum Efficiency",

@@ -9,6 +9,8 @@ import java.util.Set;
 public final class MixinBindings {
     private static final Map<String, OptimizationModule> BINDINGS = Map.ofEntries(
             Map.entry("SodiumChunkBuilderMixin", OptimizationModule.SODIUM_WORKER_PACING),
+            Map.entry("SodiumChunkJobProfileMixin", OptimizationModule.PROFILING),
+            Map.entry("LevelRendererFrameMixin", OptimizationModule.PROFILING),
             Map.entry("SodiumRedstoneCoalescerMixin", OptimizationModule.SODIUM_REDSTONE_COALESCING),
             Map.entry("SodiumDirectionalVisGraphMixin", OptimizationModule.SODIUM_DIRECTIONAL_VISGRAPH),
             Map.entry("SodiumSortingTaskMixin", OptimizationModule.SODIUM_TRANSLUCENT_SORTING),
@@ -21,7 +23,7 @@ public final class MixinBindings {
     private static final Set<String> ALWAYS_APPLIED = Set.of("FcrDebugEntriesMixin", "FcrDebugEntryListMixin");
 
     /** Sodium hooks: applied only when the Sodium family is loaded and the module is active. */
-    private static final Set<String> SODIUM_COMPANION = Set.of(
+    private static final Set<String> SODIUM_INTEGRATION = Set.of(
             "SodiumChunkBuilderMixin", "SodiumRedstoneCoalescerMixin",
             "SodiumDirectionalVisGraphMixin", "SodiumSortingTaskMixin");
 
@@ -32,8 +34,8 @@ public final class MixinBindings {
         return ALWAYS_APPLIED.contains(mixinSimpleName);
     }
 
-    public static boolean isSodiumCompanion(String mixinSimpleName) {
-        return SODIUM_COMPANION.contains(mixinSimpleName);
+    public static boolean isSodiumIntegration(String mixinSimpleName) {
+        return SODIUM_INTEGRATION.contains(mixinSimpleName);
     }
 
     public static OptimizationModule moduleFor(String mixinSimpleName) {

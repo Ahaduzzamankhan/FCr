@@ -37,7 +37,7 @@ public final class NativeLibraryLoader {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            if (!Files.isRegularFile(target) || Files.size(target) != bytes.length) {
+            if (!Files.isRegularFile(target) || !sameContent(target, bytes)) {
                 Files.write(target, bytes);
             }
             System.load(target.toAbsolutePath().toString());
@@ -47,5 +47,20 @@ public final class NativeLibraryLoader {
         } catch (Throwable t) {
             return new LoadResult(false, platform.id(), "load failed: " + t.getClass().getSimpleName() + ": " + t.getMessage());
         }
+    }
+
+    /** Full-content comparison (length + CRC32): a same-size but different/corrupt cached
+     *  library must be re-extracted, not silently loaded. */
+    private static boolean sameContent(Path target, byte[] expected) throws IOException {
+        byte[] existing = Files.readAllBytes(target);
+        if (existing.length != expected.length) {
+            return false;
+        }
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(existing);
+        long existingCrc = crc.getValue();
+        crc.reset();
+        crc.update(expected);
+        return existingCrc == crc.getValue();
     }
 }

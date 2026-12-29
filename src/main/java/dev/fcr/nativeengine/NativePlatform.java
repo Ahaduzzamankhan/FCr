@@ -4,7 +4,8 @@ import java.util.Locale;
 
 /** Maps the running OS and CPU architecture to the native library packaged in the JAR. */
 public record NativePlatform(String os, String arch, String libraryFileName, boolean supported) {
-    public static final String ABI_DIRECTORY = "abi1";
+    /** Extraction folder per ABI, so an ABI bump never loads a stale cached library. */
+    public static final String ABI_DIRECTORY = "abi" + NativeBindings.SUPPORTED_ABI;
 
     public static NativePlatform current() {
         String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);

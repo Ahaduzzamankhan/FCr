@@ -1,4 +1,4 @@
-# FCR Sodium Companion Migration Plan
+# FCR Sodium Integration Migration Plan
 
 ## Audit result
 - FCR currently contains a full standalone renderer: Rust renderer/mesh/GPU modules, Java RenderPearl renderer classes, custom terrain shaders, primary-renderer ownership/takeover classes, and vanilla renderer-replacement mixins.
@@ -15,8 +15,8 @@
 
 ## Kept and refactored
 - Rust: compact ABI for visibility BFS, scheduler/pacing, skip pre-filter, and new `fcr_sort_translucent_quads` kernel.
-- Java: `NativeBindings`/`NativeEngine` reduced to companion bindings; `FcrRuntime`, `FcrConfig`, GUI, commands, bridge, and mixin plugin no longer know about renderer ownership.
-- Sodium hooks: worker-cap/pacing in `SodiumChunkBuilderMixin`; occlusion offload in new `SodiumDirectionalVisGraphMixin`; translucent-sort companion hook in new `SodiumSortingTaskMixin`.
+- Java: `NativeBindings`/`NativeEngine` reduced to slim native bindings; `FcrRuntime`, `FcrConfig`, GUI, commands, bridge, and mixin plugin no longer know about renderer ownership.
+- Sodium hooks: worker-cap/pacing in `SodiumChunkBuilderMixin`; occlusion offload in new `SodiumDirectionalVisGraphMixin`; translucent-sort hook in new `SodiumSortingTaskMixin`.
 - `SodiumTextureAtlasCompatMixin` is retained but gated off because Sodium's own atlas mixin is no longer bypassed.
 
 ## Verification

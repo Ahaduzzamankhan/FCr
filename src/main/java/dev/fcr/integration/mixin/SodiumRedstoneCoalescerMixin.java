@@ -29,19 +29,22 @@ public abstract class SodiumRedstoneCoalescerMixin {
     private void fcr$observeRebuildBurst(ChunkBuilderTask<?> task, boolean important,
                                          Consumer<?> consumer, CallbackInfoReturnable<ChunkJobTyped<?, ?>> cir) {
         try {
-            if (!FcrRuntime.active(OptimizationModule.SODIUM_REDSTONE_COALESCING) || task == null) {
+            if (!FcrRuntime.active(OptimizationModule.SODIUM_REDSTONE_COALESCING) || task == null
+                    || task.getRenderSection() == null) {
                 return;
             }
-            long key = task.getRenderSection() == null ? 0L
-                    : (((long) task.getRenderSection().getChunkX() & 0x1FFFFFL) << 42)
+            long key = (((long) task.getRenderSection().getChunkX() & 0x1FFFFFL) << 42)
                     | (((long) task.getRenderSection().getChunkY() & 0x1FFFFFL) << 21)
                     | ((long) task.getRenderSection().getChunkZ() & 0x1FFFFFL);
             double windowMs = Math.max(16.0, NativeEngine.pacer().ewmaFrameMs() * 0.75);
             long now = System.nanoTime();
             long window = (long) (windowMs * 1_000_000.0);
-            // Keep the tiny Java table on the hot Sodium path. The Rust burst table is an
-            // optional, separately tested helper and is not called per scheduled task.
-            FCR_COALESCER.shouldSubmit(key, now, window);
+            // Observation only: Sodium still schedules every job (the burst's final state is
+            // never dropped). Marks folded by the window are counted so /fcr stats shows how
+            // much burst redundancy exists. The Rust burst table mirrors this off hot path.
+            if (!FCR_COALESCER.shouldSubmit(key, now, window)) {
+                FcrRuntime.counters().increment(Counter.REDSTONE_COALESCED);
+            }
         } catch (Throwable ignored) {
             // Telemetry must never disrupt Sodium scheduling.
         }

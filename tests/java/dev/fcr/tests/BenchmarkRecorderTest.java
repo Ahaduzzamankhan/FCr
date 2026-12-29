@@ -27,7 +27,7 @@ class BenchmarkRecorderTest {
         FrameStats stats = new FrameStats(64);
         GcStats gc = new GcStats();
         Counters counters = new Counters();
-        assertTrue(recorder.start(file, 10));
+        assertTrue(recorder.start(file, 10, counters, gc));
         assertTrue(recorder.isActive());
         assertEquals(file, recorder.path());
         for (int i = 0; i < 25; i++) {

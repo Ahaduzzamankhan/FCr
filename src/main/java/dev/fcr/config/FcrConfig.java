@@ -125,7 +125,7 @@ public final class FcrConfig {
         return PerformanceProfile.fromString(this.getRaw("profile"));
     }
 
-    /** Switches the profile, saves the file and returns the new profile. */
+    /** Switches the profile in memory and returns it. Callers persist via {@link #save()}. */
     public synchronized PerformanceProfile setProfile(PerformanceProfile profile) {
         PerformanceProfile chosen = profile == null ? PerformanceProfile.BALANCED : profile;
         this.properties.setProperty("profile", chosen.id());
@@ -192,7 +192,10 @@ public final class FcrConfig {
         return this.profile() == PerformanceProfile.MAX_EFFICIENCY ? Math.min(2000, base * 2) : base;
     }
 
-    /** Updates one key in memory and saves the file. Used by the GUI. */
+    /**
+     * Updates one key in memory only. Callers persist via {@link #save()} (the Sodium options
+     * entrypoint saves after each change).
+     */
     public synchronized void set(String key, String value) {
         if (key == null || value == null || !DEFAULTS.containsKey(key)) {
             return;

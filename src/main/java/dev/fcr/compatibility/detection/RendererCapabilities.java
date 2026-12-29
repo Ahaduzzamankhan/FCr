@@ -32,21 +32,6 @@ public record RendererCapabilities(String terrainOwnerId, Set<String> presentMod
         return this.capabilityOwners.keySet();
     }
 
-    /**
-     * Returns a copy where FCr owns every primary rendering capability. Used when FCr took over
-     * as primary renderer, so module gating sees no foreign conflict for the bypassed parts while
-     * foreign non-rendering capabilities (shaders, immediate buffering, worldgen) stay untouched.
-     */
-    public RendererCapabilities withFcrOwnership(String fcrId) {
-        Map<RendererCapability, String> owners = new java.util.EnumMap<>(RendererCapability.class);
-        owners.putAll(this.capabilityOwners);
-        for (RendererCapability capability : RendererCapability.PRIMARY_CAPABILITIES) {
-            owners.put(capability, fcrId);
-        }
-        return new RendererCapabilities(fcrId, this.presentMods, this.optimizersPresent, this.activeAdapters,
-                java.util.Collections.unmodifiableMap(owners), this.adapterErrors);
-    }
-
     public String describe() {
         String owner = this.terrainOwnerId == null ? "vanilla" : this.terrainOwnerId;
         String optimizers = this.optimizersPresent.isEmpty() ? "none" : String.join(", ", this.optimizersPresent);

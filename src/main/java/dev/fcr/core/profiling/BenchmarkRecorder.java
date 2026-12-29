@@ -59,8 +59,18 @@ public final class BenchmarkRecorder implements AutoCloseable {
     private long prevSpinParks;
     private long prevCpuNanos;
     private boolean prevCpuValid;
+    private boolean baselinesValid;
 
     public synchronized boolean start(Path file, int framesPerSample) {
+        return this.start(file, framesPerSample, null, null);
+    }
+
+    /**
+     * Starts recording with counter baselines snapshotted immediately, so every delta in the
+     * CSV covers only activity after this call (a restarted recording never inherits
+     * inter-session counts). Null counters/GC fall back to first-frame snapshotting.
+     */
+    public synchronized boolean start(Path file, int framesPerSample, Counters counters, GcStats gcStats) {
         this.close();
         if (file == null) {
             return false;
@@ -82,6 +92,28 @@ public final class BenchmarkRecorder implements AutoCloseable {
             this.startNanos = System.nanoTime();
             this.windowStartNanos = this.startNanos;
             this.prevCpuValid = false;
+            // Baselines snapshot now (or on the first frame when no counters were supplied),
+            // so a restarted recording never includes activity from before it started (and
+            // the first row's heap delta is not the whole heap when prevHeap was 0).
+            this.baselinesValid = false;
+            if (counters != null && gcStats != null) {
+                GcStats.Snapshot gc = gcStats.snapshot();
+                this.prevHeap = gc.heapUsedBytes();
+                this.prevGcCount = gc.gcCount();
+                this.prevGcTimeMs = gc.gcTimeMs();
+                this.prevTasksAdded = counters.get(Counter.TASKS_ADDED);
+                this.prevTasksPolled = counters.get(Counter.TASKS_POLLED);
+                this.prevTasksDropped = counters.get(Counter.TASKS_CANCELLED_DROPPED);
+                this.prevCompiles = counters.get(Counter.COMPILE_TASKS);
+                this.prevRecompiles = counters.get(Counter.RECOMPILE_TASKS);
+                this.prevCompileNanos = counters.get(Counter.COMPILE_NANOS);
+                this.prevVisgraph = counters.get(Counter.VISGRAPH_RESOLVES);
+                this.prevSnapshotReused = counters.get(Counter.SNAPSHOT_REUSED);
+                this.prevSnapshotCopies = counters.get(Counter.SNAPSHOT_COPIES);
+                this.prevFrustumReused = counters.get(Counter.FRUSTUM_REUSED);
+                this.prevSpinParks = counters.get(Counter.SPIN_PARKS);
+                this.baselinesValid = true;
+            }
             this.active = true;
             return true;
         } catch (IOException e) {
@@ -105,10 +137,28 @@ public final class BenchmarkRecorder implements AutoCloseable {
         this.onFrame(frameNanos, stats, gcStats, counters, SampleExtras.EMPTY);
     }
 
-    public void onFrame(long frameNanos, FrameStats stats, GcStats gcStats, Counters counters,
+    public synchronized void onFrame(long frameNanos, FrameStats stats, GcStats gcStats, Counters counters,
                         SampleExtras extras) {
         if (!this.active || frameNanos <= 0L) {
             return;
+        }
+        if (!this.baselinesValid && counters != null && gcStats != null) {
+            GcStats.Snapshot gc = gcStats.snapshot();
+            this.prevHeap = gc.heapUsedBytes();
+            this.prevGcCount = gc.gcCount();
+            this.prevGcTimeMs = gc.gcTimeMs();
+            this.prevTasksAdded = counters.get(Counter.TASKS_ADDED);
+            this.prevTasksPolled = counters.get(Counter.TASKS_POLLED);
+            this.prevTasksDropped = counters.get(Counter.TASKS_CANCELLED_DROPPED);
+            this.prevCompiles = counters.get(Counter.COMPILE_TASKS);
+            this.prevRecompiles = counters.get(Counter.RECOMPILE_TASKS);
+            this.prevCompileNanos = counters.get(Counter.COMPILE_NANOS);
+            this.prevVisgraph = counters.get(Counter.VISGRAPH_RESOLVES);
+            this.prevSnapshotReused = counters.get(Counter.SNAPSHOT_REUSED);
+            this.prevSnapshotCopies = counters.get(Counter.SNAPSHOT_COPIES);
+            this.prevFrustumReused = counters.get(Counter.FRUSTUM_REUSED);
+            this.prevSpinParks = counters.get(Counter.SPIN_PARKS);
+            this.baselinesValid = true;
         }
         this.windowFrames++;
         this.windowNanos += frameNanos;
@@ -118,9 +168,7 @@ public final class BenchmarkRecorder implements AutoCloseable {
         if (this.windowFrames < this.sampleFrames) {
             return;
         }
-        synchronized (this) {
-            this.writeRow(stats, gcStats, counters, extras == null ? SampleExtras.EMPTY : extras);
-        }
+        this.writeRow(stats, gcStats, counters, extras == null ? SampleExtras.EMPTY : extras);
     }
 
     private void writeRow(FrameStats stats, GcStats gcStats, Counters counters, SampleExtras extras) {
@@ -238,6 +286,13 @@ public final class BenchmarkRecorder implements AutoCloseable {
         } catch (IOException e) {
             System.err.println("[FCR] Benchmark write failed: " + e.getMessage());
             this.active = false;
+            try {
+                this.writer.close();
+            } catch (IOException ignored) {
+                // best effort
+            }
+            this.writer = null;
+            this.path = null;
         }
     }
 
@@ -253,5 +308,7 @@ public final class BenchmarkRecorder implements AutoCloseable {
             }
         }
         this.writer = null;
+        this.path = null;
+        this.baselinesValid = false;
     }
 }

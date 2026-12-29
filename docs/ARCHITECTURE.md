@@ -1,6 +1,6 @@
-# FCR architecture (Sodium companion)
+# FCR architecture (Sodium integration)
 
-FCR is a client-side Fabric companion for **Sodium 0.9.4** on Minecraft 26.4.1 (Java 25).
+FCR is a client-side Fabric mod for **Sodium 0.9.4** on Minecraft 26.4.1 (Java 25).
 Sodium remains the primary and sole renderer: shaders, RenderPearl state, vertex formats, GPU
 buffers, FRAPI, and Iris compatibility stay in Sodium. FCR accelerates CPU-side chunk preparation
 with a small Rust batch library and a pure-Java fallback.
@@ -19,7 +19,7 @@ with a small Rust batch library and a pure-Java fallback.
 ## Rust modules (`native/src`)
 
 - `lib.rs` — engine handle, worker pool, ABI 1/2 visibility/math exports.
-- `api.rs` — companion ABI 5 exports: `fcr_sched_*`, `fcr_section_should_skip`,
+- `api.rs` — ABI 5 exports: `fcr_sched_*`, `fcr_section_should_skip`,
   `fcr_sort_translucent_quads`, `fcr_redstone_*`.
 - `cpu.rs` — CPU-size-agnostic worker budget; Balanced reserves 25% (at least one core) for the
   render thread and integrated server.
@@ -54,7 +54,7 @@ Removed Rust modules: `renderer.rs`, `gpu.rs`, `render_pass.rs`, `shaders.rs`,
 - `SodiumSortingTaskMixin` — records large sorting jobs; Sodium's sorter remains authoritative.
 - `NativeEngine` / `NativeBindings` — slim FFM facade, ABI 5, Java fallback on any failure.
 - `FcrRuntime`, `FcrConfig`, `FcrCommands`, `FcrBridge` — no renderer-ownership state and no
-  standalone settings screen. Companion toggles live under `optimization.sodium.*` and only in
+  standalone settings screen. Sodium toggles live under `optimization.sodium.*` and only in
   Sodium's options screen.
 - `SodiumDirectionalVisGraphMixin` — restricts the Rust 36-bit mask to the correct Sodium bucket
   rows, so directional culling matches Sodium instead of over-drawing four full masks.

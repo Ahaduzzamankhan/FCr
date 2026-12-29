@@ -9,7 +9,7 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 
 /**
- * Downcall bindings to the loaded fcr_native companion library using the Foreign Function &amp;
+ * Downcall bindings to the loaded fcr_native library using the Foreign Function &amp;
  * Memory API. Only primitive buffers and opaque engine handles cross the boundary; no Java object
  * is passed to native code. The renderer, mesh, shader, and GPU symbols of ABI 3 were removed.
  */
@@ -420,8 +420,8 @@ public final class NativeBindings implements AutoCloseable {
     }
 
     public String lastError(MemorySegment engine) {
-        try {
-            MemorySegment buffer = this.arena.allocate(1024, 1);
+        try (Arena confined = Arena.ofConfined()) {
+            MemorySegment buffer = confined.allocate(1024, 1);
             int written = (int) this.lastError.invokeExact(engine, buffer, 1024);
             if (written <= 0) {
                 return "";

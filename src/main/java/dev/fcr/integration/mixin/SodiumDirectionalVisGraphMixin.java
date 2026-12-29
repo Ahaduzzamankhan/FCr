@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Sodium 0.9.4 companion hook: sends DirectionalVisGraph's compact 4096-bit opaque map to the
+ * Sodium 0.9.4 hook: sends DirectionalVisGraph's compact 4096-bit opaque map to the
  * Rust visibility BFS in one call and rebuilds Sodium's four VisibilitySet buckets from the
  * returned 36-bit face mask. Falls through to Sodium's Java implementation on any failure.
  */

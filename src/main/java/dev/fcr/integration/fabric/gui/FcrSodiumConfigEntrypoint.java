@@ -23,7 +23,9 @@ import net.minecraft.resources.Identifier;
  */
 public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
     private static final Identifier ICON = Identifier.fromNamespaceAndPath("fcr", "textures/gui/config-icon.png");
-    private static final StorageEventHandler SAVE = FcrRuntime.config()::save;
+    // Resolve the config on each save: a method reference captured here could bind the
+    // pre-bootstrap fallback config if this class loads before FcrRuntime.bootstrap().
+    private static final StorageEventHandler SAVE = () -> FcrRuntime.config().save();
 
     @Override
     public void registerConfigLate(ConfigBuilder builder) {
@@ -72,7 +74,7 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                         OptionImpact.LOW, 1, 64));
 
         OptionPageBuilder page = builder.createOptionPage()
-                .setName(Component.literal("FCR Companion"))
+                .setName(Component.literal("FCR"))
                 .addOptionGroup(chunk)
                 .addOptionGroup(engine);
 
@@ -101,7 +103,7 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
     private EnumOptionBuilder<PerformanceProfile> profileOption(ConfigBuilder builder) {
         return builder.createEnumOption(optionId("profile"), PerformanceProfile.class)
                 .setName(Component.literal("Performance Profile"))
-                .setTooltip(Component.literal("Balanced uses half the CPUs, Maximum Speed uses all allowed threads, Maximum Efficiency stays on the caller thread."))
+                .setTooltip(Component.literal("Balanced reserves render-thread headroom (25%, at least one core), Maximum Speed uses all allowed threads, Maximum Efficiency stays on the caller thread."))
                 .setDefaultValue(PerformanceProfile.BALANCED)
                 .setBinding(value -> {
                     FcrRuntime.config().setProfile(value);

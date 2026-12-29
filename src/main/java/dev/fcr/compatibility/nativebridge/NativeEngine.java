@@ -10,11 +10,11 @@ import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
 
 /**
- * Facade over the Rust companion engine with a safe Java fallback. Native code receives only
+ * Facade over the Rust native engine with a safe Java fallback. Native code receives only
  * primitive buffers: a 4096-bit opaque map, scheduler arrays, distance keys and index arrays.
  * Any native failure switches to the Java path and records a readable reason.
  *
- * <p>FCR is a Sodium companion. This class no longer exposes mesh, shader, GPU buffer, or renderer
+ * <p>FCR integrates with Sodium. This class no longer exposes mesh, shader, GPU buffer, or renderer
  * draw calls.</p>
  */
 public final class NativeEngine {
@@ -36,7 +36,7 @@ public final class NativeEngine {
     private static volatile NativeBindings bindings;
     private static volatile MemorySegment engine = MemorySegment.NULL;
     private static volatile boolean available;
-    private static int abiVersion;
+    private static volatile int abiVersion;
     private static int configuredThreads = 1;
     private static int configuredProfile;
     private static int configuredBatch = 16;
@@ -61,6 +61,9 @@ public final class NativeEngine {
             platformDisplay = platform.displayName();
             libraryFileName = platform.libraryFileName();
             libraryPath = "";
+            NativeBindings createdBindings = null;
+            MemorySegment createdHandle = null;
+            boolean installed = false;
             try {
                 NativeLibraryLoader.LoadResult result = NativeLibraryLoader.load(configDir);
                 if (!result.loaded()) {
@@ -68,39 +71,61 @@ public final class NativeEngine {
                     return;
                 }
                 libraryPath = result.detail();
-                NativeBindings createdBindings = new NativeBindings();
+                createdBindings = new NativeBindings();
                 int abi = createdBindings.abiVersion();
                 if (abi < NativeBindings.MIN_ABI || abi > NativeBindings.SUPPORTED_ABI) {
                     createdBindings.close();
+                    createdBindings = null;
                     unavailable("native ABI " + abi + " is outside supported range " + NativeBindings.MIN_ABI + ".." + NativeBindings.SUPPORTED_ABI);
                     return;
                 }
                 abiVersion = abi;
-                MemorySegment handle = createdBindings.engineCreate(configuredThreads, configuredProfile);
-                if (handle == null || handle.address() == 0L) {
+                createdHandle = createdBindings.engineCreate(configuredThreads, configuredProfile);
+                if (createdHandle == null || createdHandle.address() == 0L) {
                     createdBindings.close();
+                    createdBindings = null;
                     unavailable("native engine handle is null");
                     return;
                 }
                 // Verify the new handle with real native calls before reporting success.
-                int poolWorkers = createdBindings.maxWorkers(handle);
-                int activeNow = createdBindings.activeWorkers(handle);
-                long bytesNow = createdBindings.nativeBytes(handle);
+                int poolWorkers = createdBindings.maxWorkers(createdHandle);
+                int activeNow = createdBindings.activeWorkers(createdHandle);
+                long bytesNow = createdBindings.nativeBytes(createdHandle);
                 if (poolWorkers <= 0) {
-                    createdBindings.engineDestroy(handle);
+                    createdBindings.engineDestroy(createdHandle);
                     createdBindings.close();
+                    createdBindings = null;
+                    createdHandle = null;
                     unavailable("native engine reported a 0 worker pool");
                     return;
                 }
                 bindings = createdBindings;
-                engine = handle;
+                engine = createdHandle;
                 available = true;
+                installed = true;
                 status = Status.LOADED;
                 detail = "loaded " + platformId + " (ABI " + abi + (createdBindings.supportsMathExtensions() ? ", math" : "")
                         + (createdBindings.supportsPacing() ? ", pacing" : "")
                         + (createdBindings.supportsTranslucentSort() ? ", sorting" : "")
                         + (createdBindings.supportsRedstone() ? ", redstone" : "") + ") from " + result.detail();
             } catch (Throwable error) {
+                // Destroy/close the not-yet-installed locals: unavailable() only closes the
+                // static fields (already nulled by shutdownLocked), so without this the new
+                // bindings arena, Rust engine and worker threads would leak on every retry.
+                if (!installed && createdBindings != null) {
+                    if (createdHandle != null && createdHandle.address() != 0L) {
+                        try {
+                            createdBindings.engineDestroy(createdHandle);
+                        } catch (Throwable ignored) {
+                            // dropping the handle is still safe
+                        }
+                    }
+                    try {
+                        createdBindings.close();
+                    } catch (Throwable ignored) {
+                        // arena may already be closed
+                    }
+                }
                 unavailable("native init failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
             }
         }
@@ -241,14 +266,15 @@ public final class NativeEngine {
     }
 
     public static long resolveVisibility(long[] opaqueWords, int openCells, VisibilityMaskFlood.Scratch javaScratch) {
-        if (available) {
-            MemorySegment handle = engine;
-            NativeBindings current = bindings;
-            if (current != null && handle.address() != 0L) {
+        // The native call runs under LOCK: world-change destroys the Rust engine under the
+        // same lock, so capturing the handle lock-free would allow use-after-free calls into
+        // freed native memory. The Java fallback below runs outside the lock.
+        synchronized (LOCK) {
+            if (available && bindings != null && engine.address() != 0L) {
                 try {
-                    return current.visibilityOne(handle, opaqueWords, openCells);
+                    return bindings.visibilityOne(engine, opaqueWords, openCells);
                 } catch (Throwable error) {
-                    markFailed("native visibility call failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                    markFailedLocked("native visibility call failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
                 }
             }
         }
@@ -256,62 +282,64 @@ public final class NativeEngine {
     }
 
     /**
-     * Lock-free visibility call for Sodium worker threads. The Rust engine is thread-safe and
-     * uses per-thread scratch buffers, so concurrent section resolves must not serialize here.
+     * Visibility call for Sodium worker threads. Held under LOCK for the engine lifetime
+     * reason above (the call itself is short; the Rust side keeps per-thread scratch).
      */
     public static long resolveNativeOnly(long[] opaqueWords, int openCells) {
-        NativeBindings current = bindings;
-        MemorySegment handle = engine;
-        if (!available || current == null || handle.address() == 0L) {
-            return -1L;
-        }
-        try {
-            return current.visibilityOne(handle, opaqueWords, openCells);
-        } catch (Throwable error) {
-            unavailable("native visibility call failed: " + error);
-            return -1L;
+        synchronized (LOCK) {
+            if (!available || bindings == null || engine.address() == 0L) {
+                return -1L;
+            }
+            try {
+                return bindings.visibilityOne(engine, opaqueWords, openCells);
+            } catch (Throwable error) {
+                markFailedLocked("native visibility call failed: " + error);
+                return -1L;
+            }
         }
     }
 
     /** 1 = submit rebuild, 0 = folded into a recent mark, -1 = native path unavailable. */
     public static int redstoneObserve(long sectionKey, long nowNanos, long windowNanos) {
-        NativeBindings current = bindings;
-        MemorySegment handle = engine;
-        if (!available || current == null || handle.address() == 0L || !current.supportsRedstone()) {
-            return -1;
-        }
-        try {
-            return current.redstoneObserve(handle, sectionKey, nowNanos, windowNanos);
-        } catch (Throwable error) {
-            return -1;
+        synchronized (LOCK) {
+            if (!available || bindings == null || engine.address() == 0L || !bindings.supportsRedstone()) {
+                return -1;
+            }
+            try {
+                return bindings.redstoneObserve(engine, sectionKey, nowNanos, windowNanos);
+            } catch (Throwable error) {
+                markFailedLocked("native redstone observe failed: " + error);
+                return -1;
+            }
         }
     }
 
     public static void redstoneReset() {
-        NativeBindings current = bindings;
-        MemorySegment handle = engine;
-        if (!available || current == null || handle.address() == 0L || !current.supportsRedstone()) {
-            return;
-        }
-        try {
-            current.redstoneReset(handle);
-        } catch (Throwable ignored) {
-            // Java coalescer remains available on failure
+        synchronized (LOCK) {
+            if (!available || bindings == null || engine.address() == 0L || !bindings.supportsRedstone()) {
+                return;
+            }
+            try {
+                bindings.redstoneReset(engine);
+            } catch (Throwable error) {
+                markFailedLocked("native redstone reset failed: " + error);
+            }
         }
     }
 
     /** Returns {seen, coalesced} from the native redstone burst table, or null when unavailable. */
     public static long[] redstoneStats() {
-        NativeBindings current = bindings;
-        MemorySegment handle = engine;
-        if (!available || current == null || handle.address() == 0L || !current.supportsRedstone()) {
-            return null;
-        }
-        try {
-            long[] out = new long[2];
-            return current.redstoneStats(handle, out) ? out : null;
-        } catch (Throwable error) {
-            return null;
+        synchronized (LOCK) {
+            if (!available || bindings == null || engine.address() == 0L || !bindings.supportsRedstone()) {
+                return null;
+            }
+            try {
+                long[] out = new long[2];
+                return bindings.redstoneStats(engine, out) ? out : null;
+            } catch (Throwable error) {
+                markFailedLocked("native redstone stats failed: " + error);
+                return null;
+            }
         }
     }
 
@@ -553,156 +581,181 @@ public final class NativeEngine {
         }
     }
 
-    private static NativeBindings pacingBindings() {
-        synchronized (LOCK) {
-            if (!available || abiVersion < 3 || bindings == null || !bindings.supportsPacing()) {
-                return null;
-            }
-            return bindings;
-        }
-    }
-
-    private static MemorySegment rendererEngine() {
-        synchronized (LOCK) {
-            if (!available || engine == null || engine.address() == 0L) {
-                return null;
-            }
-            return engine;
-        }
+    /** Caller must hold LOCK. All pacing calls run under LOCK so the engine can never be
+     *  destroyed (world change) while a call is in flight on another thread. */
+    private static boolean pacingReadyLocked() {
+        return available && abiVersion >= 3 && bindings != null && bindings.supportsPacing()
+                && engine != null && engine.address() != 0L;
     }
 
     public static void schedConfigure(int recompileQuota, double rekeyDistanceBlocks) {
-        NativeBindings b = pacingBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return;
+        synchronized (LOCK) {
+            if (!pacingReadyLocked()) {
+                return;
+            }
+            try {
+                bindings.schedConfigure(engine, Math.max(0, recompileQuota), rekeyDistanceBlocks);
+            } catch (Throwable error) {
+                markFailedLocked("native sched configure failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+            }
         }
-        b.schedConfigure(e, Math.max(0, recompileQuota), rekeyDistanceBlocks);
     }
 
     public static int schedAdd(long taskId, int x, int y, int z, boolean recompile) {
-        NativeBindings b = pacingBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return -1;
+        synchronized (LOCK) {
+            if (!pacingReadyLocked()) {
+                return -1;
+            }
+            try {
+                return bindings.schedAdd(engine, taskId, x, y, z, recompile);
+            } catch (Throwable error) {
+                markFailedLocked("native sched add failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return -1;
+            }
         }
-        return b.schedAdd(e, taskId, x, y, z, recompile);
     }
 
     public static int schedRemove(long taskId) {
-        NativeBindings b = pacingBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
+        synchronized (LOCK) {
+            if (!pacingReadyLocked()) {
+                return 0;
+            }
+            try {
+                return bindings.schedRemove(engine, taskId);
+            } catch (Throwable error) {
+                markFailedLocked("native sched remove failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return 0;
+            }
         }
-        return b.schedRemove(e, taskId);
     }
 
     public static void schedSetCamera(double x, double y, double z) {
-        NativeBindings b = pacingBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return;
+        synchronized (LOCK) {
+            if (!pacingReadyLocked()) {
+                return;
+            }
+            try {
+                bindings.schedSetCamera(engine, x, y, z);
+            } catch (Throwable error) {
+                markFailedLocked("native sched set camera failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+            }
         }
-        b.schedSetCamera(e, x, y, z);
     }
 
     public static long schedPoll() {
-        NativeBindings b = pacingBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return -1L;
+        synchronized (LOCK) {
+            if (!pacingReadyLocked()) {
+                return -1L;
+            }
+            try {
+                return bindings.schedPoll(engine);
+            } catch (Throwable error) {
+                markFailedLocked("native sched poll failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return -1L;
+            }
         }
-        return b.schedPoll(e);
     }
 
     public static int schedSize() {
-        NativeBindings b = pacingBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
+        synchronized (LOCK) {
+            if (!pacingReadyLocked()) {
+                return 0;
+            }
+            try {
+                return bindings.schedSize(engine);
+            } catch (Throwable error) {
+                markFailedLocked("native sched size failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return 0;
+            }
         }
-        return b.schedSize(e);
     }
 
     public static int schedClear() {
-        NativeBindings b = pacingBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
+        synchronized (LOCK) {
+            if (!pacingReadyLocked()) {
+                return 0;
+            }
+            try {
+                return bindings.schedClear(engine);
+            } catch (Throwable error) {
+                markFailedLocked("native sched clear failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return 0;
+            }
         }
-        return b.schedClear(e);
     }
 
     public static void schedSetCameraMotion(double x, double y, double z,
                                             double lookX, double lookY, double lookZ,
                                             double velX, double velY, double velZ) {
-        NativeBindings b = pacingBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return;
-        }
-        try {
-            b.schedSetCameraMotion(e, x, y, z, lookX, lookY, lookZ, velX, velY, velZ);
-        } catch (Throwable error) {
-            markFailed("native camera motion failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+        synchronized (LOCK) {
+            if (!pacingReadyLocked()) {
+                return;
+            }
+            try {
+                bindings.schedSetCameraMotion(engine, x, y, z, lookX, lookY, lookZ, velX, velY, velZ);
+            } catch (Throwable error) {
+                markFailedLocked("native camera motion failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+            }
         }
     }
 
     public static int schedReportFrameTime(double frameMs, double targetFrameMs) {
         PACER.onFrameEnd(frameMs);
-        NativeBindings b = pacingBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return PACER.allowedTasksThisFrame();
-        }
-        try {
-            return b.schedReportFrameTime(e, frameMs, targetFrameMs);
-        } catch (Throwable error) {
-            markFailed("native frame time report failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
-            return PACER.allowedTasksThisFrame();
+        synchronized (LOCK) {
+            if (!pacingReadyLocked()) {
+                return PACER.allowedTasksThisFrame();
+            }
+            try {
+                return bindings.schedReportFrameTime(engine, frameMs, targetFrameMs);
+            } catch (Throwable error) {
+                markFailedLocked("native frame time report failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return PACER.allowedTasksThisFrame();
+            }
         }
     }
 
     public static void schedSetPacingLimits(double targetFrameMs, int maxBatch, int maxUploadBudgetBytes) {
         PACER.configure(targetFrameMs, maxBatch, maxUploadBudgetBytes);
-        NativeBindings b = pacingBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return;
-        }
-        try {
-            b.schedSetPacingLimits(e, maxBatch, maxUploadBudgetBytes);
-        } catch (Throwable error) {
-            markFailed("native pacing limits failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+        synchronized (LOCK) {
+            if (!pacingReadyLocked()) {
+                return;
+            }
+            try {
+                bindings.schedSetPacingLimits(engine, maxBatch, maxUploadBudgetBytes);
+            } catch (Throwable error) {
+                markFailedLocked("native pacing limits failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+            }
         }
     }
 
     public static int schedPollBatch(long[] outIds, int[] outRecompile, int maxCount, boolean respectBudget) {
-        NativeBindings b = pacingBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null) {
-            return 0;
-        }
-        try {
-            return b.schedPollBatch(e, outIds, outRecompile, maxCount, respectBudget);
-        } catch (Throwable error) {
-            markFailed("native batch poll failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
-            return 0;
+        synchronized (LOCK) {
+            if (!pacingReadyLocked()) {
+                return 0;
+            }
+            try {
+                return bindings.schedPollBatch(engine, outIds, outRecompile, maxCount, respectBudget);
+            } catch (Throwable error) {
+                markFailedLocked("native batch poll failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return 0;
+            }
         }
     }
 
     public static boolean schedStats(NativeBindings.SchedulerStats out) {
-        NativeBindings b = pacingBindings();
-        MemorySegment e = rendererEngine();
-        if (b == null || e == null || out == null) {
+        if (out == null) {
             return false;
         }
-        try {
-            return b.schedStats(e, out);
-        } catch (Throwable error) {
-            markFailed("native scheduler stats failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
-            return false;
+        synchronized (LOCK) {
+            if (!pacingReadyLocked()) {
+                return false;
+            }
+            try {
+                return bindings.schedStats(engine, out);
+            } catch (Throwable error) {
+                markFailedLocked("native scheduler stats failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return false;
+            }
         }
     }
 
@@ -715,18 +768,19 @@ public final class NativeEngine {
             PACER.recordSkippedEmpty();
             return 1;
         }
-        NativeBindings b = pacingBindings();
-        if (b != null) {
-            try {
-                int decision = b.sectionShouldSkip(opaqueWords, nonAirBlocks);
-                if (decision == 1) {
-                    PACER.recordSkippedEmpty();
-                } else if (decision == 2) {
-                    PACER.recordSkippedOpaque();
+        synchronized (LOCK) {
+            if (pacingReadyLocked()) {
+                try {
+                    int decision = bindings.sectionShouldSkip(opaqueWords, nonAirBlocks);
+                    if (decision == 1) {
+                        PACER.recordSkippedEmpty();
+                    } else if (decision == 2) {
+                        PACER.recordSkippedOpaque();
+                    }
+                    return decision;
+                } catch (Throwable error) {
+                    markFailedLocked("native section skip failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
                 }
-                return decision;
-            } catch (Throwable error) {
-                markFailed("native section skip failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
             }
         }
         if (opaqueWords != null && opaqueWords.length >= 64) {
@@ -750,15 +804,17 @@ public final class NativeEngine {
      * indices, or -1 when the native sorter is unavailable (caller keeps Sodium's Java sorter).
      */
     public static int sortTranslucentQuads(float[] keys, int[] indices, int count) {
-        if (!available || abiVersion < 4 || bindings == null || count <= 0) {
-            return -1;
-        }
-        try {
-            int processed = bindings.sortTranslucentQuads(keys, indices, count);
-            return processed == count ? processed : -1;
-        } catch (Throwable error) {
-            markFailed("native translucent sort failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
-            return -1;
+        synchronized (LOCK) {
+            if (!available || abiVersion < 4 || bindings == null || engine == null || engine.address() == 0L || count <= 0) {
+                return -1;
+            }
+            try {
+                int processed = bindings.sortTranslucentQuads(keys, indices, count);
+                return processed == count ? processed : -1;
+            } catch (Throwable error) {
+                markFailedLocked("native translucent sort failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                return -1;
+            }
         }
     }
 }

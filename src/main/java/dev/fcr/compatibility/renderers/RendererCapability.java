@@ -1,8 +1,5 @@
 package dev.fcr.compatibility.renderers;
 
-import java.util.EnumSet;
-import java.util.Set;
-
 /**
  * What a renderer or mod adapter takes responsibility for. FCR decides per module which
  * capabilities would collide with its hooks, so adding a renderer never disables unrelated FCR
@@ -26,18 +23,5 @@ public enum RendererCapability {
     /** Owns immediate-mode buffering for entities, text and GUI. */
     IMMEDIATE_BUFFERING,
     /** Owns world generation / chunk I/O scheduling. */
-    WORLDGEN_SCHEDULING;
-
-    /**
-     * Capabilities FCr implements and can own as the primary renderer. Shader pipelines (Iris),
-     * immediate-mode buffering (ImmediatelyFast/Sodium features) and world generation scheduling
-     * (C2ME) are never taken over.
-     */
-    public static final Set<RendererCapability> PRIMARY_CAPABILITIES = java.util.Collections.unmodifiableSet(
-            EnumSet.of(TERRAIN_COMPILATION, CHUNK_TASK_SCHEDULING, TERRAIN_EXTRACTION,
-                    VISIBILITY_COMPUTATION, SECTION_COPY, FRUSTUM_ALLOCATION));
-
-    public boolean primaryCapability() {
-        return PRIMARY_CAPABILITIES.contains(this);
-    }
+    WORLDGEN_SCHEDULING
 }

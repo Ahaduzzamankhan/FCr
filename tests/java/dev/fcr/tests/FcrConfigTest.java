@@ -39,7 +39,7 @@ class FcrConfigTest {
     }
 
     @Test
-    void companionTogglesPersist(@TempDir Path dir) throws Exception {
+    void sodiumTogglesPersist(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("fcr.properties");
         FcrConfig config = FcrConfig.load(file);
         config.setBoolean("optimization.sodium.directionalVisGraph", false);

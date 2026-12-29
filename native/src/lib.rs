@@ -1,4 +1,4 @@
-//! FCR native companion engine.
+//! FCR native engine.
 //!
 //! Pure Rust standard library, C ABI, no JNI types. Java calls these functions through the
 //! Foreign Function & Memory API (`java.lang.foreign`) with plain primitive arrays. No Java

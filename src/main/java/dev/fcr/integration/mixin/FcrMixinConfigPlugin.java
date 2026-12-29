@@ -12,7 +12,7 @@ import java.util.Set;
 
 /**
  * Gates FCR mixins on the module registry. Sodium hooks are applied only when the Sodium family
- * is loaded and the matching companion module is enabled. FCR never takes over rendering.
+ * is loaded and the matching Sodium module is enabled. FCR never takes over rendering.
  */
 public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
     private String mixinPackage;
@@ -41,7 +41,7 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         if (MixinBindings.isAlwaysApplied(simple)) {
             return true;
         }
-        if (MixinBindings.isSodiumCompanion(simple)) {
+        if (MixinBindings.isSodiumIntegration(simple)) {
             if (!FabricBootstrap.sodiumFamilyLoaded()) {
                 return false;
             }

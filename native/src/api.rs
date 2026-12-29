@@ -1,4 +1,4 @@
-//! Slim companion C ABI for FCR.
+//! Slim C ABI for FCR.
 //!
 //! Rust handles coarse batch kernels only: chunk-task scheduling/pacing, the 4096-cell
 //! visibility mask, empty/opaque pre-filtering, and translucent quad index sorting.

@@ -4,7 +4,7 @@ FCR has two test layers.
 
 ## 1. Automated tests (no game needed)
 
-`gradle test` runs 30 JUnit 6 tests against the pure-Java core:
+`gradle test` runs the JUnit 6 tests against the pure-Java core:
 
 - `TaskSchedulerEquivalenceTest` — random operation sequences (add, cancel, camera move, poll) compare
   the heap scheduler with the reference linear scan for quotas 0, 1, 2 and 4. Poll order must be
@@ -20,23 +20,14 @@ FCR has two test layers.
 - `RendererDetectorTest` — renderer and optimization-mod detection with a fake mod list.
 - `FrameStatsTest` — average FPS, 1% low FPS, invalid frames, reset, backoff policy.
 - `BenchmarkRecorderTest` — CSV header/column count, one row per sample window, counter deltas.
-- `RendererOwnershipTest` — primary renderer OFF keeps the previous renderer; ON with vanilla takes
-  ownership; ON with Sodium needs a verified APPLIED takeover, falls back on pending/unsupported
-  or missing reports; disabled required modules block ownership; non-rendering capabilities
-  (Iris, C2ME, ImmediatelyFast) are preserved; module gating follows the resolved ownership.
-- `RendererOverrideJarTest` — the generated companion mod metadata contains only the overlapping
-  Sodium-family options (`mixin.core`, `mixin.features.render.world`,
-  `mixin.features.render.entity`, `mixin.features.render.immediate`,
-  `mixin.features.render.particle`, `mixin.features.render.gui`) and keeps the Sodium options GUI,
-  texture animations and workarounds groups enabled.
-- `FcrConfigTest` — includes default OFF and persistence of `renderer.primary`.
+- `FcrConfigTest` — also covers persistence of the `optimization.sodium.*` toggles and that the
+  removed `renderer.primary` key stays unknown.
 
-## 1.1 Primary renderer ownership checks
+## 1.1 Sodium integration checks
 
-Offline validation covers the ownership planner, takeover reports, config persistence, override
-JAR generation and module gating. The in-game toggle, Sodium-family companion override, GUI
-status and frame ownership hook are **not** run automatically; the user tests those manually.
-No in-game test or benchmark is part of this validation.
+Offline validation covers config persistence and module gating. The in-game Sodium options page,
+F3 entry and mixin application against Sodium 0.9.4 are **not** run automatically; the user tests
+those manually. No in-game test or benchmark is part of this validation.
 
 ## 2. Micro benchmark tool
 
@@ -59,7 +50,7 @@ in `run/config/fcr.properties`. Results are written to `run/config/fcr/benchmark
 Runs done on this machine (Intel HD Graphics 530 integrated graphics, 4 logical processors, 2 GB
 dev heap, render distance 5, 1280x720 window):
 
-1. **Sodium 0.9.4 + Sodium Extra 0.9.10 + Lithium 0.27.1 + ModMenu 22.0.0-rc.3 + FCR 1.0.0**
+1. **Sodium 0.9.4 + Sodium Extra 0.9.10 + Lithium 0.27.1 + ModMenu 22.0.0-rc.3 + FCR 0.1.3**
    (jars in `run/mods`). Log confirmed 59 mods loaded, FCR detected `terrain renderer: sodium` and
    disabled the seven vanilla-pipeline modules, kept `frustumReuse` and `profiling`. The world
    loaded, the benchmark ran for 25 s and wrote a CSV (`docs/measurements/sodium-0.9.4-fcr-benchmark.csv`).

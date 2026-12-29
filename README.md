@@ -1,6 +1,6 @@
-# FCR — Fast Chunk Renderer Companion
+# FCR — Fast Chunk Renderer
 
-FCR is a client-side Fabric companion for **Minecraft Java Edition 26.4.1** (Java 25) and
+FCR is a client-side Fabric mod for **Minecraft Java Edition 26.4.1** (Java 25) and
 **Sodium 0.9.4**. Sodium remains the sole rendering engine. FCR accelerates CPU chunk preparation
 with coarse Rust batch kernels and keeps a pure-Java fallback.
 
@@ -22,7 +22,7 @@ Source code: <https://github.com/Ahaduzzamankhan/FCr>
 
 - It does not replace Sodium or own terrain shaders, vertex formats, GPU buffers, or draw passes.
 - It does not load without Sodium.
-- It does not use a primary-renderer takeover, companion override jar, or renderer ownership.
+- It does not use a primary-renderer takeover or renderer ownership.
 - It does not replace or redesign the vanilla F3 screen.
 
 ## Configuration and GUI
@@ -30,7 +30,7 @@ Source code: <https://github.com/Ahaduzzamankhan/FCr>
 Sodium is a required dependency; FCR does not load without Sodium 0.9.4 or newer. Settings live
 only in Sodium's options screen as the **FCR** mod page, with Sodium's own widgets, colors and
 search. The old standalone FCR screen, F8 key, pause button, ModMenu screen and `/fcr gui` command
-were removed. Config is `config/fcr.properties`. Companion toggles include:
+were removed. Config is `config/fcr.properties`. Sodium toggles include:
 
 - `optimization.sodium.directionalVisGraph`
 - `optimization.sodium.workerPacing`

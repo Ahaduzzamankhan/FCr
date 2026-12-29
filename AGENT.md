@@ -5,7 +5,7 @@ Build **FCR** into a **100% Sodium-independent** Rust-powered primary chunk rend
 
 ## Target Environment
 - **Repo**: `C:\Users\Fluxenite\Documents\FCr`
-- **Stack**: Minecraft `26.4.1`, Fabric Loader `0.20.1`, Java `25`, ModMenu `22.+`, `mod_version=1.0.0`, optional `sodium_version=0.9.4+mc26.4`
+- **Stack**: Minecraft `26.4.1`, Fabric Loader `0.20.1`, Java `25`, ModMenu `22.+`, `mod_version=0.1.3`, optional `sodium_version=0.9.4+mc26.4`
 - **Source of Truth (Vanilla Formats & Rules)**: `C:\Users\Fluxenite\Documents\FCr\decompiled\`
 - **Hardware Baseline**: `i5-6500` (4 cores), `Intel(R) HD Graphics 530`, `OpenGL 3.3.0 - Build 31.0.101.2111`, `1280x720`, `Multi-draw: Off`
 - **Primary Log**: `run\logs\latest.log` (and legacy `FastClient.log`)
@@ -50,8 +50,8 @@ cargo test --release --manifest-path native/Cargo.toml
 gradle fcrNativeHost
 gradle clean build -x test
 
-$src = "build\libs\fcr-1.0.0.jar"
-$dst = "build\libs\fcr-1.0.0-windows-only.jar"
+$src = "build\libs\fcr-0.1.3.jar"
+$dst = "build\libs\fcr-0.1.3-windows-only.jar"
 Copy-Item $src $dst -Force
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open($dst, [System.IO.Compression.ZipArchiveMode]::Update)

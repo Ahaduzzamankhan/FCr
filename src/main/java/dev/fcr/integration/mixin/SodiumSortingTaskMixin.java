@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Sodium 0.9.4 translucent-sort hook. Sodium's BSP/topological sorter stays authoritative for
- * correctness. Large sorting jobs are counted for the companion stats; tiny jobs never touch the
+ * correctness. Large sorting jobs are counted in FCR stats; tiny jobs never touch the
  * native path. The Rust contiguous index sorter is exposed through {@link NativeEngine} for flat
  * batch callers and exercised by the native tests.
  */
@@ -30,7 +30,7 @@ public abstract class SodiumSortingTaskMixin {
                 FcrRuntime.counters().increment(Counter.TRANSLUCENT_SORT_BATCHES);
             }
         } catch (Throwable ignored) {
-            // Companion observation must never affect Sodium sorting.
+            // FCR observation must never affect Sodium sorting.
         }
     }
 }

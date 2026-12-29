@@ -19,7 +19,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 public final class FcrDebugEntry implements DebugScreenEntry {
     public static final ResourceKey<DebugScreenEntry> KEY = ResourceKey.create(
             ClientRegistries.DEBUG_SCREEN_ENTRY,
-            Identifier.fromNamespaceAndPath("fcr", "companion"));
+            Identifier.fromNamespaceAndPath("fcr", "sodium"));
 
     @Override
     public void display(DebugScreenDisplayer displayer, Level level, LevelChunk clientChunk, LevelChunk serverChunk) {
