@@ -20,10 +20,17 @@
 - **MC 26.4+ Mixin hooks**: `ChunkGeneratorBiomesMixin.java` and `NoiseBasedChunkGeneratorMixin.java`, registered in `src/main/resources/fcr.mixins.json` and gated by `isMinecraftAtLeast26_4()` in `FcrMixinConfigPlugin.java`.
 
 ### Live-Wired at Runtime (MC 26.4+)
-- **`createBiomes` (Stage 4: 4×4×4 → 16×16×16 biome upscaling)** — `ChunkGeneratorBiomesMixin.fcr$createBiomes` calls `NativeBiomeResolver.tryCreateBiomes(...)` which executes `fcr_worldgen_upscale_biomes` in Rust in a single batched FFM call per chunk via `NativeEngine.worldgen()`, with uniform-section fast paths and clean fallback to vanilla when native worldgen symbols are unavailable.
+- **`createBiomes` (Stage 4: 4×4×4 → 16×16×16 biome upscaling)** — `ChunkGeneratorBiomesMixin.fcr$createBiomes` calls `NativeBiomeResolver.tryCreateBiomes(...)` which executes `fcr_worldgen_upscale_biomes` in Rust in a single batched FFM call per chunk via `NativeEngine.worldgen()`, with uniform-section fast paths and clean fallback to vanilla `CachedChunkBiomeResolver` on any error.
+
+### Serialized Pipeline & Parity Harness Written (Untested Locally)
+- **`native/src/worldgen/plan.rs`** — Full decoder and executor for serialized `NoiseStack[]`, full `DensityProgram` (including `Noise`, `ShiftNoise`, `RangeChoice`, `Pow`, `Round`, `Slice`, `BlendDensity`, `EndIsland`), `SurfaceProgram`, `BlockFlags[]`, section counters, and all 4 `HeightmapSet` outputs + unit test.
+- **`fcr_worldgen_build_terrain_plan`** — `catch_unwind`-guarded C entrypoint in `ffi.rs` bound optionally in `WorldgenBindings.java`.
+- **`NoiseRouterSerializer.java`** — Flat bytecode serializer for `NoiseStack`, `DensityProgram`, `SurfaceProgram`, and `BlockFlags` returning `Optional.empty()` on unsupported custom/modded nodes.
+- **`GenerationPlan.applyTerrainOutput(...)`** — Writes Rust-generated section blocks, recalculates section counts, and commits all 4 `Heightmap.Types` (`WORLD_SURFACE_WG`, `OCEAN_FLOOR_WG`, `MOTION_BLOCKING`, `MOTION_BLOCKING_NO_LEAVES`) into `ChunkAccess`.
+- **`tests/java/dev/fcr/worldgen/WorldgenParityTest.java`** — JUnit 5 parity test suite covering RNG determinism, `GenerationPlan` guards, and serializer unsupported-node rejection.
 
 ### Still Fallback-Gated (Not Yet Active at Runtime)
-- **`createNoiseBiomes` and `buildTerrain`** remain gated to vanilla Java (`GenerationPlan.tryNoiseBiomes` / `tryBuildTerrain` return `false`) until full `DensityProgram` + `NoiseStack` serialization from Minecraft registries and `ChunkAccess` block/heightmap write-back are wired.
+- **`createNoiseBiomes` and `buildTerrain`** remain gated to vanilla Java (`GenerationPlan.tryNoiseBiomes` / `tryBuildTerrain` return `false`) until local tests + golden-chunk parity pass and Minecraft registry AST traversal populates `NoiseRouterSerializer.Builder` automatically.
 
 ---
 

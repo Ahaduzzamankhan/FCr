@@ -119,4 +119,48 @@ public final class GenerationPlan {
     public static boolean tryBuildTerrain(boolean blenderEmpty) {
         return canAccelerate(blenderEmpty) && false;
     }
+
+    //? if >=26.4 {
+    public static boolean applyTerrainOutput(
+            net.minecraft.world.level.chunk.ChunkAccess chunk,
+            net.minecraft.world.level.block.state.BlockState[] palette,
+            int[] outBlocks,
+            int sectionsCount) {
+        if (chunk == null || palette == null || outBlocks == null || sectionsCount <= 0) {
+            return false;
+        }
+        if (outBlocks.length < sectionsCount * 4096) {
+            return false;
+        }
+        net.minecraft.world.level.chunk.LevelChunkSection[] sections = chunk.getSections();
+        if (sections.length < sectionsCount) {
+            return false;
+        }
+        for (int s = 0; s < sectionsCount; s++) {
+            net.minecraft.world.level.chunk.LevelChunkSection section = sections[s];
+            int base = s * 4096;
+            for (int y = 0; y < 16; y++) {
+                int yBase = base + (y << 8);
+                for (int z = 0; z < 16; z++) {
+                    int zBase = yBase + (z << 4);
+                    for (int x = 0; x < 16; x++) {
+                        int id = outBlocks[zBase + x];
+                        if (id >= 0 && id < palette.length) {
+                            section.setBlockState(x, y, z, palette[id], false);
+                        }
+                    }
+                }
+            }
+            section.recalcBlockCounts();
+        }
+        net.minecraft.world.level.levelgen.Heightmap.primeHeightmaps(
+                chunk,
+                java.util.EnumSet.of(
+                        net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG,
+                        net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG,
+                        net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,
+                        net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES));
+        return true;
+    }
+    //?}
 }

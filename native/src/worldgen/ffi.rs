@@ -390,6 +390,136 @@ pub unsafe extern "C" fn fcr_worldgen_carve_ellipsoid_batch(
     }
 }
 
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn fcr_worldgen_build_terrain_plan(
+    stack_layer_counts: *const u32,
+    stack_count: u32,
+    layers_f64: *const f64,
+    total_layers: u32,
+    program_nodes_f32: *const f32,
+    node_count: u32,
+    final_density_root: u32,
+    surface_ops_i32: *const i32,
+    surface_op_count: u32,
+    block_flags_u8: *const u8,
+    block_flag_count: u32,
+    sea_level: i32,
+    lava_level: i32,
+    water_state_id: u32,
+    lava_state_id: u32,
+    fluids_enabled: u8,
+    default_block_id: u32,
+    sections_count: u32,
+    chunk_min_x: i32,
+    min_y: i32,
+    chunk_min_z: i32,
+    out_blocks: *mut u32,
+    out_counters: *mut u16,
+    out_heightmaps: *mut i32,
+) -> i32 {
+    if program_nodes_f32.is_null()
+        || surface_ops_i32.is_null()
+        || block_flags_u8.is_null()
+        || out_blocks.is_null()
+        || out_counters.is_null()
+        || out_heightmaps.is_null()
+    {
+        return WG_ERR_NULL;
+    }
+    if node_count == 0 || sections_count == 0 {
+        return WG_ERR_BAD_ARG;
+    }
+    if stack_count > 0 && (stack_layer_counts.is_null() || (total_layers > 0 && layers_f64.is_null())) {
+        return WG_ERR_NULL;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let noises = if stack_count == 0 {
+            Vec::new()
+        } else {
+            let counts = std::slice::from_raw_parts(stack_layer_counts, stack_count as usize);
+            let raw_layers = if total_layers == 0 {
+                &[]
+            } else {
+                std::slice::from_raw_parts(
+                    layers_f64,
+                    total_layers as usize * super::plan::NOISE_LAYER_STRIDE_F64,
+                )
+            };
+            match super::plan::decode_noise_stacks(counts, raw_layers) {
+                Some(v) => v,
+                None => return WG_ERR_BAD_ARG,
+            }
+        };
+        let raw_nodes = std::slice::from_raw_parts(
+            program_nodes_f32,
+            node_count as usize * super::plan::NODE_STRIDE_F32,
+        );
+        let program = match super::plan::decode_density_program_full(noises, raw_nodes, node_count as usize) {
+            Some(p) => p,
+            None => return WG_ERR_BAD_ARG,
+        };
+        let raw_ops = if surface_op_count == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(
+                surface_ops_i32,
+                surface_op_count as usize * super::plan::SURFACE_OP_STRIDE_I32,
+            )
+        };
+        let surface = match super::plan::decode_surface_program(raw_ops, surface_op_count as usize) {
+            Some(s) => s,
+            None => return WG_ERR_BAD_ARG,
+        };
+        let raw_flags = if block_flag_count == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(
+                block_flags_u8,
+                block_flag_count as usize * super::plan::BLOCK_FLAG_STRIDE_U8,
+            )
+        };
+        let flags = match super::plan::decode_block_flags(raw_flags, block_flag_count as usize) {
+            Some(f) => f,
+            None => return WG_ERR_BAD_ARG,
+        };
+        let aq = super::aquifer::AquiferConfig {
+            sea_level,
+            lava_level,
+            water_state_id,
+            lava_state_id,
+            fluids_enabled: fluids_enabled != 0,
+        };
+        let sc = sections_count as usize;
+        let blocks = std::slice::from_raw_parts_mut(out_blocks, sc * SECTION_BLOCKS);
+        let counters = std::slice::from_raw_parts_mut(out_counters, sc * 4);
+        let heightmaps = std::slice::from_raw_parts_mut(out_heightmaps, 256 * 4);
+        if super::plan::build_terrain_chunk(
+            &program,
+            final_density_root as usize,
+            &surface,
+            &aq,
+            &flags,
+            default_block_id,
+            sc,
+            chunk_min_x,
+            min_y,
+            chunk_min_z,
+            blocks,
+            counters,
+            heightmaps,
+        ) {
+            WG_OK
+        } else {
+            WG_ERR_BAD_ARG
+        }
+    }));
+    match res {
+        Ok(code) => code,
+        Err(_) => WG_ERR_PANIC,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

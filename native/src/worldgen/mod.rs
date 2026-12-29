@@ -4,6 +4,7 @@ pub mod carver;
 pub mod density;
 pub mod ffi;
 pub mod noise;
+pub mod plan;
 pub mod rng;
 pub mod section;
 pub mod surface;

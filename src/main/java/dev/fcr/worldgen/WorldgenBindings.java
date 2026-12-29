@@ -19,6 +19,7 @@ public final class WorldgenBindings implements AutoCloseable {
     private final MethodHandle noiseBiomes;
     private final MethodHandle upscaleBiomes;
     private final MethodHandle carveEllipsoidBatch;
+    private final MethodHandle buildTerrainPlan;
 
     private WorldgenBindings(
             Arena arena,
@@ -26,13 +27,15 @@ public final class WorldgenBindings implements AutoCloseable {
             MethodHandle abiVersion,
             MethodHandle noiseBiomes,
             MethodHandle upscaleBiomes,
-            MethodHandle carveEllipsoidBatch) {
+            MethodHandle carveEllipsoidBatch,
+            MethodHandle buildTerrainPlan) {
         this.arena = arena;
         this.abi = abi;
         this.abiVersion = abiVersion;
         this.noiseBiomes = noiseBiomes;
         this.upscaleBiomes = upscaleBiomes;
         this.carveEllipsoidBatch = carveEllipsoidBatch;
+        this.buildTerrainPlan = buildTerrainPlan;
     }
 
     public static Optional<WorldgenBindings> tryLoad(SymbolLookup lookup) {
@@ -100,8 +103,39 @@ public final class WorldgenBindings implements AutoCloseable {
                             ValueLayout.JAVA_INT,
                             ValueLayout.ADDRESS));
 
+            MethodHandle buildTerrainPlan = lookup.find("fcr_worldgen_build_terrain_plan")
+                    .map(sym -> linker.downcallHandle(
+                            sym,
+                            FunctionDescriptor.of(
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_BYTE,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.ADDRESS)))
+                    .orElse(null);
+
             return Optional.of(new WorldgenBindings(
-                    arena, abi, abiVersion, noiseBiomes, upscaleBiomes, carveEllipsoidBatch));
+                    arena, abi, abiVersion, noiseBiomes, upscaleBiomes, carveEllipsoidBatch, buildTerrainPlan));
         } catch (Throwable ignored) {
             try {
                 arena.close();
@@ -113,6 +147,10 @@ public final class WorldgenBindings implements AutoCloseable {
 
     public int abiVersion() {
         return this.abi;
+    }
+
+    public boolean supportsTerrainPlan() {
+        return this.buildTerrainPlan != null;
     }
 
     public int resolveNoiseBiomes(
@@ -192,6 +230,86 @@ public final class WorldgenBindings implements AutoCloseable {
                     minY, maxY, chunkMinX, chunkMinZ, pEllipsoids, count, pOut);
             if (rc == WG_OK) {
                 outCarvedCells[0] = pOut.get(ValueLayout.JAVA_INT, 0);
+            }
+            return rc;
+        } catch (Throwable ignored) {
+            return -3;
+        }
+    }
+
+    public int buildTerrainPlan(
+            int[] stackLayerCounts,
+            double[] layersF64,
+            float[] programNodesF32,
+            int nodeCount,
+            int finalDensityRoot,
+            int[] surfaceOpsI32,
+            int surfaceOpCount,
+            byte[] blockFlagsU8,
+            int blockFlagCount,
+            int seaLevel,
+            int lavaLevel,
+            int waterStateId,
+            int lavaStateId,
+            boolean fluidsEnabled,
+            int defaultBlockId,
+            int sectionsCount,
+            int chunkMinX,
+            int minY,
+            int chunkMinZ,
+            int[] outBlocks,
+            short[] outCounters,
+            int[] outHeightmaps) {
+        if (this.buildTerrainPlan == null) {
+            return -2;
+        }
+        try (Arena callArena = Arena.ofConfined()) {
+            MemorySegment pStackCounts = stackLayerCounts.length > 0
+                    ? callArena.allocateFrom(ValueLayout.JAVA_INT, stackLayerCounts)
+                    : MemorySegment.NULL;
+            MemorySegment pLayers = layersF64.length > 0
+                    ? callArena.allocateFrom(ValueLayout.JAVA_DOUBLE, layersF64)
+                    : MemorySegment.NULL;
+            MemorySegment pNodes = callArena.allocateFrom(ValueLayout.JAVA_FLOAT, programNodesF32);
+            MemorySegment pOps = surfaceOpsI32.length > 0
+                    ? callArena.allocateFrom(ValueLayout.JAVA_INT, surfaceOpsI32)
+                    : MemorySegment.NULL;
+            MemorySegment pFlags = blockFlagsU8.length > 0
+                    ? callArena.allocateFrom(ValueLayout.JAVA_BYTE, blockFlagsU8)
+                    : MemorySegment.NULL;
+            MemorySegment pOutBlocks = callArena.allocate(ValueLayout.JAVA_INT, outBlocks.length);
+            MemorySegment pOutCounters = callArena.allocate(ValueLayout.JAVA_SHORT, outCounters.length);
+            MemorySegment pOutHeightmaps = callArena.allocate(ValueLayout.JAVA_INT, outHeightmaps.length);
+
+            int rc = (int) this.buildTerrainPlan.invokeExact(
+                    pStackCounts,
+                    stackLayerCounts.length,
+                    pLayers,
+                    layersF64.length / 5,
+                    pNodes,
+                    nodeCount,
+                    finalDensityRoot,
+                    pOps,
+                    surfaceOpCount,
+                    pFlags,
+                    blockFlagCount,
+                    seaLevel,
+                    lavaLevel,
+                    waterStateId,
+                    lavaStateId,
+                    (byte) (fluidsEnabled ? 1 : 0),
+                    defaultBlockId,
+                    sectionsCount,
+                    chunkMinX,
+                    minY,
+                    chunkMinZ,
+                    pOutBlocks,
+                    pOutCounters,
+                    pOutHeightmaps);
+            if (rc == WG_OK) {
+                MemorySegment.copy(pOutBlocks, ValueLayout.JAVA_INT, 0, outBlocks, 0, outBlocks.length);
+                MemorySegment.copy(pOutCounters, ValueLayout.JAVA_SHORT, 0, outCounters, 0, outCounters.length);
+                MemorySegment.copy(pOutHeightmaps, ValueLayout.JAVA_INT, 0, outHeightmaps, 0, outHeightmaps.length);
             }
             return rc;
         } catch (Throwable ignored) {
