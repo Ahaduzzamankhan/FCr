@@ -19,8 +19,11 @@
 - **Java FFM bridge & plan state (`src/main/java/dev/fcr/worldgen/`)**: `WorldgenBindings.java` and `GenerationPlan.java` (currently returning `false` from `tryNoiseBiomes`, `tryBiomes`, and `tryBuildTerrain` for safe vanilla fallback).
 - **MC 26.4+ Mixin hooks**: `ChunkGeneratorBiomesMixin.java` and `NoiseBasedChunkGeneratorMixin.java`, registered in `src/main/resources/fcr.mixins.json` and gated by `isMinecraftAtLeast26_4()` in `FcrMixinConfigPlugin.java`.
 
-### Not Yet Active at Runtime
-All new-chunk generation currently executes through vanilla Minecraft Java code until local compilation/tests pass and full `ChunkAccess` / `ProtoChunk` section, biome, and `Heightmap` write-back is enabled inside `GenerationPlan.try*`.
+### Live-Wired at Runtime (MC 26.4+)
+- **`createBiomes` (Stage 4: 4×4×4 → 16×16×16 biome upscaling)** — `ChunkGeneratorBiomesMixin.fcr$createBiomes` calls `NativeBiomeResolver.tryCreateBiomes(...)` which executes `fcr_worldgen_upscale_biomes` in Rust in a single batched FFM call per chunk via `NativeEngine.worldgen()`, with uniform-section fast paths and clean fallback to vanilla when native worldgen symbols are unavailable.
+
+### Still Fallback-Gated (Not Yet Active at Runtime)
+- **`createNoiseBiomes` and `buildTerrain`** remain gated to vanilla Java (`GenerationPlan.tryNoiseBiomes` / `tryBuildTerrain` return `false`) until full `DensityProgram` + `NoiseStack` serialization from Minecraft registries and `ChunkAccess` block/heightmap write-back are wired.
 
 ---
 

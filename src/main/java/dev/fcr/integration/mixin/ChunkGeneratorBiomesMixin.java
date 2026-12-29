@@ -2,6 +2,7 @@ package dev.fcr.integration.mixin;
 
 //? if >=26.4 {
 import dev.fcr.worldgen.GenerationPlan;
+import dev.fcr.worldgen.NativeBiomeResolver;
 import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -36,8 +37,10 @@ public abstract class ChunkGeneratorBiomesMixin {
             RandomState randomState,
             ChunkAccess protoChunk,
             CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
-        if (GenerationPlan.tryBiomes()) {
-            cir.setReturnValue(CompletableFuture.completedFuture(protoChunk));
+        CompletableFuture<ChunkAccess> nativeFuture = NativeBiomeResolver.tryCreateBiomes(
+                noiseBiomeResolver, randomState, protoChunk);
+        if (nativeFuture != null) {
+            cir.setReturnValue(nativeFuture);
         }
     }
 }

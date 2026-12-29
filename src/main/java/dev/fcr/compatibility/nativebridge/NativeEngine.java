@@ -154,6 +154,12 @@ public final class NativeEngine {
         }
     }
 
+    public static dev.fcr.worldgen.WorldgenBindings worldgen() {
+        synchronized (LOCK) {
+            return available && bindings != null ? bindings.worldgen() : null;
+        }
+    }
+
     private static boolean supportsMathLocked() {
         return available && abiVersion >= 2 && bindings != null && bindings.supportsMathExtensions();
     }
