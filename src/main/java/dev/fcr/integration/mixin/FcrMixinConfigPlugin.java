@@ -39,9 +39,13 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
             simple = simple.substring(lastDot + 1);
         }
         // The vanilla debug-entry system only exists on 26.4+; its (stub) mixins must not be
-        // applied on 26.3 even though the stub classes carry a string @Mixin target.
+        // applied on 26.3 even though the stub classes carry a string @Mixin target. The
+        // legacy overlay mixin is the inverse: 26.3 only.
         if ((simple.equals("FcrDebugEntriesMixin") || simple.equals("FcrDebugEntryListMixin"))
                 && !isMinecraftAtLeast26_4()) {
+            return false;
+        }
+        if (simple.equals("FcrDebugOverlayLegacyMixin") && isMinecraftAtLeast26_4()) {
             return false;
         }
         if (MixinBindings.isAlwaysApplied(simple)) {

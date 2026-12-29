@@ -14,7 +14,6 @@ public final class MixinBindings {
             Map.entry("SodiumRedstoneCoalescerMixin", OptimizationModule.SODIUM_REDSTONE_COALESCING),
             Map.entry("SodiumDirectionalVisGraphMixin", OptimizationModule.SODIUM_DIRECTIONAL_VISGRAPH),
             Map.entry("SodiumSortingTaskMixin", OptimizationModule.SODIUM_TRANSLUCENT_SORTING),
-            Map.entry("FrustumVisibilityMixin", OptimizationModule.FRUSTUM_REUSE),
             Map.entry("SectionCopySnapshotMixin", OptimizationModule.BLOCK_ENTITY_SNAPSHOT),
             Map.entry("RenderRegionCacheEpochMixin", OptimizationModule.BLOCK_ENTITY_SNAPSHOT),
             Map.entry("CompileTaskProfileMixin", OptimizationModule.PROFILING));
