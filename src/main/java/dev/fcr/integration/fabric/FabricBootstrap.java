@@ -20,6 +20,22 @@ public final class FabricBootstrap {
         }
         Path configDir = FabricLoader.getInstance().getConfigDir();
         FcrRuntime.bootstrap(configDir, new FabricModLookup(), logger);
+        if (c2meLoaded()) {
+            // Presence-safe: FACP generation hooks stand down entirely when C2ME is present,
+            // so FCR and C2ME can never fight over chunk-generation dispatch. All other FCR
+            // features (visibility offload, pacing, profiling, settings) are unaffected.
+            logger.accept("[FCR] C2ME detected: FACP generation scheduling stands down (zero generation hooks applied); all other FCR features unaffected");
+        }
+    }
+
+    /** True when C2ME (Fabric) is loaded, under either of its historical mod ids. */
+    public static boolean c2meLoaded() {
+        try {
+            var loader = FabricLoader.getInstance();
+            return loader.isModLoaded("c2me-fabric") || loader.isModLoaded("c2me");
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /** True when Sodium or Embeddium is loaded (checked through Fabric Loader mod ids only). */

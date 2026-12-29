@@ -15,6 +15,12 @@ import java.util.Set;
  * is loaded and the matching Sodium module is enabled. FCR never takes over rendering.
  */
 public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
+    /**
+     * Mixins that hook chunk-generation dispatch (FACP). Gated off entirely when C2ME is
+     * installed so FCR can never conflict with it, whether C2ME is present or not.
+     */
+    private static final Set<String> FACP_GENERATION_HOOKS = Set.of();
+
     private String mixinPackage;
 
     @Override
@@ -37,6 +43,12 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         int lastDot = simple.lastIndexOf('.');
         if (lastDot >= 0) {
             simple = simple.substring(lastDot + 1);
+        }
+        // FACP generation hooks must NEVER apply while C2ME is present: C2ME owns its own
+        // generation dispatch, and FACP must be inert rather than compete with it. (No FACP
+        // generation mixins exist yet — add their names to FACP_GENERATION_HOOKS as they land.)
+        if (FabricBootstrap.c2meLoaded() && FACP_GENERATION_HOOKS.contains(simple)) {
+            return false;
         }
         // The vanilla debug-entry system only exists on 26.4+; its (stub) mixins must not be
         // applied on 26.3 even though the stub classes carry a string @Mixin target. The

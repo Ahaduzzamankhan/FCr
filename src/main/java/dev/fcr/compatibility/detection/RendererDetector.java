@@ -29,6 +29,7 @@ public final class RendererDetector {
             "moreculling",
             "dynamic-fps",
             "c2me",
+            "c2me-fabric",
             "noisium",
             "lithium-fabric",
             "debugify",
