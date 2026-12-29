@@ -14,8 +14,13 @@
 - Sodium companion hooks (`SodiumChunkBuilderMixin`, `SodiumDirectionalVisGraphMixin`, `SodiumRedstoneCoalescerMixin`, `SodiumSortingTaskMixin`, etc.).
 - Stonecutter multi-version build targeting Minecraft **26.3.x** and **26.4.1**.
 
-### Not Yet Implemented (Chunk Generation Replacement)
-**None** of the vanilla world-generation stages (`NOISE_BIOMES`, `BIOMES`, `TERRAIN`, `STRUCTURE_STARTS`, `FEATURES`) have been replaced by Rust yet. All new-chunk generation currently executes through vanilla Minecraft Java code.
+### Written in Code — Untested & Fallback-Gated (Chunk Generation Replacement)
+- **Rust worldgen engine (`native/src/worldgen/`, 10 files)**: `mod.rs`, `rng.rs`, `noise.rs`, `density.rs`, `biome.rs`, `aquifer.rs`, `carver.rs`, `surface.rs`, `section.rs`, and `ffi.rs` (`WORLDGEN_ABI_VERSION = 1`).
+- **Java FFM bridge & plan state (`src/main/java/dev/fcr/worldgen/`)**: `WorldgenBindings.java` and `GenerationPlan.java` (currently returning `false` from `tryNoiseBiomes`, `tryBiomes`, and `tryBuildTerrain` for safe vanilla fallback).
+- **MC 26.4+ Mixin hooks**: `ChunkGeneratorBiomesMixin.java` and `NoiseBasedChunkGeneratorMixin.java`, registered in `src/main/resources/fcr.mixins.json` and gated by `isMinecraftAtLeast26_4()` in `FcrMixinConfigPlugin.java`.
+
+### Not Yet Active at Runtime
+All new-chunk generation currently executes through vanilla Minecraft Java code until local compilation/tests pass and full `ChunkAccess` / `ProtoChunk` section, biome, and `Heightmap` write-back is enabled inside `GenerationPlan.try*`.
 
 ---
 
@@ -32,13 +37,13 @@
 - [x] Implemented Minecraft 26.4 `native/src/worldgen/noise.rs` (`GradientNoise`, `PerlinNoise` with `add_to_volume`, `NoiseStack`, `build_normal_octaves`, `compute_normalization_factor`) + unit tests.
 - [x] Implemented `native/src/worldgen/density.rs` (`DensityVolume`, `DensityBuffer`, `DensityProgram` with `Constant`, `YGradient`, `Noise`, `ShiftNoise`, `Unary`, `Binary`, `Clamp`, `Lerp`, `RangeChoice`, `Spline`, `DomainWarp`, `Upscale`, `FindTopSurface`, `IntervalSelect`, `Pow`, `Round`, `Slice`, `BlendDensity`, `EndIsland`, `DistanceToPoint`) + unit tests.
 - [x] Exported `pub mod worldgen;` in `native/src/lib.rs`.
+- [x] Added `tools/WorldgenParityDump.java` to emit deterministic golden parity vectors for RNG, spline, distance, and Y-gradient/clamp math (`native/chunk/golden_parity.json`).
 - [ ] Run `cargo test --release --manifest-path native/Cargo.toml` locally to verify compilation and tests.
-- [ ] Generate Java golden parity vectors for RNG, noise, and density evaluation (requires local JVM/Gradle execution).
 
 ### Phase 3 — `NOISE_BIOMES` & `BIOMES` Replacement (Code & Mixin Hooks Written — Untested)
 - [x] Implemented `native/src/worldgen/biome.rs` (6D climate parameter lookup via `ClimateTable::find_nearest` + 16×16×16 `upscale_chunk_biomes` matching `CachedChunkBiomeResolver` padded quart grid with uniform-section/cell fast paths) + unit tests.
-- [x] Added `native/src/worldgen/ffi.rs` (`WORLDGEN_ABI_VERSION = 1`, `catch_unwind`-guarded `fcr_worldgen_abi_version`, `fcr_chunk_gen_noise_biomes`, `fcr_worldgen_upscale_biomes`, `fcr_worldgen_carve_ellipsoid_batch`) + unit test.
-- [x] Added `dev.fcr.worldgen.WorldgenBindings` (Java 25 FFM bindings) and `dev.fcr.worldgen.GenerationPlan` (validated plan state & `Blender` empty guards).
+- [x] Added `native/src/worldgen/ffi.rs` (`WORLDGEN_ABI_VERSION = 1`, `catch_unwind`-guarded `fcr_worldgen_abi_version`, `fcr_chunk_gen_noise_biomes`, `fcr_chunk_gen_noise_biomes_with_program`, `fcr_worldgen_upscale_biomes`, `fcr_worldgen_carve_ellipsoid_batch`) + unit tests.
+- [x] Added `dev.fcr.worldgen.WorldgenBindings` (Java 25 FFM bindings, wired into `NativeBindings.java`) and `dev.fcr.worldgen.GenerationPlan` (validated plan state & `Blender` empty guards).
 - [x] Added `ChunkGeneratorBiomesMixin` (gated to MC 26.4+ in `FcrMixinConfigPlugin`, currently safe fallback until plan write-back is enabled).
 
 ### Phase 4 — Unified `TERRAIN` Stage Replacement (Code & Mixin Hooks Written — Untested)

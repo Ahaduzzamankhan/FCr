@@ -1,5 +1,6 @@
 package dev.fcr.integration.mixin;
 
+//? if >=26.4 {
 import dev.fcr.worldgen.GenerationPlan;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.WorldGenRegion;
@@ -36,3 +37,5 @@ public abstract class NoiseBasedChunkGeneratorMixin {
         }
     }
 }
+//?} else {
+//?}

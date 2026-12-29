@@ -1,5 +1,6 @@
 package dev.fcr.integration.mixin;
 
+//? if >=26.4 {
 import dev.fcr.worldgen.GenerationPlan;
 import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -40,3 +41,5 @@ public abstract class ChunkGeneratorBiomesMixin {
         }
     }
 }
+//?} else {
+//?}

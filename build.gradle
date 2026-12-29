@@ -26,7 +26,7 @@ dependencies {
     minecraft "com.mojang:minecraft:${sc.current.version}"
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
-    compileOnly "net.caffeinemc:sodium-fabric:${project.sodium_version}"
+    implementation "net.caffeinemc:sodium-fabric:${project.sodium_version}"
     compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
 
     testImplementation platform("org.junit:junit-bom:${project.junit_version}")
@@ -56,6 +56,10 @@ processResources {
         expand 'version': project.version
     }
 
+}
+
+tasks.named('sourcesJar') {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
 tasks.withType(JavaCompile).configureEach {

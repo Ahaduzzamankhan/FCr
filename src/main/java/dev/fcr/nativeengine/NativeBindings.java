@@ -84,6 +84,7 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle facpReportFrame;
     private final MethodHandle facpReset;
     private final MethodHandle facpStats;
+    private final dev.fcr.worldgen.WorldgenBindings worldgen;
 
     public NativeBindings() {
         this.arena = Arena.ofShared();
@@ -262,6 +263,11 @@ public final class NativeBindings implements AutoCloseable {
         this.schedStats = schedStats;
         this.sectionShouldSkip = sectionShouldSkip;
         this.sortTranslucentQuads = sortTranslucentQuads;
+        this.worldgen = dev.fcr.worldgen.WorldgenBindings.tryLoad(lookup).orElse(null);
+    }
+
+    public dev.fcr.worldgen.WorldgenBindings worldgen() {
+        return this.worldgen;
     }
 
     private static MemorySegment symbol(SymbolLookup lookup, String name) {
@@ -798,6 +804,9 @@ public final class NativeBindings implements AutoCloseable {
 
     @Override
     public void close() {
+        if (this.worldgen != null) {
+            this.worldgen.close();
+        }
         try {
             this.arena.close();
         } catch (Throwable ignored) {

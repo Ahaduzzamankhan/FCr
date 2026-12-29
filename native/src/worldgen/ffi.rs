@@ -5,6 +5,7 @@ use super::biome::{
     QUARTS_PER_SECTION, SECTION_BLOCKS,
 };
 use super::carver::CarvingMask;
+use super::density::{BinaryOp, DensityBuffer, DensityNode, DensityProgram, DensityVolume, UnaryOp};
 
 pub const WORLDGEN_ABI_VERSION: u32 = 1;
 pub const WG_OK: i32 = 0;
@@ -13,10 +14,235 @@ pub const WG_ERR_BAD_ARG: i32 = -2;
 pub const WG_ERR_PANIC: i32 = -3;
 
 const CLIMATE_ENTRY_STRIDE_I64: usize = 13;
+const PROGRAM_NODE_STRIDE_F32: usize = 6;
+
+const OP_CONSTANT: u32 = 0;
+const OP_Y_GRADIENT: u32 = 1;
+const OP_UNARY: u32 = 2;
+const OP_BINARY: u32 = 3;
+const OP_CLAMP: u32 = 4;
+const OP_LERP: u32 = 5;
+const OP_DISTANCE_TO_POINT: u32 = 6;
 
 #[no_mangle]
 pub extern "C" fn fcr_worldgen_abi_version() -> u32 {
     WORLDGEN_ABI_VERSION
+}
+
+fn decode_density_program(raw_nodes: &[f32], node_count: usize) -> Option<DensityProgram> {
+    if raw_nodes.len() < node_count * PROGRAM_NODE_STRIDE_F32 {
+        return None;
+    }
+    let mut nodes = Vec::with_capacity(node_count);
+    for i in 0..node_count {
+        let b = i * PROGRAM_NODE_STRIDE_F32;
+        let op = raw_nodes[b] as u32;
+        let node = match op {
+            OP_CONSTANT => DensityNode::Constant(raw_nodes[b + 1]),
+            OP_Y_GRADIENT => DensityNode::YGradient {
+                from_y: raw_nodes[b + 1] as i32,
+                to_y: raw_nodes[b + 2] as i32,
+                from_value: raw_nodes[b + 3],
+                to_value: raw_nodes[b + 4],
+            },
+            OP_UNARY => {
+                let uop = match raw_nodes[b + 1] as u32 {
+                    0 => UnaryOp::Abs,
+                    1 => UnaryOp::Square,
+                    2 => UnaryOp::Cube,
+                    3 => UnaryOp::HalfNegative,
+                    4 => UnaryOp::QuarterNegative,
+                    5 => UnaryOp::Squeeze,
+                    6 => UnaryOp::Invert,
+                    _ => return None,
+                };
+                let input = raw_nodes[b + 2] as usize;
+                if input >= i {
+                    return None;
+                }
+                DensityNode::Unary { op: uop, input }
+            }
+            OP_BINARY => {
+                let bop = match raw_nodes[b + 1] as u32 {
+                    0 => BinaryOp::Add,
+                    1 => BinaryOp::Mul,
+                    2 => BinaryOp::Min,
+                    3 => BinaryOp::Max,
+                    _ => return None,
+                };
+                let left = raw_nodes[b + 2] as usize;
+                let right = raw_nodes[b + 3] as usize;
+                if left >= i || right >= i {
+                    return None;
+                }
+                DensityNode::Binary {
+                    op: bop,
+                    left,
+                    right,
+                }
+            }
+            OP_CLAMP => {
+                let input = raw_nodes[b + 1] as usize;
+                if input >= i {
+                    return None;
+                }
+                DensityNode::Clamp {
+                    input,
+                    min: raw_nodes[b + 2],
+                    max: raw_nodes[b + 3],
+                }
+            }
+            OP_LERP => {
+                let alpha = raw_nodes[b + 1] as usize;
+                let a = raw_nodes[b + 2] as usize;
+                let bv = raw_nodes[b + 3] as usize;
+                if alpha >= i || a >= i || bv >= i {
+                    return None;
+                }
+                DensityNode::Lerp { alpha, a, b: bv }
+            }
+            OP_DISTANCE_TO_POINT => DensityNode::DistanceToPoint {
+                x: raw_nodes[b + 1],
+                y: raw_nodes[b + 2],
+                z: raw_nodes[b + 3],
+            },
+            _ => return None,
+        };
+        nodes.push(node);
+    }
+    Some(DensityProgram {
+        noises: Vec::new(),
+        nodes,
+    })
+}
+
+fn decode_climate_table(raw_params: &[i64], raw_ids: &[u32], entry_count: usize) -> ClimateTable {
+    let mut entries = Vec::with_capacity(entry_count);
+    for i in 0..entry_count {
+        let b = i * CLIMATE_ENTRY_STRIDE_I64;
+        entries.push(ClimateEntry {
+            temperature: ParamRange {
+                min: raw_params[b],
+                max: raw_params[b + 1],
+            },
+            humidity: ParamRange {
+                min: raw_params[b + 2],
+                max: raw_params[b + 3],
+            },
+            continentalness: ParamRange {
+                min: raw_params[b + 4],
+                max: raw_params[b + 5],
+            },
+            erosion: ParamRange {
+                min: raw_params[b + 6],
+                max: raw_params[b + 7],
+            },
+            depth: ParamRange {
+                min: raw_params[b + 8],
+                max: raw_params[b + 9],
+            },
+            weirdness: ParamRange {
+                min: raw_params[b + 10],
+                max: raw_params[b + 11],
+            },
+            offset: raw_params[b + 12],
+            biome_id: raw_ids[i],
+        });
+    }
+    ClimateTable { entries }
+}
+
+#[inline]
+fn quantize_climate(v: f32) -> i64 {
+    (v as f64 * 10000.0) as i64
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fcr_chunk_gen_noise_biomes_with_program(
+    program_nodes_f32: *const f32,
+    node_count: u32,
+    channel_roots_6: *const u32,
+    climate_params_i64: *const i64,
+    climate_biome_ids: *const u32,
+    entry_count: u32,
+    size_x: u32,
+    size_y: u32,
+    size_z: u32,
+    min_block_x: i32,
+    min_block_y: i32,
+    min_block_z: i32,
+    out_biome_ids: *mut u32,
+) -> i32 {
+    if program_nodes_f32.is_null()
+        || channel_roots_6.is_null()
+        || climate_params_i64.is_null()
+        || climate_biome_ids.is_null()
+        || out_biome_ids.is_null()
+    {
+        return WG_ERR_NULL;
+    }
+    if node_count == 0 || entry_count == 0 || size_x == 0 || size_y == 0 || size_z == 0 {
+        return WG_ERR_BAD_ARG;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let nc = node_count as usize;
+        let ec = entry_count as usize;
+        let raw_nodes = std::slice::from_raw_parts(program_nodes_f32, nc * PROGRAM_NODE_STRIDE_F32);
+        let program = match decode_density_program(raw_nodes, nc) {
+            Some(p) => p,
+            None => return WG_ERR_BAD_ARG,
+        };
+        let roots = std::slice::from_raw_parts(channel_roots_6, 6);
+        let mut max_root = 0usize;
+        for &r in roots {
+            let ri = r as usize;
+            if ri >= nc {
+                return WG_ERR_BAD_ARG;
+            }
+            if ri > max_root {
+                max_root = ri;
+            }
+        }
+        let raw_params = std::slice::from_raw_parts(climate_params_i64, ec * CLIMATE_ENTRY_STRIDE_I64);
+        let raw_ids = std::slice::from_raw_parts(climate_biome_ids, ec);
+        let table = decode_climate_table(raw_params, raw_ids, ec);
+        let vol = DensityVolume::with_step(
+            size_x as usize,
+            size_y as usize,
+            size_z as usize,
+            min_block_x,
+            min_block_y,
+            min_block_z,
+            4,
+            4,
+            4,
+        );
+        let total = vol.size();
+        let mut pool: Vec<DensityBuffer> = Vec::new();
+        program.eval_volume(&vol, max_root, &mut pool);
+        let out = std::slice::from_raw_parts_mut(out_biome_ids, total);
+        let rt = roots[0] as usize;
+        let rh = roots[1] as usize;
+        let rc = roots[2] as usize;
+        let re = roots[3] as usize;
+        let rd = roots[4] as usize;
+        let rw = roots[5] as usize;
+        for i in 0..total {
+            out[i] = table.find_nearest(ClimatePoint {
+                temperature: quantize_climate(pool[rt].data[i]),
+                humidity: quantize_climate(pool[rh].data[i]),
+                continentalness: quantize_climate(pool[rc].data[i]),
+                erosion: quantize_climate(pool[re].data[i]),
+                depth: quantize_climate(pool[rd].data[i]),
+                weirdness: quantize_climate(pool[rw].data[i]),
+            });
+        }
+        WG_OK
+    }));
+    match res {
+        Ok(code) => code,
+        Err(_) => WG_ERR_PANIC,
+    }
 }
 
 #[no_mangle]
@@ -57,39 +283,7 @@ pub unsafe extern "C" fn fcr_chunk_gen_noise_biomes(
         let raw_params =
             std::slice::from_raw_parts(climate_params_i64, n_entries * CLIMATE_ENTRY_STRIDE_I64);
         let raw_ids = std::slice::from_raw_parts(climate_biome_ids, n_entries);
-        let mut entries = Vec::with_capacity(n_entries);
-        for i in 0..n_entries {
-            let b = i * CLIMATE_ENTRY_STRIDE_I64;
-            entries.push(ClimateEntry {
-                temperature: ParamRange {
-                    min: raw_params[b],
-                    max: raw_params[b + 1],
-                },
-                humidity: ParamRange {
-                    min: raw_params[b + 2],
-                    max: raw_params[b + 3],
-                },
-                continentalness: ParamRange {
-                    min: raw_params[b + 4],
-                    max: raw_params[b + 5],
-                },
-                erosion: ParamRange {
-                    min: raw_params[b + 6],
-                    max: raw_params[b + 7],
-                },
-                depth: ParamRange {
-                    min: raw_params[b + 8],
-                    max: raw_params[b + 9],
-                },
-                weirdness: ParamRange {
-                    min: raw_params[b + 10],
-                    max: raw_params[b + 11],
-                },
-                offset: raw_params[b + 12],
-                biome_id: raw_ids[i],
-            });
-        }
-        let table = ClimateTable { entries };
+        let table = decode_climate_table(raw_params, raw_ids, n_entries);
         let temp = std::slice::from_raw_parts(samples_temp, n_samples);
         let hum = std::slice::from_raw_parts(samples_hum, n_samples);
         let cont = std::slice::from_raw_parts(samples_cont, n_samples);
@@ -228,5 +422,39 @@ mod tests {
         };
         assert_eq!(rc, WG_OK);
         assert_eq!(out, [7, 42]);
+    }
+
+    #[test]
+    fn noise_biomes_with_program_evaluates_and_resolves() {
+        let nodes: [f32; 12] = [
+            OP_CONSTANT as f32, -0.5, 0.0, 0.0, 0.0, 0.0,
+            OP_CONSTANT as f32, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ];
+        let roots: [u32; 6] = [0, 0, 1, 1, 1, 1];
+        let params: [i64; 26] = [
+            -10000, -1000, -10000, -1000, -10000, 10000, -10000, 10000, 0, 0, -10000, 10000, 0,
+            1000, 10000, 1000, 10000, -10000, 10000, -10000, 10000, 0, 0, -10000, 10000, 0,
+        ];
+        let ids: [u32; 2] = [11, 99];
+        let mut out = [0u32; 4];
+        let rc = unsafe {
+            fcr_chunk_gen_noise_biomes_with_program(
+                nodes.as_ptr(),
+                2,
+                roots.as_ptr(),
+                params.as_ptr(),
+                ids.as_ptr(),
+                2,
+                2,
+                1,
+                2,
+                0,
+                0,
+                0,
+                out.as_mut_ptr(),
+            )
+        };
+        assert_eq!(rc, WG_OK);
+        assert_eq!(out, [11, 11, 11, 11]);
     }
 }
