@@ -1,105 +1,86 @@
-# FCR — Fast Chunk Renderer
+<div align="center">
+  <img src="src/main/resources/assets/fcr/icon.png" alt="FCR icon" width="96" height="96">
+  <h1>FCR — Fast Chunk Renderer</h1>
+  <p>A small Fabric mod that takes some of the CPU load off chunk preparation while Sodium handles rendering.</p>
 
-![Version](https://img.shields.io/github/v/tag/Ahaduzzamankhan/FCr?label=version&color=38bdf8)
-![Minecraft](https://img.shields.io/badge/Minecraft-26.4.1-7dd3fc)
-![Sodium](https://img.shields.io/badge/Sodium-0.9.4%2B-fda4af)
-![Java](https://img.shields.io/badge/Java-25-orange)
-![Platform](https://img.shields.io/badge/Platform-Windows%20x86_64-lightgrey)
-![License](https://img.shields.io/badge/License-Apache%202.0-blue)
-![Build](https://img.shields.io/github/actions/workflow/status/Ahaduzzamankhan/FCr/native-build.yml?label=build)
+  <p>
+    <img alt="Supported on Fabric" height="36" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/supported/fabric_vector.svg">
+    <img alt="Requires Fabric API" height="36" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/requires/fabric-api_vector.svg">
+    <a href="docs/index.html"><img alt="Documentation on GitHub Pages" height="36" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/documentation/ghpages_vector.svg"></a>
+    <a href="https://github.com/Ahaduzzamankhan/FCr"><img alt="Available on GitHub" height="36" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/available/github_vector.svg"></a>
+    <img alt="Built with Java" height="36" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/built-with/java_vector.svg">
+    <img alt="Built with Gradle" height="36" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/built-with/gradle_vector.svg">
+  </p>
 
-**FCR makes your chunks load smarter.** It works right alongside Sodium and helps your PC prepare
-new terrain faster — especially on smaller laptops and integrated graphics, where every bit of
-CPU headroom counts.
+  <p>
+    <a href="docs/index.html">Docs</a> ·
+    <a href="https://github.com/Ahaduzzamankhan/FCr/issues">Report an issue</a> ·
+    <a href="LICENSE">Apache-2.0 License</a>
+  </p>
+</div>
 
-**Author:** [Ahaduzzaman Khan](https://github.com/Ahaduzzamankhan) · **Co-author:** FluxeniteMC
+FCR sits alongside **Sodium** for Minecraft **26.3.x** and **26.4.x**. Sodium stays in charge of the GPU pipeline, shaders, and rendering; FCR focuses on the CPU-heavy chunk prep work underneath it, using a bundled Rust library (FFM, ABI 5) with an automatic Java fallback if anything native fails to load.
 
-🌐 [GitHub repository](https://github.com/Ahaduzzamankhan/FCr) · 🐛 [Report an issue](https://github.com/Ahaduzzamankhan/FCr/issues)
+It's built with laptops and lower-core CPUs in mind, where keeping chunk builds from starving the render thread matters more than chasing synthetic peak FPS.
 
----
+## What it does
 
-## 🚀 What FCR does for you
+- **Rust occlusion BFS** — packs 4,096-cell opaque bitsets and solves face-visibility masks in a Rust batch call through Java's Foreign Function & Memory API.
+- **CPU-aware worker pacing** — caps Sodium's chunk-builder thread count based on your cores and selected profile so the render thread and integrated server still have room to breathe.
+- **Redstone rebuild folding** — tracks rapid dirty-section bursts from clocks, observers, and pistons and folds duplicate rebuilds without dropping the final update.
+- **Translucent sorting helpers** — works alongside Sodium's sorter for water, glass, and ice layers.
+- **Zero-crash fallback** — if the native library isn't available or doesn't match the expected ABI, FCR drops back to Java automatically and the game keeps running.
 
-- **Faster chunk preparation** — FCR sends the heavy visibility math to a fast Rust engine
-  (the same code that ships inside the mod), so your PC spends less time figuring out
-  "which chunks can I actually see right now?"
-- **Smoother frame pacing** — FCR watches your frame times and politely paces chunk building,
-  so exploring new areas causes fewer stutter spikes.
-- **Smarter rebuild handling** — rapid redstone clocks, observers and pistons causing storms
-  of chunk rebuilds? FCR spots the bursts and folds duplicates together.
-- **Tidy translucent sorting** — water, glass and ice layers get counted and handled smoothly
-  alongside Sodium's sorter.
-- **Automatic safety net** — if anything native ever hiccups, FCR instantly falls back to the
-  built-in Java path. The game never crashes because of it; you just keep playing.
-- **Built for every PC size** — worker budgets adapt to your CPU cores and RAM automatically,
-  leaving headroom for the render thread and your singleplayer world.
+## Installation
 
-Sodium stays in charge of rendering (it's great at it!) — FCR makes the CPU side of chunk
-loading quicker and calmer underneath it.
+1. Install **Fabric Loader 0.20.1** and **Fabric API** for Minecraft **26.3.x** or **26.4.1**.
+2. Install **Sodium 0.9.4+** matching your Minecraft version.
+3. Put the matching FCR jar (`fcr-0.1.3+26.3.jar` or `fcr-0.1.3+26.4.1.jar`) into your `mods` folder.
+4. Launch the game. FCR turns itself on with sensible defaults.
 
-## 🎮 How to use it
+## Settings & debug
 
-1. Install **Fabric Loader 0.20.1**, **Fabric API** and **Sodium 0.9.4+** for Minecraft 26.4.1.
-2. Drop the FCR jar into your `mods` folder, next to Sodium.
-3. Launch the game — that's it! FCR is on by default.
+Open **Video Settings → Sodium Options → FCR**. The settings page uses Sodium's own layout and search bar, with toggles for Rust Occlusion BFS, Worker Pacing, performance profile, native worker limit, and batch size.
 
-### Settings
+Press **F3** in-game to see live FCR stats (batch per frame, prep time, folded redstone marks, active workers), or use the chat commands:
 
-Open **Sodium Options** in the video settings menu and look for the **FCR** page — it lives
-right inside Sodium's screen, with Sodium's own style and search. You'll find:
-
-- **Rust Occlusion BFS** — the fast visibility engine
-- **Worker Pacing** — calm, budgeted chunk building
-- **Performance Profile** — Balanced / Maximum Speed / Maximum Efficiency
-- **Native Worker Limit & Batch Size** — fine-tuning for your PC
-
-Press **F3** while playing to see live FCR stats in the debug screen (batch per frame,
-prep time, folded redstone marks, active workers).
-
-### Commands
-
-| Command | What it shows |
+| Command | Description |
 |---|---|
-| `/fcr status` | Engine, modules and what's active right now |
-| `/fcr stats` | FPS, compiles, visibility and pacing numbers |
-| `/fcr bench start` / `/fcr bench stop` | Records a benchmark CSV you can compare |
+| `/fcr status` | Active engine, modules, and current worker budget |
+| `/fcr stats` | FPS, compile counts, visibility, and pacing stats |
+| `/fcr bench start` / `/fcr bench stop` | Starts or stops a CSV benchmark capture |
 
-## ⚙️ Performance profiles
+## Performance profiles
 
-- **Balanced** — the sweet spot for most PCs (reserves some cores for rendering)
-- **Maximum Speed** — every allowed thread works on chunk prep: fastest loading
-- **Maximum Efficiency** — minimum CPU overhead: great for laptops on battery
+- **Balanced** — default for most machines; leaves some cores free for rendering and singleplayer.
+- **Maximum Speed** — lets allowed threads push chunk prep as fast as possible.
+- **Maximum Efficiency** — limits chunk building to 1 worker thread to keep CPU usage and battery draw low (new chunks will appear slower).
 
-## 🛠️ For developers
+> Note: FCR accelerates chunk *preparation* and visibility checks, not server-side terrain generation. If brand-new chunks generate slowly on high render distance, a worldgen mod like C2ME helps with that side of the bottleneck.
 
-Requirements: JDK 25, Gradle 9.9, Rust (Cargo), Minecraft 26.4.1, Sodium 0.9.4.
+## Building from source
+
+You'll need **JDK 25**, **Gradle 9.9**, and **Rust (Cargo)**.
 
 ```powershell
 cargo test --release --manifest-path native/Cargo.toml
 cargo build --release --manifest-path native/Cargo.toml
 Copy-Item -Force native/target/release/fcr_native.dll src/main/resources/native/windows-x86_64/fcr_native.dll
-gradle :26.4.1:test          # Minecraft 26.4.x build + tests
-gradle :26.3:build           # Minecraft 26.3.x build
+gradle :26.4.1:test     # Build and test Minecraft 26.4.x
+gradle :26.3:build      # Build Minecraft 26.3.x
+gradle :26.4.1:runClient
 ```
 
-FCR supports Minecraft **26.3.x and 26.4.x** through
-[Stonecutter](https://stonecutter.kikugie.dev) — one shared codebase, a separate jar per
-version (`fcr-0.1.3+26.3.jar`, `fcr-0.1.3+26.4.1.jar`). The Rust native library is identical
-for every version. Dev client: `gradle :26.4.1:runClient`. Architecture notes live in
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+FCR uses [Stonecutter](https://stonecutter.kikugie.dev) to build both **26.3.x** and **26.4.x** from one codebase. The Rust native library is identical across both versions. Full technical docs live in [`docs/index.html`](docs/index.html) (served by GitHub Pages via `.github/workflows/pages.yml`) and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-## 👥 Credits
+## Credits & license
 
-- **Author:** Ahaduzzaman Khan
+- **Author:** [Ahaduzzaman Khan](https://github.com/Ahaduzzamankhan)
 - **Co-author:** FluxeniteMC
 
-Made with Rust 🦀 and Java ☕ for Minecraft 26.4.1.
+<p>
+  <a href="https://github.com/Ahaduzzamankhan/FCr"><img alt="GitHub" height="34" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/social/github-singular_vector.svg"></a>
+  <a href="docs/index.html"><img alt="GitHub Pages Documentation" height="34" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/documentation/ghpages_vector.svg"></a>
+</p>
 
-## 📄 License
-
-Licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE). You're welcome
-to use, study and build on FCR with attribution.
-
----
-
-*FCR — Fast Chunk Renderer · Minecraft 26.4.1 · Sodium 0.9.4+*
+Licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE).

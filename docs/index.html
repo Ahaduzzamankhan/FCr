@@ -1,0 +1,1622 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FCR — Fast Chunk Renderer Documentation</title>
+<meta name="description" content="Technical documentation for FCR (Fast Chunk Renderer), a Rust-accelerated Sodium companion mod for Minecraft 26.3.x and 26.4.x.">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, Helvetica, Arial, sans-serif;
+    --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+
+    --header-h: 56px;
+    --sidebar-w: 248px;
+    --toc-w: 204px;
+    --content-max: 760px;
+  }
+
+  :root,
+  [data-theme="light"] {
+    --bg: #fafafa;
+    --surface: #ffffff;
+    --surface-subtle: #f4f5f7;
+    --surface-hover: #eef0f4;
+    --border: #e5e7eb;
+    --border-strong: #d1d5db;
+
+    --text: #111827;
+    --text-secondary: #4b5563;
+    --text-muted: #6b7280;
+
+    --accent: #0284c7;
+    --accent-soft: #e0f2fe;
+    --accent-border: #bae6fd;
+
+    --rust: #c2410c;
+    --rust-soft: #ffedd5;
+    --rust-border: #fed7aa;
+
+    --code-bg: #f6f8fa;
+    --code-header: #eef1f5;
+    --code-text: #1f2328;
+
+    --callout-info-bg: #f0f9ff;
+    --callout-info-border: #bae6fd;
+    --callout-warn-bg: #fff7ed;
+    --callout-warn-border: #fed7aa;
+
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+
+  [data-theme="dark"] {
+    --bg: #0b0e14;
+    --surface: #11151d;
+    --surface-subtle: #161b24;
+    --surface-hover: #1c222e;
+    --border: #232a38;
+    --border-strong: #323c4f;
+
+    --text: #e6edf3;
+    --text-secondary: #a1abbb;
+    --text-muted: #768399;
+
+    --accent: #38bdf8;
+    --accent-soft: rgba(56, 189, 248, 0.12);
+    --accent-border: rgba(56, 189, 248, 0.28);
+
+    --rust: #fb923c;
+    --rust-soft: rgba(251, 146, 60, 0.12);
+    --rust-border: rgba(251, 146, 60, 0.28);
+
+    --code-bg: #0d1118;
+    --code-header: #141923;
+    --code-text: #e2e8f0;
+
+    --callout-info-bg: rgba(56, 189, 248, 0.07);
+    --callout-info-border: rgba(56, 189, 248, 0.24);
+    --callout-warn-bg: rgba(251, 146, 60, 0.07);
+    --callout-warn-border: rgba(251, 146, 60, 0.24);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: calc(var(--header-h) + 24px);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 17px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+  }
+
+  a {
+    color: var(--accent);
+    text-decoration: none;
+    transition: color 0.15s ease, opacity 0.15s ease;
+  }
+
+  a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  code, pre, kbd {
+    font-family: var(--font-mono);
+  }
+
+  code {
+    font-size: 0.87em;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    padding: 0.12em 0.38em;
+    border-radius: 5px;
+    color: var(--text);
+  }
+
+  kbd {
+    font-size: 0.72rem;
+    line-height: 1;
+    padding: 0.22rem 0.38rem;
+    border-radius: 4px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text-muted);
+  }
+
+  /* Header */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    height: var(--header-h);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 0 20px;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .menu-btn {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+
+  .menu-btn:hover {
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--text);
+    font-weight: 600;
+    font-size: 0.95rem;
+    letter-spacing: -0.015em;
+    white-space: nowrap;
+  }
+
+  .brand:hover {
+    text-decoration: none;
+  }
+
+  .brand-sep {
+    color: var(--border-strong);
+    font-weight: 400;
+  }
+
+  .brand-sub {
+    color: var(--text-muted);
+    font-weight: 400;
+    font-size: 0.88rem;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    font-size: 0.72rem;
+    font-weight: 500;
+    font-family: var(--font-mono);
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .pill-accent {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+  }
+
+  .pill-rust {
+    background: var(--rust-soft);
+    border-color: var(--rust-border);
+    color: var(--rust);
+  }
+
+  .badges-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 18px 0 22px;
+  }
+
+  .badges-row a {
+    display: inline-flex;
+    line-height: 0;
+    border-radius: 6px;
+    transition: transform 0.14s ease, opacity 0.14s ease;
+  }
+
+  .badges-row a:hover {
+    transform: translateY(-1px);
+    opacity: 0.92;
+    text-decoration: none;
+  }
+
+  .badges-row img {
+    height: 36px;
+    width: auto;
+    display: block;
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .search-input {
+    width: 210px;
+    height: 32px;
+    padding: 0 32px 0 30px;
+    font-size: 0.82rem;
+    font-family: var(--font-sans);
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    outline: none;
+    transition: border-color 0.15s ease, width 0.18s ease, box-shadow 0.15s ease;
+  }
+
+  .search-input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .search-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    width: 250px;
+  }
+
+  .search-icon {
+    position: absolute;
+    left: 9px;
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+
+  .search-kbd {
+    position: absolute;
+    right: 7px;
+    pointer-events: none;
+  }
+
+  .search-results {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 300px;
+    max-height: 320px;
+    overflow-y: auto;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+    padding: 6px;
+    display: none;
+    z-index: 50;
+  }
+
+  .search-results.open {
+    display: block;
+  }
+
+  .search-item {
+    display: block;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    font-size: 0.82rem;
+  }
+
+  .search-item:hover {
+    background: var(--surface-hover);
+    text-decoration: none;
+  }
+
+  .search-item-meta {
+    display: block;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    margin-top: 1px;
+  }
+
+  .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+  }
+
+  .icon-btn:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
+    text-decoration: none;
+  }
+
+  /* Main layout */
+  .layout {
+    max-width: 1380px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--toc-w);
+    gap: 0;
+    align-items: start;
+  }
+
+  /* Left Sidebar */
+  .sidebar {
+    position: sticky;
+    top: var(--header-h);
+    height: calc(100vh - var(--header-h));
+    overflow-y: auto;
+    padding: 24px 16px 32px 20px;
+    border-right: 1px solid var(--border);
+    scrollbar-width: thin;
+  }
+
+  .nav-group {
+    margin-bottom: 22px;
+  }
+
+  .nav-group-title {
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    padding: 0 10px;
+    margin: 0 0 6px;
+  }
+
+  .nav-link {
+    display: flex;
+    align-items: center;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    font-size: 0.855rem;
+    color: var(--text-secondary);
+    border-left: 2px solid transparent;
+    transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+  }
+
+  .nav-link:hover {
+    color: var(--text);
+    background: var(--surface-subtle);
+    text-decoration: none;
+  }
+
+  .nav-link.active {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-left-color: var(--accent);
+    font-weight: 500;
+  }
+
+  /* Main Content */
+  .main {
+    padding: 40px 48px 80px;
+    min-width: 0;
+  }
+
+  .article {
+    max-width: var(--content-max);
+    margin: 0 auto;
+  }
+
+  section {
+    padding-top: 8px;
+    margin-bottom: 48px;
+    border-top: 1px solid var(--border);
+  }
+
+  section.hero-section {
+    border-top: none;
+    padding-top: 0;
+    margin-bottom: 44px;
+  }
+
+  .eyebrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+
+  h1 {
+    font-size: 2.15rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.18;
+    margin: 0 0 14px;
+    color: var(--text);
+  }
+
+  .lead {
+    font-size: 1.05rem;
+    line-height: 1.65;
+    color: var(--text-secondary);
+    margin: 0 0 24px;
+    max-width: 66ch;
+  }
+
+  h2 {
+    font-size: 1.38rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+    margin: 28px 0 12px;
+    color: var(--text);
+  }
+
+  h3 {
+    font-size: 1.02rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    margin: 22px 0 8px;
+    color: var(--text);
+  }
+
+  p {
+    margin: 0 0 14px;
+    color: var(--text-secondary);
+  }
+
+  p strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  ul, ol {
+    margin: 0 0 16px;
+    padding-left: 20px;
+    color: var(--text-secondary);
+  }
+
+  li {
+    margin-bottom: 6px;
+  }
+
+  li strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  /* Meta grid */
+  .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 20px;
+  }
+
+  .meta-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 12px 14px;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .meta-label {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+  }
+
+  .meta-value {
+    font-size: 0.88rem;
+    font-weight: 600;
+    font-family: var(--font-mono);
+    color: var(--text);
+  }
+
+  /* Feature / Card Grid */
+  .card-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin: 18px 0 8px;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 16px;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+
+  .card:hover {
+    border-color: var(--border-strong);
+  }
+
+  .card-title {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text);
+    margin: 0 0 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .card p {
+    font-size: 0.86rem;
+    margin: 0;
+    line-height: 1.55;
+  }
+
+  /* Callouts */
+  .callout {
+    border: 1px solid var(--callout-info-border);
+    background: var(--callout-info-bg);
+    border-radius: var(--radius-md);
+    padding: 13px 16px;
+    margin: 18px 0;
+    font-size: 0.88rem;
+    color: var(--text-secondary);
+  }
+
+  .callout-warn {
+    border-color: var(--callout-warn-border);
+    background: var(--callout-warn-bg);
+  }
+
+  .callout-title {
+    font-weight: 600;
+    color: var(--text);
+    font-size: 0.84rem;
+    margin-bottom: 4px;
+  }
+
+  /* Code Blocks */
+  .code-block {
+    margin: 16px 0 18px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--code-bg);
+  }
+
+  .code-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 34px;
+    padding: 0 10px 0 14px;
+    background: var(--code-header);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.74rem;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+  }
+
+  .copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
+    font-size: 0.72rem;
+    font-family: var(--font-sans);
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+  }
+
+  .copy-btn:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+    border-color: var(--border);
+  }
+
+  .copy-btn.copied {
+    color: var(--accent);
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+
+  pre {
+    margin: 0;
+    padding: 14px 16px;
+    overflow-x: auto;
+    font-size: 0.82rem;
+    line-height: 1.62;
+    color: var(--code-text);
+  }
+
+  pre code {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: inherit;
+    color: inherit;
+  }
+
+  /* Tables */
+  .table-wrap {
+    margin: 16px 0 20px;
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.845rem;
+    text-align: left;
+  }
+
+  th {
+    background: var(--surface-subtle);
+    font-size: 0.74rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-secondary);
+    vertical-align: top;
+  }
+
+  tr:last-child td {
+    border-bottom: none;
+  }
+
+  tbody tr:hover {
+    background: var(--surface-subtle);
+  }
+
+  /* Architecture Diagram */
+  .diagram-card {
+    margin: 18px 0 20px;
+    padding: 20px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    overflow-x: auto;
+  }
+
+  .diagram-caption {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    margin-top: 10px;
+    text-align: center;
+  }
+
+  /* Interactive Worker Budget Calculator */
+  .calc-box {
+    margin: 18px 0;
+    padding: 18px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+  }
+
+  .calc-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    align-items: center;
+    margin-bottom: 14px;
+  }
+
+  .calc-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+  }
+
+  .calc-select {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 0.83rem;
+    cursor: pointer;
+  }
+
+  .calc-output {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+
+  .calc-stat {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+  }
+
+  .calc-stat-label {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+  }
+
+  .calc-stat-val {
+    font-size: 1.05rem;
+    font-weight: 650;
+    font-family: var(--font-mono);
+    color: var(--text);
+    margin-top: 2px;
+  }
+
+  /* Right TOC */
+  .toc {
+    position: sticky;
+    top: var(--header-h);
+    height: calc(100vh - var(--header-h));
+    overflow-y: auto;
+    padding: 36px 18px 32px 14px;
+  }
+
+  .toc-title {
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    margin: 0 0 10px;
+  }
+
+  .toc-link {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    padding: 4px 0 4px 10px;
+    border-left: 1px solid var(--border);
+    transition: color 0.14s ease, border-color 0.14s ease;
+  }
+
+  .toc-link:hover {
+    color: var(--text);
+    text-decoration: none;
+  }
+
+  .toc-link.active {
+    color: var(--accent);
+    border-left-color: var(--accent);
+    font-weight: 500;
+  }
+
+  /* Footer */
+  .footer {
+    border-top: 1px solid var(--border);
+    padding-top: 22px;
+    margin-top: 40px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+
+  /* Backdrop for mobile sidebar */
+  .backdrop {
+    display: none;
+    position: fixed;
+    inset: var(--header-h) 0 0 0;
+    background: rgba(0, 0, 0, 0.45);
+    z-index: 30;
+  }
+
+  .backdrop.open {
+    display: block;
+  }
+
+  /* Responsive */
+  @media (max-width: 1180px) {
+    .layout {
+      grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+    }
+    .toc {
+      display: none;
+    }
+  }
+
+  @media (max-width: 900px) {
+    .layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .menu-btn {
+      display: inline-flex;
+    }
+    .sidebar {
+      position: fixed;
+      top: var(--header-h);
+      left: 0;
+      width: 264px;
+      background: var(--bg);
+      z-index: 35;
+      transform: translateX(-100%);
+      transition: transform 0.2s ease;
+      box-shadow: 8px 0 28px rgba(0, 0, 0, 0.28);
+    }
+    .sidebar.open {
+      transform: translateX(0);
+    }
+    .main {
+      padding: 28px 20px 64px;
+    }
+    .meta-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .card-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .calc-output {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .search-input {
+      width: 140px;
+    }
+    .search-input:focus {
+      width: 185px;
+    }
+    .search-kbd, .brand-sub, .brand-sep {
+      display: none;
+    }
+  }
+
+  @media (max-width: 480px) {
+    .search-wrap {
+      display: none;
+    }
+    h1 {
+      font-size: 1.75rem;
+    }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-left">
+    <button class="menu-btn" id="menuBtn" type="button" aria-label="Toggle navigation">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+    <a href="#overview" class="brand">
+      <img src="icon.svg" width="24" height="24" alt="FCR icon" style="display:block;border-radius:5px;">
+      <span>FCR</span>
+      <span class="brand-sep">/</span>
+      <span class="brand-sub">Documentation</span>
+    </a>
+    <span class="pill pill-accent">v0.1.3</span>
+  </div>
+
+  <div class="topbar-right">
+    <div class="search-wrap">
+      <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input class="search-input" id="searchInput" type="search" placeholder="Search docs..." autocomplete="off" aria-label="Search documentation">
+      <kbd class="search-kbd">/</kbd>
+      <div class="search-results" id="searchResults" role="listbox"></div>
+    </div>
+
+    <button class="icon-btn" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle theme">
+      <svg id="themeIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    </button>
+
+    <a class="icon-btn" href="https://github.com/Ahaduzzamankhan/FCr" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" title="GitHub">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.14c-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.18 1.18a11.04 11.04 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.7 5.39-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
+    </a>
+  </div>
+</header>
+
+<div class="backdrop" id="backdrop"></div>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation navigation">
+    <div class="nav-group">
+      <div class="nav-group-title">Getting Started</div>
+      <a class="nav-link active" href="#overview">Overview</a>
+      <a class="nav-link" href="#installation">Installation</a>
+      <a class="nav-link" href="#gui">Settings &amp; F3 Overlay</a>
+    </div>
+    <div class="nav-group">
+      <div class="nav-group-title">Architecture</div>
+      <a class="nav-link" href="#architecture">System Architecture</a>
+      <a class="nav-link" href="#rust-engine">Rust Native Engine</a>
+      <a class="nav-link" href="#java-integration">Java &amp; Sodium Hooks</a>
+    </div>
+    <div class="nav-group">
+      <div class="nav-group-title">Reference</div>
+      <a class="nav-link" href="#configuration">Configuration</a>
+      <a class="nav-link" href="#profiles">Performance Profiles</a>
+      <a class="nav-link" href="#commands">Commands</a>
+    </div>
+    <div class="nav-group">
+      <div class="nav-group-title">Engineering</div>
+      <a class="nav-link" href="#building">Building from Source</a>
+      <a class="nav-link" href="#diagnostics">Diagnostics &amp; Fallback</a>
+      <a class="nav-link" href="#troubleshooting">Troubleshooting</a>
+      <a class="nav-link" href="#credits">Credits &amp; License</a>
+    </div>
+  </aside>
+
+  <main class="main">
+    <article class="article">
+
+      <!-- HERO / OVERVIEW -->
+      <section class="hero-section" id="overview" data-section="Overview">
+        <div class="eyebrow">
+          <span class="pill pill-accent">Minecraft 26.3.x / 26.4.x</span>
+          <span class="pill pill-rust">Rust + Java FFM (ABI 5)</span>
+          <span class="pill">Sodium 0.9.4+</span>
+          <span class="pill">Apache 2.0</span>
+        </div>
+
+        <h1>FCR — Fast Chunk Renderer</h1>
+        <p class="lead">
+          A client-side Fabric optimization mod that accelerates CPU-side chunk preparation alongside
+          <strong>Sodium</strong> using a lightweight Rust batch engine and a zero-crash Java fallback.
+          Sodium remains the sole GPU renderer — shaders, RenderPearl state, vertex formats, FRAPI, and
+          Iris compatibility remain completely intact.
+        </p>
+
+        <div class="badges-row" aria-label="Project badges">
+          <a href="#installation"><img alt="Supported on Fabric" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/supported/fabric_vector.svg"></a>
+          <a href="#installation"><img alt="Requires Fabric API" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/requires/fabric-api_vector.svg"></a>
+          <a href="https://github.com/Ahaduzzamankhan/FCr" target="_blank" rel="noopener noreferrer"><img alt="Available on GitHub" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/available/github_vector.svg"></a>
+          <a href="#overview"><img alt="Documentation on GitHub Pages" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/documentation/ghpages_vector.svg"></a>
+          <a href="#building"><img alt="Built with Java" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/built-with/java_vector.svg"></a>
+          <a href="#building"><img alt="Built with Gradle" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/built-with/gradle_vector.svg"></a>
+        </div>
+        <div class="meta-grid">
+          <div class="meta-card">
+            <div class="meta-label">Mod Version</div>
+            <div class="meta-value">0.1.3</div>
+          </div>
+          <div class="meta-card">
+            <div class="meta-label">Runtime Stack</div>
+            <div class="meta-value">Java 25 · Rust</div>
+          </div>
+          <div class="meta-card">
+            <div class="meta-label">Native ABI</div>
+            <div class="meta-value">FFM · ABI 5</div>
+          </div>
+          <div class="meta-card">
+            <div class="meta-label">Multi-Version</div>
+            <div class="meta-value">Stonecutter</div>
+          </div>
+        </div>
+
+        <div class="card-grid">
+          <div class="card">
+            <div class="card-title">Rust Occlusion BFS <span class="pill pill-rust">CPU Kernel</span></div>
+            <p>Solves 4,096-cell opaque bitsets into a packed 36-bit face-visibility mask synchronously through Java's Foreign Function &amp; Memory API.</p>
+          </div>
+          <div class="card">
+            <div class="card-title">Adaptive Worker Pacing <span class="pill pill-accent">1% Lows</span></div>
+            <p>Caps Sodium's chunk-builder thread count to a CPU-aware budget so the render thread and integrated server retain headroom.</p>
+          </div>
+          <div class="card">
+            <div class="card-title">Rebuild Coalescing <span class="pill">Redstone</span></div>
+            <p>Observes rapid dirty-section rebuild bursts from clocks, observers, and pistons without ever dropping the final rebuild job.</p>
+          </div>
+          <div class="card">
+            <div class="card-title">Automatic Safety Net <span class="pill">Fallback</span></div>
+            <p>Any native load issue or signature mismatch cleanly falls back to Sodium's built-in Java path without crashing the client.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- INSTALLATION -->
+      <section id="installation" data-section="Installation">
+        <h2>Installation</h2>
+        <p>FCR requires <strong>Fabric Loader 0.20.1</strong>, <strong>Fabric API</strong>, and <strong>Sodium 0.9.4+</strong> for your matching Minecraft 26.x version. Sodium is declared as a hard dependency in <code>fabric.mod.json</code>.</p>
+        <ol>
+          <li>Install Fabric Loader <code>0.20.1</code> and Fabric API for Minecraft <code>26.3.x</code> or <code>26.4.1</code>.</li>
+          <li>Place <code>sodium-fabric-0.9.4-mc26.4.jar</code> (or the matching 26.3 build) in your <code>mods/</code> folder.</li>
+          <li>Drop the matching FCR jar (<code>fcr-0.1.3+26.3.jar</code> or <code>fcr-0.1.3+26.4.1.jar</code>) into <code>mods/</code>.</li>
+          <li>Launch Minecraft. FCR loads its bundled Rust native library automatically and enables defaults out of the box.</li>
+        </ol>
+        <div class="callout">
+          <div class="callout-title">Cross-version packaging</div>
+          The compiled Rust native library is identical across Minecraft <code>26.3.x</code> and <code>26.4.x</code>; only the Java integration jar is built per Stonecutter version node.
+        </div>
+      </section>
+
+      <!-- GUI & F3 -->
+      <section id="gui" data-section="Settings & F3 Overlay">
+        <h2>Settings &amp; F3 Overlay</h2>
+        <p>FCR integrates natively into existing Minecraft and Sodium UI conventions rather than shipping a separate settings screen:</p>
+        <ul>
+          <li><strong>Sodium Options → FCR:</strong> Registered through <code>FcrSodiumConfigEntrypoint</code> using <code>sodium:config_api_user</code>. Supports Sodium's own layout, widgets, and search bar.</li>
+          <li><strong>Vanilla F3 Debug Screen:</strong> Registered via <code>FcrDebugEntry</code> and <code>FcrDebugEntriesMixin</code> as a standard Minecraft debug entry, inheriting vanilla's background, font scale, and toggle system.</li>
+        </ul>
+      </section>
+
+      <!-- ARCHITECTURE -->
+      <section id="architecture" data-section="System Architecture">
+        <h2>System Architecture</h2>
+        <p>FCR separates responsibilities strictly so GPU rendering stays inside Sodium while coarse-grained CPU work runs in Rust across a minimal FFM boundary.</p>
+
+        <div class="diagram-card">
+          <svg viewBox="0 0 720 184" width="100%" height="auto" role="img" aria-label="FCR Architecture Diagram">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor"/>
+              </marker>
+            </defs>
+            <!-- Sodium box -->
+            <rect x="12" y="24" width="204" height="136" rx="10" fill="var(--surface-subtle)" stroke="var(--accent-border)" stroke-width="1.5"/>
+            <text x="114" y="52" text-anchor="middle" fill="var(--accent)" font-size="11" font-weight="700" font-family="ui-monospace, monospace">PRIMARY RENDERER</text>
+            <text x="114" y="76" text-anchor="middle" fill="var(--text)" font-size="15" font-weight="600">Sodium 0.9.4+</text>
+            <text x="114" y="102" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5">Shaders · RenderPearl GPU</text>
+            <text x="114" y="120" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5">Chunk Meshing · Buffers</text>
+            <text x="114" y="138" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5">FRAPI · Iris Compatibility</text>
+
+            <!-- Arrow 1 -->
+            <g color="var(--text-muted)">
+              <line x1="216" y1="92" x2="256" y2="92" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+            </g>
+
+            <!-- Java/Fabric box -->
+            <rect x="258" y="24" width="204" height="136" rx="10" fill="var(--surface-subtle)" stroke="var(--border-strong)" stroke-width="1.5"/>
+            <text x="360" y="52" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-weight="700" font-family="ui-monospace, monospace">INTEGRATION LAYER</text>
+            <text x="360" y="76" text-anchor="middle" fill="var(--text)" font-size="15" font-weight="600">Java 25 / Fabric</text>
+            <text x="360" y="102" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5">Sodium Mixins · Pacer</text>
+            <text x="360" y="120" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5">NativeEngine · FFM Facade</text>
+            <text x="360" y="138" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5">Config · F3 · Java Fallback</text>
+
+            <!-- Arrow 2 -->
+            <g color="var(--text-muted)">
+              <line x1="462" y1="92" x2="502" y2="92" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+            </g>
+
+            <!-- Rust box -->
+            <rect x="504" y="24" width="204" height="136" rx="10" fill="var(--surface-subtle)" stroke="var(--rust-border)" stroke-width="1.5"/>
+            <text x="606" y="52" text-anchor="middle" fill="var(--rust)" font-size="11" font-weight="700" font-family="ui-monospace, monospace">NATIVE BATCH CORE</text>
+            <text x="606" y="76" text-anchor="middle" fill="var(--text)" font-size="15" font-weight="600">Rust (ABI 5)</text>
+            <text x="606" y="102" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5">4,096-cell Occlusion BFS</text>
+            <text x="606" y="120" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5">Task Scheduler · Backpressure</text>
+            <text x="606" y="138" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5">Quad Sort · Redstone Table</text>
+          </svg>
+          <div class="diagram-caption">All native calls execute synchronously over Java's FFM API with automatic Java fallback on failure.</div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Responsibility</th>
+                <th>Owner</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Terrain shaders, GPU buffers, chunk meshing, draw submission, FRAPI, Iris</td>
+                <td>Sodium</td>
+              </tr>
+              <tr>
+                <td>Chunk worker budget &amp; rebuild pacing</td>
+                <td><code>SodiumChunkBuilderMixin</code> + <code>SodiumChunkPacer</code> + Rust scheduler</td>
+              </tr>
+              <tr>
+                <td>Rebuild coalescing observation</td>
+                <td><code>SodiumRedstoneCoalescerMixin</code> + <code>RedstoneUpdateCoalescer</code></td>
+              </tr>
+              <tr>
+                <td>Directional occlusion BFS</td>
+                <td><code>SodiumDirectionalVisGraphMixin</code> → Rust 4,096-cell BFS</td>
+              </tr>
+              <tr>
+                <td>Translucent sorting</td>
+                <td>Sodium BSP/topological sorter remains authoritative; Rust index sorter available for flat batches</td>
+              </tr>
+              <tr>
+                <td>Visibility fallback, config, GUI, profiling, commands</td>
+                <td>Java</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- RUST ENGINE -->
+      <section id="rust-engine" data-section="Rust Native Engine">
+        <h2>Rust Native Engine</h2>
+        <p>The native library lives under <code>native/src/</code> and exposes a slim C ABI consumed through Java 25's Foreign Function &amp; Memory API (no JNI boilerplate, no per-block calls).</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Module</th>
+                <th>Purpose</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>lib.rs</code></td><td>Engine handle, worker pool lifecycle, ABI 1/2 visibility and math exports.</td></tr>
+              <tr><td><code>api.rs</code></td><td>ABI 5 exports: <code>fcr_sched_*</code>, <code>fcr_section_should_skip</code>, <code>fcr_sort_translucent_quads</code>, <code>fcr_redstone_*</code>.</td></tr>
+              <tr><td><code>visibility.rs</code></td><td>Compact 4,096-cell opaque bitset solver returning a 36-bit directional face-visibility mask.</td></tr>
+              <tr><td><code>scheduler.rs</code></td><td>Task priority, deduplication, re-keying, batch polling, and time-based backpressure.</td></tr>
+              <tr><td><code>cpu.rs</code></td><td>CPU-size-agnostic worker budget policy (Balanced reserves 25%, at least 1 core).</td></tr>
+              <tr><td><code>gpu.rs</code></td><td>Fixed CPU-side upload/frame budget policy. Sodium retains all GPU work.</td></tr>
+              <tr><td><code>memory.rs</code></td><td>Fixed native scratch accounting for visibility BFS and the bounded redstone table.</td></tr>
+              <tr><td><code>redstone.rs</code></td><td>Optional bounded burst table tested via ABI 5; not invoked on Sodium's hot path.</td></tr>
+              <tr><td><code>frustum.rs</code>, <code>frame.rs</code>, <code>worker.rs</code>, <code>chunk.rs</code>, <code>section.rs</code></td><td>Reusable math, state, and accounting helpers.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- JAVA INTEGRATION -->
+      <section id="java-integration" data-section="Java & Sodium Hooks">
+        <h2>Java &amp; Sodium Hooks</h2>
+        <p>Every Sodium hook is kept minimal, non-invasive, and guarded against signature changes so rendering correctness always takes priority.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Class</th>
+                <th>Role</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>SodiumChunkBuilderMixin</code></td>
+                <td>Caps both <code>getOptimalThreadCount()</code> and <code>getThreadCount()</code> to FCR's profile budget and counts scheduled tasks.</td>
+              </tr>
+              <tr>
+                <td><code>SodiumDirectionalVisGraphMixin</code></td>
+                <td>Reads Sodium's compact opaque map via <code>SodiumBitArrayAccessor</code>, calls Rust once per rebuilt section, and populates all four Sodium <code>VisibilitySet</code> bucket rows accurately.</td>
+              </tr>
+              <tr>
+                <td><code>SodiumRedstoneCoalescerMixin</code></td>
+                <td>Observes repeated dirty-section rebuild bursts through <code>RedstoneUpdateCoalescer</code>; never drops the final rebuild job.</td>
+              </tr>
+              <tr>
+                <td><code>SodiumSortingTaskMixin</code></td>
+                <td>Records large translucent sorting jobs while leaving Sodium's sorter authoritative.</td>
+              </tr>
+              <tr>
+                <td><code>FcrSodiumConfigEntrypoint</code></td>
+                <td>Registers the FCR configuration page directly inside Sodium Options via <code>sodium:config_api_user</code>.</td>
+              </tr>
+              <tr>
+                <td><code>FcrDebugEntry</code> &amp; <code>FcrDebugEntriesMixin</code></td>
+                <td>Registers optional FCR telemetry lines as a standard vanilla F3 debug entry.</td>
+              </tr>
+              <tr>
+                <td><code>NativeEngine</code> &amp; <code>NativeBindings</code></td>
+                <td>Slim FFM facade over ABI 5 with clean fallback to Java on any load or runtime failure.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- CONFIGURATION -->
+      <section id="configuration" data-section="Configuration">
+        <h2>Configuration</h2>
+        <p>Settings are stored in <code>run/config/fcr.properties</code> (or your instance's <code>config/fcr.properties</code>) and editable from <strong>Sodium Options → FCR</strong>. Restart the game after changing module switches or thread limits.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Key</th>
+                <th>Default</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>profile</code></td><td><code>balanced</code></td><td>Performance profile: <code>balanced</code>, <code>maxSpeed</code>, or <code>maxEfficiency</code>.</td></tr>
+              <tr><td><code>native.enabled</code></td><td><code>true</code></td><td>Enable the bundled Rust native engine when available.</td></tr>
+              <tr><td><code>native.maxThreads</code></td><td><code>0</code></td><td>Explicit native/worker cap (<code>0</code> derives automatically from profile and CPU cores).</td></tr>
+              <tr><td><code>native.batchSize</code></td><td><code>16</code></td><td>Sections per native batch call (clamped <code>1–64</code>; lowered automatically on low heaps).</td></tr>
+              <tr><td><code>optimization.sodium.directionalVisGraph</code></td><td><code>true</code></td><td>Offload Sodium's <code>DirectionalVisGraph</code> BFS to Rust.</td></tr>
+              <tr><td><code>optimization.sodium.workerPacing</code></td><td><code>true</code></td><td>Apply FCR's adaptive chunk-builder worker cap and rebuild pacing.</td></tr>
+              <tr><td><code>optimization.sodium.redstoneCoalescing</code></td><td><code>true</code></td><td>Coalesce rapid repeated dirty-section rebuild marks from redstone bursts.</td></tr>
+              <tr><td><code>optimization.sodium.translucentSorting</code></td><td><code>true</code></td><td>Enable Rust contiguous translucent quad-index sorting helper.</td></tr>
+              <tr><td><code>optimization.profiling</code></td><td><code>true</code></td><td>Collect frame, GC, and FCR counters for F3, <code>/fcr stats</code>, and benchmark CSVs.</td></tr>
+              <tr><td><code>compatibility.safeFallback</code></td><td><code>true</code></td><td>Automatically disable a failing module and fall back to Java.</td></tr>
+              <tr><td><code>benchmark.mode</code></td><td><code>false</code></td><td>Automatically start recording a benchmark CSV when joining a world.</td></tr>
+              <tr><td><code>benchmark.durationSeconds</code></td><td><code>30</code></td><td>Length of an automatic benchmark recording (<code>1–3600</code>).</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- PROFILES + INTERACTIVE CALCULATOR -->
+      <section id="profiles" data-section="Performance Profiles">
+        <h2>Performance Profiles</h2>
+        <p>Use the calculator below to see the exact worker thread cap computed by <code>FcrConfig.effectiveNativeThreads(cores)</code>:</p>
+
+        <div class="calc-box">
+          <div class="calc-controls">
+            <div class="calc-group">
+              <label for="calcCores">CPU Threads:</label>
+              <select class="calc-select" id="calcCores">
+                <option value="2">2 cores</option>
+                <option value="4" selected>4 cores (e.g. i5-6500)</option>
+                <option value="6">6 cores</option>
+                <option value="8">8 cores</option>
+                <option value="12">12 cores</option>
+                <option value="16">16 cores</option>
+              </select>
+            </div>
+            <div class="calc-group">
+              <label for="calcProfile">Profile:</label>
+              <select class="calc-select" id="calcProfile">
+                <option value="balanced" selected>Balanced (recommended)</option>
+                <option value="maxSpeed">Maximum Speed</option>
+                <option value="maxEfficiency">Maximum Efficiency</option>
+              </select>
+            </div>
+            <div class="calc-group">
+              <label for="calcCap"><code>native.maxThreads</code>:</label>
+              <select class="calc-select" id="calcCap">
+                <option value="0" selected>0 (Auto)</option>
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="8">8</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-output">
+            <div class="calc-stat">
+              <div class="calc-stat-label">Worker Cap</div>
+              <div class="calc-stat-val" id="calcWorkers">3 / 4</div>
+            </div>
+            <div class="calc-stat">
+              <div class="calc-stat-label">Reserved Headroom</div>
+              <div class="calc-stat-val" id="calcHeadroom">1 core</div>
+            </div>
+            <div class="calc-stat">
+              <div class="calc-stat-label">Recommended For</div>
+              <div class="calc-stat-val" id="calcNote" style="font-size:0.86rem;font-family:var(--font-sans);font-weight:500;">General play &amp; exploration</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMMANDS -->
+      <section id="commands" data-section="Commands">
+        <h2>Commands</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Command</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>/fcr status</code></td><td>Displays engine initialization state, active modules, worker budget, and native status.</td></tr>
+              <tr><td><code>/fcr stats</code></td><td>Prints live FPS, chunk compile counts, visibility calls, skipped sections, folded redstone marks, and pacing values.</td></tr>
+              <tr><td><code>/fcr bench start</code></td><td>Begins writing a frame-time and counter sample CSV for side-by-side comparison.</td></tr>
+              <tr><td><code>/fcr bench stop</code></td><td>Stops the active benchmark recording and flushes the CSV file.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- BUILDING -->
+      <section id="building" data-section="Building from Source">
+        <h2>Building from Source</h2>
+        <p>Requirements: <strong>JDK 25</strong>, <strong>Gradle 9.9</strong>, <strong>Rust (Cargo)</strong>, and the repository's Stonecutter configuration (<code>versions/26.3</code> and <code>versions/26.4.1</code>).</p>
+
+        <div class="code-block">
+          <div class="code-header">
+            <span>PowerShell — Build Native &amp; Mod Jars</span>
+            <button class="copy-btn" type="button" data-copy>Copy</button>
+          </div>
+<pre><code>cargo test --release --manifest-path native/Cargo.toml
+cargo build --release --manifest-path native/Cargo.toml
+Copy-Item -Force native/target/release/fcr_native.dll src/main/resources/native/windows-x86_64/fcr_native.dll
+
+gradle :26.4.1:test          # Minecraft 26.4.x build + unit tests
+gradle :26.3:build           # Minecraft 26.3.x build
+gradle :26.4.1:runClient     # Launch dev client (26.4.1)</code></pre>
+        </div>
+
+        <p>Always compare <strong>Sodium alone</strong> against <strong>Sodium + FCR</strong> using identical worlds, render distances, hardware, and test paths.</p>
+      </section>
+
+      <!-- DIAGNOSTICS -->
+      <section id="diagnostics" data-section="Diagnostics & Fallback">
+        <h2>Diagnostics &amp; Fallback</h2>
+        <p>At startup, FCR logs a single verified initialization block confirming the real loaded library path, platform, worker count, and ABI status. Success lines are printed only after live native calls succeed.</p>
+
+        <div class="code-block">
+          <div class="code-header">
+            <span>latest.log — Startup Diagnostic</span>
+            <button class="copy-btn" type="button" data-copy>Copy</button>
+          </div>
+<pre><code>[FCR] Fast Chunk Renderer ready. Settings: Sodium Options &gt; FCR
+  | native: native Rust engine loaded (windows-x86_64), workers 3/4, 51 KiB native scratch</code></pre>
+        </div>
+
+        <p>Runtime metrics log at most once every 30 seconds and only when task counters change. If the native library cannot load, FCR logs the error, switches native processing off, and falls back cleanly to Java so the game stays playable.</p>
+      </section>
+
+      <!-- TROUBLESHOOTING -->
+      <section id="troubleshooting" data-section="Troubleshooting">
+        <h2>Troubleshooting</h2>
+
+        <h3>New chunks generate slowly while old chunks render quickly</h3>
+        <p>Old chunks are already saved on disk and skip world generation entirely. Brand-new chunks execute full terrain, biome, cave, structure, feature, and light generation on Minecraft's integrated <strong>server thread</strong> — which neither Sodium nor FCR replaces.</p>
+        <ul>
+          <li>On a 4-core CPU (such as an <code>i5-6500</code>), switch <code>profile=balanced</code> and <code>native.maxThreads=0</code> so chunk meshing leaves 1 full core free for the integrated server and render thread.</li>
+          <li>Avoid combining max render distance with <code>profile=maxSpeed</code> during heavy exploration; doubling render distance generates roughly <strong>4× more chunks</strong>.</li>
+          <li>If you want faster terrain generation itself, pair Sodium + FCR with a server-side worldgen optimizer such as <strong>C2ME</strong>.</li>
+        </ul>
+
+        <div class="callout callout-warn">
+          <div class="callout-title">Note on <code>maxEfficiency</code></div>
+          <code>profile=maxEfficiency</code> restricts chunk building to <strong>1 worker thread</strong>, which keeps CPU usage minimal on battery but makes newly generated chunks appear noticeably slower.
+        </div>
+
+        <h3><code>SodiumTextureAtlasCompatMixin</code> overwrite warning</h3>
+        <p>Fabric Loader may log a skipped overwrite for <code>sodium$getSpriteFinder</code> when Sodium's <code>TextureAtlasMixin</code> already provides it. This warning is harmless — Sodium's implementation takes precedence.</p>
+      </section>
+
+      <!-- CREDITS -->
+      <section id="credits" data-section="Credits & License">
+        <h2>Credits &amp; License</h2>
+        <ul>
+          <li><strong>Author:</strong> <a href="https://github.com/Ahaduzzamankhan" target="_blank" rel="noopener noreferrer">Ahaduzzaman Khan</a></li>
+          <li><strong>Co-author:</strong> FluxeniteMC</li>
+          <li><strong>Repository:</strong> <a href="https://github.com/Ahaduzzamankhan/FCr" target="_blank" rel="noopener noreferrer">github.com/Ahaduzzamankhan/FCr</a></li>
+          <li><strong>Issue Tracker:</strong> <a href="https://github.com/Ahaduzzamankhan/FCr/issues" target="_blank" rel="noopener noreferrer">github.com/Ahaduzzamankhan/FCr/issues</a></li>
+          <li><strong>License:</strong> Apache License, Version 2.0</li>
+        </ul>
+        <div class="badges-row" aria-label="Community and source links">
+          <a href="https://github.com/Ahaduzzamankhan/FCr" target="_blank" rel="noopener noreferrer"><img alt="GitHub" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/social/github-singular_vector.svg"></a>
+          <a href="#overview"><img alt="GitHub Pages Documentation" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/documentation/ghpages_vector.svg"></a>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>FCR — Fast Chunk Renderer · v0.1.3</span>
+        <span>Minecraft 26.3.x / 26.4.x · Sodium 0.9.4+ · Apache 2.0</span>
+      </footer>
+
+    </article>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <a class="toc-link" href="#overview">Overview</a>
+    <a class="toc-link" href="#installation">Installation</a>
+    <a class="toc-link" href="#gui">Settings &amp; F3 Overlay</a>
+    <a class="toc-link" href="#architecture">System Architecture</a>
+    <a class="toc-link" href="#rust-engine">Rust Native Engine</a>
+    <a class="toc-link" href="#java-integration">Java &amp; Sodium Hooks</a>
+    <a class="toc-link" href="#configuration">Configuration</a>
+    <a class="toc-link" href="#profiles">Performance Profiles</a>
+    <a class="toc-link" href="#commands">Commands</a>
+    <a class="toc-link" href="#building">Building from Source</a>
+    <a class="toc-link" href="#diagnostics">Diagnostics &amp; Fallback</a>
+    <a class="toc-link" href="#troubleshooting">Troubleshooting</a>
+    <a class="toc-link" href="#credits">Credits &amp; License</a>
+  </aside>
+</div>
+
+<script>
+(function () {
+  // Theme toggle
+  const root = document.documentElement;
+  const themeToggle = document.getElementById('themeToggle');
+  const themeIcon = document.getElementById('themeIcon');
+  const savedTheme = localStorage.getItem('fcr-docs-theme');
+  if (savedTheme === 'light' || savedTheme === 'dark') {
+    root.setAttribute('data-theme', savedTheme);
+  }
+  function updateThemeIcon() {
+    const isDark = root.getAttribute('data-theme') === 'dark';
+    themeIcon.innerHTML = isDark
+      ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'
+      : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+  }
+  updateThemeIcon();
+  themeToggle.addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    localStorage.setItem('fcr-docs-theme', next);
+    updateThemeIcon();
+  });
+
+  // Mobile sidebar drawer
+  const menuBtn = document.getElementById('menuBtn');
+  const sidebar = document.getElementById('sidebar');
+  const backdrop = document.getElementById('backdrop');
+  function closeDrawer() {
+    sidebar.classList.remove('open');
+    backdrop.classList.remove('open');
+  }
+  menuBtn.addEventListener('click', () => {
+    const open = sidebar.classList.toggle('open');
+    backdrop.classList.toggle('open', open);
+  });
+  backdrop.addEventListener('click', closeDrawer);
+  sidebar.querySelectorAll('.nav-link').forEach((link) => {
+    link.addEventListener('click', closeDrawer);
+  });
+
+  // Copy buttons
+  document.querySelectorAll('[data-copy]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const code = btn.closest('.code-block').querySelector('pre').innerText;
+      try {
+        await navigator.clipboard.writeText(code);
+        btn.classList.add('copied');
+        const old = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(() => {
+          btn.classList.remove('copied');
+          btn.textContent = old;
+        }, 1400);
+      } catch (_) {}
+    });
+  });
+
+  // Scroll spy
+  const sections = Array.from(document.querySelectorAll('section[id]'));
+  const navLinks = Array.from(document.querySelectorAll('.nav-link'));
+  const tocLinks = Array.from(document.querySelectorAll('.toc-link'));
+  function setActive(id) {
+    navLinks.forEach((l) => l.classList.toggle('active', l.getAttribute('href') === '#' + id));
+    tocLinks.forEach((l) => l.classList.toggle('active', l.getAttribute('href') === '#' + id));
+  }
+  const observer = new IntersectionObserver((entries) => {
+    const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+    if (visible.length > 0) setActive(visible[0].target.id);
+  }, { rootMargin: '-80px 0px -65% 0px', threshold: 0.01 });
+  sections.forEach((s) => observer.observe(s));
+
+  // Search filter
+  const searchInput = document.getElementById('searchInput');
+  const searchResults = document.getElementById('searchResults');
+  const index = sections.map((sec) => ({
+    id: sec.id,
+    title: sec.getAttribute('data-section') || sec.id,
+    text: sec.innerText.replace(/\s+/g, ' ').trim()
+  }));
+
+  function renderSearch(q) {
+    const query = q.trim().toLowerCase();
+    if (!query) {
+      searchResults.classList.remove('open');
+      searchResults.innerHTML = '';
+      return;
+    }
+    const matches = index.filter((item) =>
+      item.title.toLowerCase().includes(query) || item.text.toLowerCase().includes(query)
+    ).slice(0, 7);
+    if (!matches.length) {
+      searchResults.innerHTML = '<div class="search-item" style="color:var(--text-muted)">No matching sections</div>';
+    } else {
+      searchResults.innerHTML = matches.map((m) => {
+        const pos = m.text.toLowerCase().indexOf(query);
+        const start = Math.max(0, pos - 24);
+        const snippet = m.text.slice(start, start + 64).replace(/</g, '&lt;');
+        return `<a class="search-item" href="#${m.id}"><strong>${m.title}</strong><span class="search-item-meta">${snippet}…</span></a>`;
+      }).join('');
+    }
+    searchResults.classList.add('open');
+  }
+  searchInput.addEventListener('input', (e) => renderSearch(e.target.value));
+  searchInput.addEventListener('focus', () => { if (searchInput.value.trim()) renderSearch(searchInput.value); });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.search-wrap')) searchResults.classList.remove('open');
+  });
+  searchResults.addEventListener('click', () => {
+    searchResults.classList.remove('open');
+    searchInput.blur();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'SELECT') {
+      e.preventDefault();
+      searchInput.focus();
+    } else if (e.key === 'Escape') {
+      searchResults.classList.remove('open');
+      searchInput.blur();
+    }
+  });
+
+  // Worker budget calculator matching FcrConfig.effectiveNativeThreads()
+  const calcCores = document.getElementById('calcCores');
+  const calcProfile = document.getElementById('calcProfile');
+  const calcCap = document.getElementById('calcCap');
+  const calcWorkers = document.getElementById('calcWorkers');
+  const calcHeadroom = document.getElementById('calcHeadroom');
+  const calcNote = document.getElementById('calcNote');
+  function updateCalc() {
+    const cores = parseInt(calcCores.value, 10);
+    const profile = calcProfile.value;
+    const explicit = parseInt(calcCap.value, 10);
+    let budget = profile === 'maxEfficiency'
+      ? 1
+      : profile === 'maxSpeed'
+        ? cores
+        : Math.max(1, cores - Math.max(1, Math.floor(cores / 4)));
+    if (explicit > 0) budget = Math.min(budget, explicit);
+    budget = Math.max(1, Math.min(64, budget));
+    const reserved = Math.max(0, cores - budget);
+    calcWorkers.textContent = `${budget} / ${cores}`;
+    calcHeadroom.textContent = `${reserved} ${reserved === 1 ? 'core' : 'cores'}`;
+    calcNote.textContent = profile === 'maxEfficiency'
+      ? 'Battery / minimal CPU'
+      : profile === 'maxSpeed'
+        ? 'Max meshing (may compete with server)'
+        : 'General play & exploration';
+  }
+  calcCores.addEventListener('change', updateCalc);
+  calcProfile.addEventListener('change', updateCalc);
+  calcCap.addEventListener('change', updateCalc);
+  updateCalc();
+})();
+</script>
+</body>
+</html>
