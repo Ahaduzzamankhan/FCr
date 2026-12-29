@@ -78,9 +78,4 @@ FCR uses [Stonecutter](https://stonecutter.kikugie.dev) to build both **26.3.x**
 - **Author:** [Ahaduzzaman Khan](https://github.com/Ahaduzzamankhan)
 - **Co-author:** FluxeniteMC
 
-<p>
-  <a href="https://github.com/Ahaduzzamankhan/FCr"><img alt="GitHub" height="34" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/social/github-singular_vector.svg"></a>
-  <a href="docs/index.html"><img alt="GitHub Pages Documentation" height="34" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/documentation/ghpages_vector.svg"></a>
-</p>
-
 Licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE).
