@@ -29,7 +29,7 @@ Sodium still handles all the graphics and shaders. FCR takes care of the heavy l
 
 1. Install **Fabric Loader 0.20.1** and **Fabric API** for your Minecraft version.
 2. Install **Sodium** matching your Minecraft version.
-3. Put the matching **FCR** jar into your `mods` folder.
+3. Put the matching **FCR game jar** (for example, `fcr-0.1.3+26.4.1.jar`) into your `mods` folder. Do **not** install the `-sources.jar` file.
 4. Launch and play — FCR is already on.
 
 ## Settings (optional)
