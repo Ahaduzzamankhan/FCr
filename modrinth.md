@@ -49,8 +49,8 @@ Press **F3** while playing to see live FCR/FACP counters, or chat commands are a
 
 ## Good to know
 
-- Downloaded a worldgen datapack? FCR automatically falls back to vanilla generation for anything custom it doesn't understand — your world stays intact.
-- Using **C2ME**? FCR politely stands down its world-generation features so the two never fight. Everything else keeps working.
+- Downloaded a worldgen datapack? FCR automatically falls back to Minecraft's normal generator for anything custom it doesn't understand — the datapack still applies and your world stays intact.
+- **C2ME is incompatible with FCR.** Fabric Loader will stop startup and report the conflict if both are installed. Choose FCR or C2ME; don't put both in your `mods` folder.
 - On multiplayer servers, chunk *generation* happens on the server — FCR still speeds up everything on your client while you play.
 
 ## Links & credits

@@ -44,7 +44,7 @@ It's built with laptops and lower-core CPUs in mind, where keeping chunk builds 
 | Weird-scaled sampling, structure beardifier, legacy ore veins | **Live in Rust** | Rust ops 23/24 and surface op 17; beardier grid is computed in Java from the vanilla `Beardifier` and passed via `build_chunk_v3` (falls back to v2/zero when unavailable) |
 | `DomainWarpFunction` | **Vanilla fallback** | Unsupported node — the whole plan falls back for that chunk |
 
-Native worldgen stands down completely when **C2ME** is present. Results are vanilla-identical for supported routers (same seed → same terrain); anything unrecognised (custom datapack nodes, retrogen/blending) stays on the vanilla path.
+Results are vanilla-identical for supported routers (same seed → same terrain); anything unrecognised (custom datapack nodes, retrogen/blending) stays on Minecraft's normal worldgen path.
 
 See [`native/chunk/IMPLEMENTATION.md`](native/chunk/IMPLEMENTATION.md) for the exact per-module status and roadmap.
 
@@ -54,6 +54,10 @@ See [`native/chunk/IMPLEMENTATION.md`](native/chunk/IMPLEMENTATION.md) for the e
 2. Install **Sodium 0.9.4+** matching your Minecraft version.
 3. Put the matching FCR jar (`fcr-0.1.3+<version>.jar`, for example `fcr-0.1.3+26.4.1.jar`) into your `mods` folder.
 4. Launch the game. FCR turns itself on with sensible defaults.
+
+## Compatibility
+
+**FCR and C2ME cannot be installed together.** Fabric Loader will stop startup and report the conflict if either `c2me-fabric` or `c2me` is present. Choose one chunk-generation mod; remove one before launching.
 
 ## Settings & debug
 

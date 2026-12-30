@@ -36,6 +36,10 @@
     "fabric-api": "*",
     "sodium": ">=0.8.0"
   },
+  "breaks": {
+    "c2me-fabric": "*",
+    "c2me": "*"
+  },
   "suggests": {
     "lithium": "*",
     "modmenu": "*",
