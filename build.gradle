@@ -91,6 +91,7 @@ sourceSets {
                 exclude 'dev/fcr/integration/mixin/NoiseBasedChunkGeneratorLegacyMixin.java'
                 exclude 'dev/fcr/integration/mixin/ChunkGeneratorBiomesLegacyMixin.java'
                 exclude 'dev/fcr/integration/mixin/RandomStateSeedCaptureMixin.java'
+                exclude 'dev/fcr/integration/mixin/FcrDebugOverlayLegacy261Mixin.java'
                 exclude 'dev/fcr/worldgen/LegacyTerrainPlanCompiler.java'
             }
         }
