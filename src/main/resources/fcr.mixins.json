@@ -31,7 +31,10 @@
     "NoiseBasedChunkGeneratorInvoker",
     "ChunkGeneratorBiomes263Mixin",
     "NoiseBasedChunkGenerator263Mixin",
-    "NoiseBasedChunkGenerator263Invoker"
+    "NoiseBasedChunkGenerator263Invoker",
+    "NoiseBasedChunkGeneratorLegacyMixin",
+    "ChunkGeneratorBiomesLegacyMixin",
+    "RandomStateSeedCaptureMixin"
   ],
   "injectors": {
     "defaultRequire": 1

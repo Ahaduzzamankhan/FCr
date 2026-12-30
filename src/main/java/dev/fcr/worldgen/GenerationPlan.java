@@ -124,7 +124,6 @@ public final class GenerationPlan {
         return canAccelerate(blenderEmpty) && false;
     }
 
-    //? if >=26.3 {
     public static boolean applyTerrainOutput(
             net.minecraft.world.level.chunk.ChunkAccess chunk,
             net.minecraft.world.level.block.state.BlockState[] palette,
@@ -181,7 +180,7 @@ public final class GenerationPlan {
                     int lz = (within >> 4) & 15;
                     int lx = within & 15;
                     int by = minY + section * 16 + ly;
-                    chunk.markPosForPostProcessing(new net.minecraft.core.BlockPos(
+                    markPosCompat(chunk, new net.minecraft.core.BlockPos(
                             chunkMinX + lx, by, chunkMinZ + lz));
                 }
             }
@@ -198,6 +197,22 @@ public final class GenerationPlan {
                 net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR,
                 net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG);
         return postOk || outPost == null;
+    }
+
+    private static void markPosCompat(
+            net.minecraft.world.level.chunk.ChunkAccess chunk,
+            net.minecraft.core.BlockPos pos) {
+        try {
+            chunk.getClass().getMethod("markPosForPostProcessing", net.minecraft.core.BlockPos.class)
+                    .invoke(chunk, pos);
+            return;
+        } catch (Throwable ignored) {
+        }
+        try {
+            chunk.getClass().getMethod("markPosForPostprocessing", net.minecraft.core.BlockPos.class)
+                    .invoke(chunk, pos);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void copyHeightmapCompat(
@@ -220,5 +235,4 @@ public final class GenerationPlan {
         } catch (Throwable ignored) {
         }
     }
-    //?}
 }

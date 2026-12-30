@@ -11,7 +11,11 @@ import java.util.List;
 import java.util.Set;
 
 public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
-    private static final Set<String> FACP_GENERATION_HOOKS = Set.of("FacpDispatcherCapMixin", "FacpDispatcherStatsMixin");
+    private static final Set<String> FACP_GENERATION_HOOKS = Set.of(
+            "FacpDispatcherCapMixin", "FacpDispatcherStatsMixin",
+            "ChunkGeneratorBiomesMixin", "NoiseBasedChunkGeneratorMixin", "NoiseBasedChunkGeneratorInvoker",
+            "ChunkGeneratorBiomes263Mixin", "NoiseBasedChunkGenerator263Mixin", "NoiseBasedChunkGenerator263Invoker",
+            "NoiseBasedChunkGeneratorLegacyMixin", "ChunkGeneratorBiomesLegacyMixin", "RandomStateSeedCaptureMixin");
 
     private static final Set<String> DEBUG_ENTRY_26_4 = Set.of(
             "FcrDebugEntriesMixin", "FcrDebugEntryListMixin");
@@ -64,6 +68,12 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
                 || simple.equals("NoiseBasedChunkGenerator263Mixin")
                 || simple.equals("NoiseBasedChunkGenerator263Invoker"))
                 && !isMinecraft26_3()) {
+            return false;
+        }
+        if ((simple.equals("NoiseBasedChunkGeneratorLegacyMixin")
+                || simple.equals("ChunkGeneratorBiomesLegacyMixin")
+                || simple.equals("RandomStateSeedCaptureMixin"))
+                && isMinecraftAtLeast26_3()) {
             return false;
         }
         if (simple.equals("FcrDebugOverlayLegacyMixin") && isMinecraftAtLeast26_4()) {

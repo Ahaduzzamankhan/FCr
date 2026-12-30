@@ -86,6 +86,14 @@ sourceSets {
                 exclude 'dev/fcr/integration/mixin/NoiseBasedChunkGenerator263Invoker.java'
             }
         }
+        if (!['26.1', '26.1.2', '26.2'].contains(stonecutter.current.version)) {
+            java {
+                exclude 'dev/fcr/integration/mixin/NoiseBasedChunkGeneratorLegacyMixin.java'
+                exclude 'dev/fcr/integration/mixin/ChunkGeneratorBiomesLegacyMixin.java'
+                exclude 'dev/fcr/integration/mixin/RandomStateSeedCaptureMixin.java'
+                exclude 'dev/fcr/worldgen/LegacyTerrainPlanCompiler.java'
+            }
+        }
     }
 
     test {
