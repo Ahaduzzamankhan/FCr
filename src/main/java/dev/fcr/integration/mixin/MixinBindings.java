@@ -17,7 +17,8 @@ public final class MixinBindings {
             Map.entry("SodiumSortingTaskMixin", OptimizationModule.SODIUM_TRANSLUCENT_SORTING),
             Map.entry("SectionCopySnapshotMixin", OptimizationModule.BLOCK_ENTITY_SNAPSHOT),
             Map.entry("RenderRegionCacheEpochMixin", OptimizationModule.BLOCK_ENTITY_SNAPSHOT),
-            Map.entry("CompileTaskProfileMixin", OptimizationModule.PROFILING));
+            Map.entry("CompileTaskProfileMixin", OptimizationModule.PROFILING),
+            Map.entry("CompileTaskProfileLegacyMixin", OptimizationModule.PROFILING));
 
     private static final Set<String> ALWAYS_APPLIED = Set.of("FcrDebugEntriesMixin", "FcrDebugEntryListMixin");
 

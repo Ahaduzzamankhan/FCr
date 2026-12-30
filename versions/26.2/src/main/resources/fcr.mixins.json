@@ -5,10 +5,10 @@
   "compatibilityLevel": "JAVA_25",
   "plugin": "dev.fcr.integration.mixin.FcrMixinConfigPlugin",
   "client": [
-    "FcrDebugOverlayLegacy261Mixin",
+    "FcrDebugOverlayLegacy262Mixin",
     "SectionCopySnapshotMixin",
     "RenderRegionCacheEpochMixin",
-    "CompileTaskProfileMixin",
+    "CompileTaskProfileLegacyMixin",
     "FacpDispatcherCapMixin",
     "FacpDispatcherStatsMixin",
     "SodiumChunkBuilderMixin",

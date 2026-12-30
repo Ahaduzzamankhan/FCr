@@ -92,7 +92,14 @@ sourceSets {
                 exclude 'dev/fcr/integration/mixin/ChunkGeneratorBiomesLegacyMixin.java'
                 exclude 'dev/fcr/integration/mixin/RandomStateSeedCaptureMixin.java'
                 exclude 'dev/fcr/integration/mixin/FcrDebugOverlayLegacy261Mixin.java'
+                exclude 'dev/fcr/integration/mixin/FcrDebugOverlayLegacy262Mixin.java'
+                exclude 'dev/fcr/integration/mixin/CompileTaskProfileLegacyMixin.java'
                 exclude 'dev/fcr/worldgen/LegacyTerrainPlanCompiler.java'
+            }
+        }
+        if (stonecutter.current.version != '26.2') {
+            java {
+                exclude 'dev/fcr/integration/mixin/FcrDebugOverlayLegacy262Mixin.java'
             }
         }
     }
