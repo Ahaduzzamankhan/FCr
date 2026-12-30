@@ -116,6 +116,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo "stonecutter.active '26.4.1'" > stonecutter.gradle
           chmod +x gradlew 2>/dev/null || true
           if [ -x ./gradlew ]; then
             ./gradlew :26.1:test :26.1:build :26.1.2:test :26.1.2:build :26.2:test :26.2:build :26.3:test :26.3:build :26.4:test :26.4:build :26.4.1:test :26.4.1:build --no-daemon

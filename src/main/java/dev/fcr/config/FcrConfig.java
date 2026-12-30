@@ -22,7 +22,7 @@ public final class FcrConfig {
 
     static {
         add("optimization.scheduler.queue", "true", "Replace the linear chunk task scan with a binary heap queue.");
-        add("optimization.sodium.directionalVisGraph", "true", "Offload Sodium 0.9.4 DirectionalVisGraph occlusion BFS to the Rust batch kernel.");
+        add("optimization.sodium.directionalVisGraph", "true", "Offload Sodium DirectionalVisGraph occlusion BFS to the Rust batch kernel.");
         add("optimization.sodium.workerPacing", "true", "Apply FCR's adaptive chunk-builder worker cap and rebuild pacing beside Sodium.");
         add("optimization.sodium.redstoneCoalescing", "true", "Coalesce rapid repeated dirty-section rebuild marks from redstone bursts.");
         add("optimization.sodium.translucentSorting", "true", "Use the Rust contiguous translucent quad-index sort for large batches beside Sodium.");

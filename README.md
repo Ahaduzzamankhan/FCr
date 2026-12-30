@@ -52,7 +52,7 @@ See [`native/chunk/IMPLEMENTATION.md`](native/chunk/IMPLEMENTATION.md) for the e
 
 1. Install **Fabric Loader 0.20.1** and **Fabric API** for Minecraft **26.1, 26.1.2, 26.2, 26.3, 26.4 or 26.4.1**.
 2. Install **Sodium 0.9.4+** matching your Minecraft version.
-3. Put the matching FCR game jar (`fcr-0.1.3+<version>.jar`, for example `fcr-0.1.3+26.4.1.jar`) into your `mods` folder. Do **not** install the `-sources.jar` file.
+3. Put the matching FCR game jar (`fcr-0.1.4+<version>.jar`, for example `fcr-0.1.4+26.4.1.jar`) into your `mods` folder. Do **not** install the `-sources.jar` file.
 4. Launch the game. FCR turns itself on with sensible defaults.
 
 ## Compatibility
