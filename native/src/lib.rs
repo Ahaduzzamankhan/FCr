@@ -236,156 +236,219 @@ fn run_task(task: Task) {
     }
 }
 
-struct SlotState {
-    task: Option<Task>,
+struct PoolState {
+    remaining: usize,
+    epoch: u64,
     shutdown: bool,
 }
 
 struct Worker {
-    slot: Arc<(Mutex<SlotState>, Condvar)>,
+    queue: Arc<Mutex<VecDeque<Task>>>,
     handle: Option<JoinHandle<()>>,
 }
 
 struct Pool {
     workers: Vec<Worker>,
-    pending: Arc<(Mutex<usize>, Condvar)>,
+    queues: Vec<Arc<Mutex<VecDeque<Task>>>>,
+    state: Arc<(Mutex<PoolState>, Condvar)>,
 }
 
 impl Pool {
     fn new(max_workers: usize) -> Pool {
-        let pending = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let state = Arc::new((
+            Mutex::new(PoolState {
+                remaining: 0,
+                epoch: 0,
+                shutdown: false,
+            }),
+            Condvar::new(),
+        ));
+        let mut queues = Vec::with_capacity(max_workers);
+        for _ in 0..max_workers {
+            queues.push(Arc::new(Mutex::new(VecDeque::with_capacity(16))));
+        }
         let mut workers = Vec::with_capacity(max_workers);
         for index in 0..max_workers {
-            let slot = Arc::new((
-                Mutex::new(SlotState {
-                    task: None,
-                    shutdown: false,
-                }),
-                Condvar::new(),
-            ));
-            let worker_slot = Arc::clone(&slot);
-            let worker_pending = Arc::clone(&pending);
+            let worker_queues: Vec<Arc<Mutex<VecDeque<Task>>>> =
+                queues.iter().map(Arc::clone).collect();
+            let worker_state = Arc::clone(&state);
+            let queue = Arc::clone(&queues[index]);
             let handle = thread::Builder::new()
                 .name(format!("fcr-native-worker-{index}"))
-                .spawn(move || worker_loop(worker_slot, worker_pending))
+                .spawn(move || worker_loop(index, worker_queues, worker_state))
                 .ok();
-            workers.push(Worker { slot, handle });
+            workers.push(Worker { queue, handle });
         }
-        Pool { workers, pending }
+        Pool {
+            workers,
+            queues,
+            state,
+        }
     }
 
     fn worker_count(&self) -> usize {
         self.workers.iter().filter(|w| w.handle.is_some()).count()
     }
 
+    fn try_steal_from(&self, start_idx: usize) -> Option<Task> {
+        let n = self.queues.len();
+        for offset in 0..n {
+            let idx = (start_idx + offset) % n;
+            if let Ok(mut q) = self.queues[idx].try_lock() {
+                if let Some(task) = q.pop_back() {
+                    return Some(task);
+                }
+            }
+        }
+        None
+    }
+
     fn run(&self, input: usize, open: usize, out: usize, batches: usize, slice_count: usize) {
         if batches == 0 {
             return;
         }
-        let slice_len = batches.div_ceil(slice_count.min(batches).max(1));
-        let slices: Vec<Task> = (0..slice_count.min(batches).max(1))
-            .map(|index| {
-                let start = index * slice_len;
-                let end = ((index + 1) * slice_len).min(batches);
-                Task {
-                    input,
-                    open,
-                    out,
-                    start,
-                    end,
-                }
-            })
-            .filter(|task| task.start < task.end)
-            .collect();
-        if slices.len() <= 1 || self.worker_count() == 0 {
-            for task in &slices {
-                run_task(*task);
-            }
+        let active = slice_count.min(batches).max(1);
+        let worker_count = self.worker_count();
+        if active <= 1 || worker_count == 0 {
+            run_task(Task {
+                input,
+                open,
+                out,
+                start: 0,
+                end: batches,
+            });
             return;
         }
+        let slice_len = batches.div_ceil(active);
+        let mut first_task: Option<Task> = None;
         let mut dispatched = 0usize;
-        for (i, task) in slices[1..].iter().enumerate() {
-            if i >= self.workers.len() || self.workers[i].handle.is_none() {
-                run_task(*task);
+        let mut worker_idx = 0usize;
+        let mut start = 0usize;
+        while start < batches {
+            let end = (start + slice_len).min(batches);
+            let task = Task {
+                input,
+                open,
+                out,
+                start,
+                end,
+            };
+            start = end;
+            if first_task.is_none() {
+                first_task = Some(task);
                 continue;
             }
+            let target = worker_idx % self.workers.len();
+            worker_idx += 1;
+            if self.workers[target].handle.is_none() {
+                run_task(task);
+                continue;
+            }
+            let mut q = self.workers[target]
+                .queue
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            q.push_back(task);
             dispatched += 1;
         }
         if dispatched > 0 {
-            let (pending_lock, _) = &*self.pending;
+            let (lock, cv) = &*self.state;
             {
-                let mut remaining = pending_lock
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                *remaining += dispatched;
+                let mut st = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                st.remaining += dispatched;
+                st.epoch = st.epoch.wrapping_add(1);
+                cv.notify_all();
             }
-            let mut sent = 0usize;
-            for (i, task) in slices[1..].iter().enumerate() {
-                if sent >= dispatched || i >= self.workers.len() || self.workers[i].handle.is_none()
-                {
+        }
+        if let Some(task) = first_task {
+            run_task(task);
+        }
+        if dispatched > 0 {
+            let (lock, cv) = &*self.state;
+            loop {
+                if let Some(stolen) = self.try_steal_from(0) {
+                    run_task(stolen);
+                    let mut st = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    st.remaining = st.remaining.saturating_sub(1);
+                    if st.remaining == 0 {
+                        cv.notify_all();
+                        break;
+                    }
                     continue;
                 }
-                let (lock, cv) = &*self.workers[i].slot;
-                let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                state.task = Some(*task);
-                cv.notify_one();
-                sent += 1;
-            }
-            run_task(slices[0]);
-            let (lock, cv) = &*self.pending;
-            let mut remaining = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            while *remaining > 0 {
-                remaining = cv
-                    .wait(remaining)
+                let mut st = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                if st.remaining == 0 {
+                    break;
+                }
+                st = cv
+                    .wait(st)
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if st.remaining == 0 {
+                    break;
+                }
             }
-        } else {
-            run_task(slices[0]);
         }
     }
 }
 
-fn worker_loop(slot: Arc<(Mutex<SlotState>, Condvar)>, pending: Arc<(Mutex<usize>, Condvar)>) {
-    let (lock, cv) = &*slot;
+fn next_task_for_worker(index: usize, queues: &[Arc<Mutex<VecDeque<Task>>>]) -> Option<Task> {
+    if let Ok(mut local) = queues[index].lock() {
+        if let Some(task) = local.pop_front() {
+            return Some(task);
+        }
+    }
+    let n = queues.len();
+    for offset in 1..n {
+        let victim = (index + offset) % n;
+        if let Ok(mut other) = queues[victim].try_lock() {
+            if let Some(task) = other.pop_back() {
+                return Some(task);
+            }
+        }
+    }
+    None
+}
+
+fn worker_loop(
+    index: usize,
+    queues: Vec<Arc<Mutex<VecDeque<Task>>>>,
+    state: Arc<(Mutex<PoolState>, Condvar)>,
+) {
+    let (lock, cv) = &*state;
+    let mut seen_epoch = 0u64;
     loop {
-        let task = {
-            let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            loop {
-                if let Some(task) = state.task.take() {
-                    break Some(task);
-                }
-                if state.shutdown {
-                    break None;
-                }
-                state = cv
-                    .wait(state)
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(task) = next_task_for_worker(index, &queues) {
+            run_task(task);
+            let mut st = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            st.remaining = st.remaining.saturating_sub(1);
+            if st.remaining == 0 {
+                cv.notify_all();
             }
-        };
-        match task {
-            Some(task) => {
-                run_task(task);
-                let (pending_lock, pending_cv) = &*pending;
-                let mut remaining = pending_lock
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                *remaining = remaining.saturating_sub(1);
-                if *remaining == 0 {
-                    pending_cv.notify_all();
-                }
+            continue;
+        }
+        let mut st = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        loop {
+            if st.shutdown {
+                return;
             }
-            None => return,
+            if st.epoch != seen_epoch || st.remaining > 0 {
+                seen_epoch = st.epoch;
+                break;
+            }
+            st = cv
+                .wait(st)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
         }
     }
 }
 
 impl Drop for Pool {
     fn drop(&mut self) {
-        for worker in &mut self.workers {
-            let (lock, cv) = &*worker.slot;
-            let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            state.shutdown = true;
-            cv.notify_one();
+        {
+            let (lock, cv) = &*self.state;
+            let mut st = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            st.shutdown = true;
+            cv.notify_all();
         }
         for worker in &mut self.workers {
             if let Some(handle) = worker.handle.take() {
@@ -613,6 +676,14 @@ fn visgraph_face_cell(source: usize, a: usize, b: usize) -> usize {
 }
 
 fn visgraph_buckets(opaque: &[u64; OPAQUE_WORDS], out: &mut [u64; 4]) {
+    if opaque.iter().all(|&w| w == u64::MAX) {
+        *out = [0u64; 4];
+        return;
+    }
+    if opaque.iter().all(|&w| w == 0) {
+        *out = [ALL_PAIRS; 4];
+        return;
+    }
     THREAD_SCRATCH.with(|cell| {
         let mut scratch = cell.borrow_mut();
         for (bucket, &direction_set) in VISGRAPH_DIRECTION_SETS.iter().enumerate() {
@@ -621,6 +692,9 @@ fn visgraph_buckets(opaque: &[u64; OPAQUE_WORDS], out: &mut [u64; 4]) {
             for source in 0..6usize {
                 if complement & (1 << source) == 0 {
                     continue;
+                }
+                if pair_mask == ALL_PAIRS {
+                    break;
                 }
                 scratch.visited = *opaque;
                 for a in 0..16usize {

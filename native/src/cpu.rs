@@ -5,7 +5,11 @@ pub fn recommended_workers(available_cpus: usize, profile: u32) -> usize {
         2 => 1,
         1 => cores,
         _ => {
-            let reserve = (cores / 4).max(1);
+            let reserve = if cores <= 4 {
+                (cores / 2).max(1)
+            } else {
+                (cores / 4).max(2)
+            };
             cores.saturating_sub(reserve).max(1)
         }
     };
@@ -30,7 +34,7 @@ mod tests {
     fn balanced_scales_across_cpu_sizes_and_reserves_headroom() {
         assert_eq!(recommended_workers(1, 0), 1);
         assert_eq!(recommended_workers(2, 0), 1);
-        assert_eq!(recommended_workers(4, 0), 3);
+        assert_eq!(recommended_workers(4, 0), 2);
         assert_eq!(recommended_workers(8, 0), 6);
         assert_eq!(recommended_workers(16, 0), 12);
         assert_eq!(recommended_workers(128, 0), 64);

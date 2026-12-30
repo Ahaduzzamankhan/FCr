@@ -19,6 +19,7 @@ public final class NativeEngine {
     private static final Object LOCK = new Object();
     private static final Object FACP_LOCK = new Object();
     private static final Object VISIBILITY_LOCK = new Object();
+    private static final Object REDSTONE_LOCK = new Object();
     private static final SodiumChunkPacer PACER = new SodiumChunkPacer();
     private static Status status = Status.NOT_INITIALIZED;
     private static String detail = "not initialised";
@@ -327,29 +328,39 @@ public final class NativeEngine {
     }
 
     public static int redstoneObserve(long sectionKey, long nowNanos, long windowNanos) {
-        synchronized (LOCK) {
-            if (!available || bindings == null || engine.address() == 0L || !bindings.supportsRedstone()) {
+        Throwable failed = null;
+        synchronized (REDSTONE_LOCK) {
+            NativeBindings b = bindings;
+            MemorySegment h = engine;
+            if (!available || b == null || h.address() == 0L || !b.supportsRedstone()) {
                 return -1;
             }
             try {
-                return bindings.redstoneObserve(engine, sectionKey, nowNanos, windowNanos);
+                return b.redstoneObserve(h, sectionKey, nowNanos, windowNanos);
             } catch (Throwable error) {
-                markFailedLocked("native redstone observe failed: " + error);
-                return -1;
+                failed = error;
             }
         }
+        markFailed("native redstone observe failed: " + failed);
+        return -1;
     }
 
     public static void redstoneReset() {
-        synchronized (LOCK) {
-            if (!available || bindings == null || engine.address() == 0L || !bindings.supportsRedstone()) {
+        Throwable failed = null;
+        synchronized (REDSTONE_LOCK) {
+            NativeBindings b = bindings;
+            MemorySegment h = engine;
+            if (!available || b == null || h.address() == 0L || !b.supportsRedstone()) {
                 return;
             }
             try {
-                bindings.redstoneReset(engine);
+                b.redstoneReset(h);
             } catch (Throwable error) {
-                markFailedLocked("native redstone reset failed: " + error);
+                failed = error;
             }
+        }
+        if (failed != null) {
+            markFailed("native redstone reset failed: " + failed);
         }
     }
 
@@ -458,16 +469,18 @@ public final class NativeEngine {
     private static void shutdownLocked() {
         synchronized (FACP_LOCK) {
             synchronized (VISIBILITY_LOCK) {
-                if (bindings != null && engine.address() != 0L) {
-                    try {
-                        bindings.engineDestroy(engine);
-                    } catch (Throwable ignored) {
+                synchronized (REDSTONE_LOCK) {
+                    if (bindings != null && engine.address() != 0L) {
+                        try {
+                            bindings.engineDestroy(engine);
+                        } catch (Throwable ignored) {
+                        }
                     }
+                    available = false;
+                    engine = MemorySegment.NULL;
+                    engineGeneration++;
+                    closeBindings();
                 }
-                available = false;
-                engine = MemorySegment.NULL;
-                engineGeneration++;
-                closeBindings();
             }
         }
     }
@@ -475,13 +488,15 @@ public final class NativeEngine {
     private static void markFailedLocked(String why) {
         synchronized (FACP_LOCK) {
             synchronized (VISIBILITY_LOCK) {
-                if (bindings != null && engine.address() != 0L) {
-                    try {
-                        bindings.engineDestroy(engine);
-                    } catch (Throwable ignored) {
+                synchronized (REDSTONE_LOCK) {
+                    if (bindings != null && engine.address() != 0L) {
+                        try {
+                            bindings.engineDestroy(engine);
+                        } catch (Throwable ignored) {
+                        }
                     }
+                    unavailable(why);
                 }
-                unavailable(why);
             }
         }
     }

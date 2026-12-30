@@ -93,7 +93,10 @@ public abstract class SodiumRedstoneCoalescerMixin {
             double windowMs = Math.max(16.0, NativeEngine.pacer().ewmaFrameMs() * 0.75);
             long now = System.nanoTime();
             long window = (long) (windowMs * 1_000_000.0);
-            if (!FCR_COALESCER.shouldSubmit(key, now, window)) {
+            int nativeResult = NativeEngine.redstoneObserve(key, now, window);
+            if (nativeResult == 0) {
+                FcrRuntime.counters().increment(Counter.REDSTONE_COALESCED);
+            } else if (nativeResult < 0 && !FCR_COALESCER.shouldSubmit(key, now, window)) {
                 FcrRuntime.counters().increment(Counter.REDSTONE_COALESCED);
             }
         } catch (Throwable ignored) {

@@ -117,7 +117,11 @@ impl FacpScheduler {
     pub fn recommend_cap(available_cpus: usize, profile: u32, frame_ms: f64) -> u32 {
         let workers = crate::cpu::recommended_workers(available_cpus, profile) as u64;
         let max_server_safe = (available_cpus.saturating_sub(2)).max(1) as u64;
-        let profile_limit = if profile == 1 { 6 } else { 4 };
+        let profile_limit = match profile {
+            1 => (available_cpus / 2).clamp(6, 16) as u64,
+            2 => 4,
+            _ => (available_cpus / 2).clamp(4, 12) as u64,
+        };
         let mut cap = workers.min(max_server_safe).clamp(1, profile_limit) as u32;
         let ratio = if frame_ms.is_finite() && frame_ms > 0.0 {
             frame_ms / TARGET_FRAME_MS
@@ -391,7 +395,8 @@ mod tests {
     fn recommend_cap_scales_and_clamps() {
         assert_eq!(FacpScheduler::recommend_cap(4, 0, 8.0), 2);
         assert_eq!(FacpScheduler::recommend_cap(4, 1, 8.0), 2);
-        assert_eq!(FacpScheduler::recommend_cap(64, 1, 8.0), 6);
+        assert_eq!(FacpScheduler::recommend_cap(16, 0, 8.0), 8);
+        assert_eq!(FacpScheduler::recommend_cap(64, 1, 8.0), 16);
         assert_eq!(FacpScheduler::recommend_cap(4, 1, 48.0), 1);
         assert_eq!(FacpScheduler::recommend_cap(1, 2, 8.0), 1);
     }
