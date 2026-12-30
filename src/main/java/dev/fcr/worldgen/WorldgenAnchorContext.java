@@ -1,58 +1,54 @@
 package dev.fcr.worldgen;
 
-//? if >=26.4 {
 import net.minecraft.world.level.levelgen.VerticalAnchor;
-
-public final class WorldgenAnchorContext {
-    private final VerticalAnchor.Context context;
-
-    private WorldgenAnchorContext(VerticalAnchor.Context context) {
-        this.context = context;
-    }
-
-    public static WorldgenAnchorContext create(int minY, int height, int seaLevel) {
-        return new WorldgenAnchorContext(new VerticalAnchor.Context(minY, height, seaLevel));
-    }
-
-    public int resolveY(VerticalAnchor anchor) {
-        return anchor.resolveY(this.context);
-    }
-}
-//?} else {
-import net.minecraft.world.level.LevelAccessor;
-import net.minecraft.world.level.levelgen.VerticalAnchor;
-import net.minecraft.world.level.levelgen.WorldGenerationContext;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 
 public final class WorldgenAnchorContext {
-    private final WorldGenerationContext context;
+    private final Object context;
 
-    private WorldgenAnchorContext(WorldGenerationContext context) {
+    private WorldgenAnchorContext(Object context) {
         this.context = context;
     }
 
     public static WorldgenAnchorContext create(int minY, int height, int seaLevel) {
         try {
-            Constructor<WorldGenerationContext> constructor =
-                    WorldGenerationContext.class.getDeclaredConstructor(LevelAccessor.class);
-            constructor.setAccessible(true);
-            LevelAccessor accessor = (LevelAccessor) Proxy.newProxyInstance(
-                    WorldgenAnchorContext.class.getClassLoader(),
-                    new Class<?>[] { LevelAccessor.class },
-                    (proxy, method, args) -> switch (method.getName()) {
-                        case "getMinY" -> minY;
-                        case "getHeight" -> height;
-                        case "getSeaLevel" -> seaLevel;
-                        case "hashCode" -> System.identityHashCode(proxy);
-                        case "equals" -> proxy == args[0];
-                        case "toString" -> "FCRWorldGenerationContext";
-                        default -> defaultReturn(method.getReturnType());
-                    });
-            return new WorldgenAnchorContext(constructor.newInstance(accessor));
+            Class<?> contextType = Class.forName("net.minecraft.world.level.levelgen.VerticalAnchor$Context");
+            Constructor<?> anchorConstructor = contextType.getConstructor(int.class, int.class, int.class);
+            return new WorldgenAnchorContext(anchorConstructor.newInstance(minY, height, seaLevel));
         } catch (Throwable ignored) {
-            return new WorldgenAnchorContext(null);
+            try {
+                Class<?> generationContextType = Class.forName("net.minecraft.world.level.levelgen.WorldGenerationContext");
+                Class<?> levelAccessorType = Class.forName("net.minecraft.world.level.LevelAccessor");
+                Constructor<?> constructor = generationContextType.getDeclaredConstructor(levelAccessorType);
+                constructor.setAccessible(true);
+                Object accessor = Proxy.newProxyInstance(
+                        WorldgenAnchorContext.class.getClassLoader(),
+                        new Class<?>[] { levelAccessorType },
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "getMinY" -> minY;
+                            case "getHeight" -> height;
+                            case "getSeaLevel" -> seaLevel;
+                            case "hashCode" -> System.identityHashCode(proxy);
+                            case "equals" -> proxy == args[0];
+                            case "toString" -> "FCRWorldGenerationContext";
+                            default -> defaultReturn(method.getReturnType());
+                        });
+                return new WorldgenAnchorContext(constructor.newInstance(accessor));
+            } catch (Throwable alsoIgnored) {
+                return new WorldgenAnchorContext(null);
+            }
+        }
+    }
+
+    public int resolveY(VerticalAnchor anchor) {
+        try {
+            Method resolve = anchor.getClass().getMethod("resolveY", context.getClass());
+            return (Integer) resolve.invoke(anchor, context);
+        } catch (Throwable ignored) {
+            return 0;
         }
     }
 
@@ -83,9 +79,4 @@ public final class WorldgenAnchorContext {
         }
         return null;
     }
-
-    public int resolveY(VerticalAnchor anchor) {
-        return anchor.resolveY(this.context);
-    }
 }
-//?}

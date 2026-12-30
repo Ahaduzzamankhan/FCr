@@ -74,6 +74,16 @@ sourceSets {
                 exclude 'dev/fcr/integration/fabric/debug/FcrDebugEntry.java'
                 exclude 'dev/fcr/integration/mixin/FcrDebugEntriesMixin.java'
                 exclude 'dev/fcr/integration/mixin/FcrDebugEntryListMixin.java'
+                exclude 'dev/fcr/integration/mixin/ChunkGeneratorBiomesMixin.java'
+                exclude 'dev/fcr/integration/mixin/NoiseBasedChunkGeneratorMixin.java'
+                exclude 'dev/fcr/integration/mixin/NoiseBasedChunkGeneratorInvoker.java'
+            }
+        }
+        if (stonecutter.current.version != '26.3') {
+            java {
+                exclude 'dev/fcr/integration/mixin/ChunkGeneratorBiomes263Mixin.java'
+                exclude 'dev/fcr/integration/mixin/NoiseBasedChunkGenerator263Mixin.java'
+                exclude 'dev/fcr/integration/mixin/NoiseBasedChunkGenerator263Invoker.java'
             }
         }
     }
