@@ -69,7 +69,7 @@ jobs:
           if-no-files-found: error
 
   package:
-    name: Build 26.3 / 26.4 / 26.4.1 mod JARs
+    name: Build 26.1 / 26.1.2 / 26.2 / 26.3 / 26.4 / 26.4.1 mod JARs
     needs: native
     runs-on: ubuntu-22.04
     steps:
@@ -118,10 +118,37 @@ jobs:
           set -euo pipefail
           chmod +x gradlew 2>/dev/null || true
           if [ -x ./gradlew ]; then
-            ./gradlew :26.3:test :26.3:build :26.4:test :26.4:build :26.4.1:test :26.4.1:build --no-daemon
+            ./gradlew :26.1:test :26.1:build :26.1.2:test :26.1.2:build :26.2:test :26.2:build :26.3:test :26.3:build :26.4:test :26.4:build :26.4.1:test :26.4.1:build --no-daemon
           else
-            gradle :26.3:test :26.3:build :26.4:test :26.4:build :26.4.1:test :26.4.1:build --no-daemon
+            gradle :26.1:test :26.1:build :26.1.2:test :26.1.2:build :26.2:test :26.2:build :26.3:test :26.3:build :26.4:test :26.4:build :26.4.1:test :26.4.1:build --no-daemon
           fi
+
+      - name: Upload 26.1 JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: fcr-mod-jar-26.1
+          path: |
+            versions/26.1/build/libs/fcr-*.jar
+            !versions/26.1/build/libs/fcr-*-sources.jar
+          if-no-files-found: error
+
+      - name: Upload 26.1.2 JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: fcr-mod-jar-26.1.2
+          path: |
+            versions/26.1.2/build/libs/fcr-*.jar
+            !versions/26.1.2/build/libs/fcr-*-sources.jar
+          if-no-files-found: error
+
+      - name: Upload 26.2 JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: fcr-mod-jar-26.2
+          path: |
+            versions/26.2/build/libs/fcr-*.jar
+            !versions/26.2/build/libs/fcr-*-sources.jar
+          if-no-files-found: error
 
       - name: Upload 26.3 JAR
         uses: actions/upload-artifact@v4
