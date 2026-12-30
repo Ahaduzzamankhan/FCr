@@ -45,13 +45,56 @@ pub fn pack_section(
     flags_table: &[BlockFlags],
     global_bits: u8,
 ) -> PackedSection {
+    let first = blocks[0];
+    let mut uniform = true;
+    for &b in &blocks[1..] {
+        if b != first {
+            uniform = false;
+            break;
+        }
+    }
+    if uniform {
+        let mut non_empty = 0u16;
+        let mut fluid = 0u16;
+        let mut ticking_block = 0u16;
+        let mut ticking_fluid = 0u16;
+        if let Some(f) = flags_table.get(first as usize) {
+            if !f.is_air {
+                non_empty = SECTION_BLOCKS as u16;
+                if f.is_ticking_block {
+                    ticking_block = SECTION_BLOCKS as u16;
+                }
+                if f.is_fluid {
+                    fluid = SECTION_BLOCKS as u16;
+                    if f.is_ticking_fluid {
+                        ticking_fluid = SECTION_BLOCKS as u16;
+                    }
+                }
+            }
+        } else if first != 0 {
+            non_empty = SECTION_BLOCKS as u16;
+        }
+        return PackedSection {
+            bits_per_entry: 0,
+            non_empty_count: non_empty,
+            fluid_count: fluid,
+            ticking_block_count: ticking_block,
+            ticking_fluid_count: ticking_fluid,
+            palette: vec![first],
+            data: Vec::new(),
+        };
+    }
+
     let mut non_empty = 0u16;
     let mut fluid = 0u16;
     let mut ticking_block = 0u16;
     let mut ticking_fluid = 0u16;
 
     let mut palette: Vec<u32> = Vec::with_capacity(16);
-    let mut indices = vec![0u32; SECTION_BLOCKS];
+    palette.push(first);
+    let mut last_state = first;
+    let mut last_idx = 0usize;
+    let mut indices = [0u32; SECTION_BLOCKS];
 
     for (i, &state_id) in blocks.iter().enumerate() {
         if let Some(f) = flags_table.get(state_id as usize) {
@@ -71,12 +114,19 @@ pub fn pack_section(
             non_empty = non_empty.saturating_add(1);
         }
 
-        let pos = match palette.iter().position(|&p| p == state_id) {
-            Some(p) => p,
-            None => {
-                palette.push(state_id);
-                palette.len() - 1
-            }
+        let pos = if state_id == last_state {
+            last_idx
+        } else {
+            let found = match palette.iter().position(|&p| p == state_id) {
+                Some(p) => p,
+                None => {
+                    palette.push(state_id);
+                    palette.len() - 1
+                }
+            };
+            last_state = state_id;
+            last_idx = found;
+            found
         };
         indices[i] = pos as u32;
     }
@@ -139,6 +189,19 @@ impl HeightmapSet {
         let mut mbnl = [min_y; 256];
 
         let sec_count = sections.len();
+        let mut sec_has_non_air = vec![false; sec_count];
+        for (s, sec) in sections.iter().enumerate() {
+            let mut non_air = false;
+            for &id in sec.iter() {
+                let is_air = flags_table.get(id as usize).map(|f| f.is_air).unwrap_or(id == 0);
+                if !is_air {
+                    non_air = true;
+                    break;
+                }
+            }
+            sec_has_non_air[s] = non_air;
+        }
+
         for z in 0..16usize {
             for x in 0..16usize {
                 let col = (z << 4) | x;
@@ -148,6 +211,9 @@ impl HeightmapSet {
                 let mut found_mbnl = false;
 
                 for s in (0..sec_count).rev() {
+                    if !sec_has_non_air[s] {
+                        continue;
+                    }
                     let sec = &sections[s];
                     for ly in (0..16usize).rev() {
                         let by = min_y + (s * 16 + ly) as i32;

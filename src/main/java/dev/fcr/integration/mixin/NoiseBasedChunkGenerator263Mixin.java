@@ -48,31 +48,34 @@ public abstract class NoiseBasedChunkGenerator263Mixin {
         if (nativeFuture == null) {
             return;
         }
-        try {
-            if (!SharedConstants.DEBUG_DISABLE_CARVERS) {
-                NoiseGeneratorSettings value = this.settings.value();
-                NoiseChunk noiseChunk = ((NoiseBasedChunkGenerator263Invoker) (Object) this).fcr$createNoiseChunk(
-                        chunk,
-                        structureManager,
-                        blender,
-                        randomState,
-                        value.noiseSettings().clampToHeightAccessor(chunk.getHeightAccessorForGeneration()));
-                try {
-                    ((NoiseBasedChunkGenerator263Invoker) (Object) this).fcr$generateCarvers(
-                            chunk,
+        CompletableFuture<ChunkAccess> result = nativeFuture.thenApply(builtChunk -> {
+            try {
+                if (!SharedConstants.DEBUG_DISABLE_CARVERS) {
+                    NoiseGeneratorSettings value = this.settings.value();
+                    NoiseChunk noiseChunk = ((NoiseBasedChunkGenerator263Invoker) (Object) this).fcr$createNoiseChunk(
+                            builtChunk,
+                            structureManager,
                             blender,
-                            noiseChunk,
                             randomState,
-                            biomeManager,
-                            carverBiomeRegion,
-                            value.materialRule().value());
-                } finally {
-                    noiseChunk.close();
+                            value.noiseSettings().clampToHeightAccessor(builtChunk.getHeightAccessorForGeneration()));
+                    try {
+                        ((NoiseBasedChunkGenerator263Invoker) (Object) this).fcr$generateCarvers(
+                                builtChunk,
+                                blender,
+                                noiseChunk,
+                                randomState,
+                                biomeManager,
+                                carverBiomeRegion,
+                                value.materialRule().value());
+                    } finally {
+                        noiseChunk.close();
+                    }
                 }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
-        }
-        cir.setReturnValue(nativeFuture);
+            return builtChunk;
+        });
+        cir.setReturnValue(result);
     }
 }
 //?}

@@ -317,6 +317,17 @@ impl DensityProgramV2 {
     }
 
     pub fn eval_volume(&self, vol: &DensityVolume, root: usize, pool: &mut Vec<Vec<f32>>) {
+        self.eval_volume_masked(vol, root, pool, None, None);
+    }
+
+    pub fn eval_volume_masked(
+        &self,
+        vol: &DensityVolume,
+        root: usize,
+        pool: &mut Vec<Vec<f32>>,
+        skip_mask: Option<&[bool]>,
+        override_values: Option<&[f32]>,
+    ) {
         let len = vol.size();
         while pool.len() < self.nodes.len() {
             pool.push(Vec::new());
@@ -501,7 +512,7 @@ impl DensityProgramV2 {
                     let xz = node.a[1];
                     let y = node.a[2];
                     let amp = node.a[3] as f32;
-                    self.noises[stack].add_to_volume(
+                    self.noises[stack].add_to_volume_masked(
                         &mut pool[i],
                         vol.size_x,
                         vol.size_y,
@@ -515,6 +526,7 @@ impl DensityProgramV2 {
                         xz,
                         y,
                         amp,
+                        skip_mask,
                     );
                 }
                 OP_NOISE_TRANSPOSED => {
@@ -527,9 +539,15 @@ impl DensityProgramV2 {
                         let bx = vol.block_x(ix) as f64;
                         for iz in 0..vol.size_z {
                             let bz = vol.block_z(iz) as f64;
-                            let value = noise.get(bz * xz, bx * xz, 0.0) * amp;
+                            let base = idx;
+                            let column_has_work = (0..vol.size_y).any(|iy| {
+                                !skip_mask.is_some_and(|mask| mask.get(base + iy).copied().unwrap_or(false))
+                            });
+                            let value = if column_has_work { noise.get(bz * xz, bx * xz, 0.0) * amp } else { 0.0 };
                             for _ in 0..vol.size_y {
-                                pool[i][idx] = value;
+                                if !skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
+                                    pool[i][idx] = value;
+                                }
                                 idx += 1;
                             }
                         }
@@ -550,11 +568,13 @@ impl DensityProgramV2 {
                         for iz in 0..vol.size_z {
                             let bz = vol.block_z(iz) as f64;
                             for iy in 0..vol.size_y {
-                                let by = vol.block_y(iy) as f64;
-                                let nx = bx * xz + pool[sx][idx] as f64;
-                                let ny = by * y + pool[sy][idx] as f64;
-                                let nz = bz * xz + pool[sz][idx] as f64;
-                                pool[i][idx] = noise.get(nx, ny, nz) * amp;
+                                if !skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
+                                    let by = vol.block_y(iy) as f64;
+                                    let nx = bx * xz + pool[sx][idx] as f64;
+                                    let ny = by * y + pool[sy][idx] as f64;
+                                    let nz = bz * xz + pool[sz][idx] as f64;
+                                    pool[i][idx] = noise.get(nx, ny, nz) * amp;
+                                }
                                 idx += 1;
                             }
                         }
@@ -696,7 +716,10 @@ impl DensityProgramV2 {
                             let bz = vol.block_z(iz);
                             let v = end_island_value(&simplex, bx, bz);
                             for iy in 0..vol.size_y {
-                                pool[i][vol.index_unchecked(ix, iy, iz)] = v;
+                                let idx = vol.index_unchecked(ix, iy, iz);
+                                if !skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
+                                    pool[i][idx] = v;
+                                }
                             }
                         }
                     }
@@ -718,7 +741,7 @@ impl DensityProgramV2 {
                     let mut bmin = vec![0.0_f32; len];
                     let mut bmax = vec![0.0_f32; len];
                     let mut bmain = vec![0.0_f32; len];
-                    self.noises[min_s].add_to_volume(
+                    self.noises[min_s].add_to_volume_masked(
                         &mut bmin,
                         vol.size_x,
                         vol.size_y,
@@ -732,8 +755,9 @@ impl DensityProgramV2 {
                         xz,
                         y,
                         1.0,
+                        skip_mask,
                     );
-                    self.noises[max_s].add_to_volume(
+                    self.noises[max_s].add_to_volume_masked(
                         &mut bmax,
                         vol.size_x,
                         vol.size_y,
@@ -747,8 +771,9 @@ impl DensityProgramV2 {
                         xz,
                         y,
                         1.0,
+                        skip_mask,
                     );
-                    self.noises[main_s].add_to_volume(
+                    self.noises[main_s].add_to_volume_masked(
                         &mut bmain,
                         vol.size_x,
                         vol.size_y,
@@ -762,8 +787,12 @@ impl DensityProgramV2 {
                         xz_main,
                         y_main,
                         1.0,
+                        skip_mask,
                     );
                     for idx in 0..len {
+                        if skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
+                            continue;
+                        }
                         let choice = (bmain[idx] + 0.5).clamp(0.0, 1.0);
                         let lo = bmin[idx];
                         let hi = bmax[idx];
@@ -1018,6 +1047,9 @@ impl DensityProgramV2 {
                     let kind = node.a[2] as u8;
                     let noise = &self.noises[stack];
                     for idx in 0..len {
+                        if skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
+                            continue;
+                        }
                         let mapped = rarity_map(pool[input][idx] as f64, kind);
                         let (ix, iy, iz) = unindex(vol, idx);
                         let bx = vol.block_x(ix) as f64;
@@ -1029,11 +1061,23 @@ impl DensityProgramV2 {
                 }
                 OP_BEARDIER => {
                     for idx in 0..len {
+                        if skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
+                            continue;
+                        }
                         let (ix, iy, iz) = unindex(vol, idx);
                         pool[i][idx] = beardier_at(vol.block_x(ix), vol.block_y(iy), vol.block_z(iz));
                     }
                 }
                 _ => {}
+            }
+        }
+        if let (Some(mask), Some(values)) = (skip_mask, override_values) {
+            if mask.len() == len && values.len() == len {
+                for idx in 0..len {
+                    if mask[idx] {
+                        pool[root][idx] = values[idx];
+                    }
+                }
             }
         }
     }

@@ -261,6 +261,28 @@ impl PerlinV2 {
         y_scale: f64,
         amplitude: f32,
     ) {
+        self.add_to_volume_masked(out, size_x, size_y, size_z, min_x, min_y, min_z,
+            step_x, step_y, step_z, xz_scale, y_scale, amplitude, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_to_volume_masked(
+        &self,
+        out: &mut [f32],
+        size_x: usize,
+        size_y: usize,
+        size_z: usize,
+        min_x: i32,
+        min_y: i32,
+        min_z: i32,
+        step_x: i32,
+        step_y: i32,
+        step_z: i32,
+        xz_scale: f64,
+        y_scale: f64,
+        amplitude: f32,
+        skip_mask: Option<&[bool]>,
+    ) {
         let mut d000xz = 0.0_f32;
         let mut d100xz = 0.0_f32;
         let mut d010xz = 0.0_f32;
@@ -294,6 +316,10 @@ impl PerlinV2 {
                 let alpha_z = smoothstep(rz);
                 let mut last_floor_y = i32::MIN;
                 for iy in 0..size_y {
+                    if skip_mask.is_some_and(|mask| mask.get(index).copied().unwrap_or(false)) {
+                        index += 1;
+                        continue;
+                    }
                     let original_y = (min_y + iy as i32 * step_y) as f64 * y_scale;
                     let y = wrap(original_y) + self.oy;
                     let floor_y = y.floor() as i32;
@@ -405,8 +431,30 @@ impl NoiseStackV2 {
         y_scale: f64,
         amplitude: f32,
     ) {
+        self.add_to_volume_masked(out, size_x, size_y, size_z, min_x, min_y, min_z,
+            step_x, step_y, step_z, xz_scale, y_scale, amplitude, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_to_volume_masked(
+        &self,
+        out: &mut [f32],
+        size_x: usize,
+        size_y: usize,
+        size_z: usize,
+        min_x: i32,
+        min_y: i32,
+        min_z: i32,
+        step_x: i32,
+        step_y: i32,
+        step_z: i32,
+        xz_scale: f64,
+        y_scale: f64,
+        amplitude: f32,
+        skip_mask: Option<&[bool]>,
+    ) {
         for l in &self.layers {
-            l.noise.add_to_volume(
+            l.noise.add_to_volume_masked(
                 out,
                 size_x,
                 size_y,
@@ -420,6 +468,7 @@ impl NoiseStackV2 {
                 xz_scale * l.freq,
                 y_scale * l.freq,
                 amplitude * l.amp,
+                skip_mask,
             );
         }
     }

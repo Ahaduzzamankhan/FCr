@@ -10,6 +10,7 @@ pub mod section;
 pub mod surface;
 pub mod v2_biome;
 pub mod v2_density;
+pub mod v2_interval;
 pub mod v2_noise;
 pub mod v2_plan;
 pub mod v2_surface;

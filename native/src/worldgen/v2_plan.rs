@@ -4,6 +4,7 @@ use super::density::DensityVolume;
 use super::v2_density::{
     decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_DOMAIN_WARP, OP_FIND_TOP_SURFACE,
 };
+use super::v2_interval::{DensityBounds, IntervalBounds};
 use super::v2_noise::{NoiseStackV2, PosFactory, Rng};
 use super::v2_surface::{
     clamped_map, decode_surface, BiomeNoises, BiomeProps, ColumnNoiseCache, EvalCtx, Mth_map,
@@ -334,6 +335,7 @@ impl<'a> AquiferV2<'a> {
         water_id: u32,
         lava_id: u32,
         fluids_enabled: bool,
+        surface_seed: Option<(HashMap<(i32, i32), i32>, i32)>,
     ) -> Self {
         let min_grid_x = (min_block_x - 5) >> 4;
         let max_grid_x = ((max_block_x - 5) >> 4) + 1;
@@ -366,12 +368,17 @@ impl<'a> AquiferV2<'a> {
             fluids_enabled,
             should_schedule: false,
         };
-        let max_surface = aq.max_surface_level(
-            (min_grid_x << 4) + 0,
-            (min_grid_z << 4) + 0,
-            (max_grid_x << 4) + 9,
-            (max_grid_z << 4) + 9,
-        );
+        let max_surface = if let Some((cache, seeded_max)) = surface_seed {
+            aq.surface_cache = cache;
+            seeded_max + 32
+        } else {
+            aq.max_surface_level(
+                (min_grid_x << 4) + 0,
+                (min_grid_z << 4) + 0,
+                (max_grid_x << 4) + 9,
+                (max_grid_z << 4) + 9,
+            )
+        };
         let max_adjusted = max_surface + 8;
         let skip_grid_y = (max_adjusted + 12).div_euclid(12) + 1;
         aq.skip_above_y = skip_grid_y * 12 + 11 - 1;
@@ -902,20 +909,123 @@ impl PlanV2 {
         );
         let cell_len = vol_cell.size();
         thread_local! {
+            static PRUNE_SCRATCH: std::cell::RefCell<(
+                Vec<bool>,
+                Vec<bool>,
+                Vec<f32>,
+                Vec<Option<DensityBounds>>,
+                Vec<Option<DensityBounds>>,
+            )> = const {
+                std::cell::RefCell::new((
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                ))
+            };
             static EVAL_POOL: std::cell::RefCell<Vec<Vec<f32>>> =
                 const { std::cell::RefCell::new(Vec::new()) };
         }
-        let cell_density = EVAL_POOL.with(|cell| {
-            let mut pool = cell.borrow_mut();
-            while pool.len() < self.program.nodes.len() {
-                pool.push(Vec::new());
+        let cell_density = PRUNE_SCRATCH.with(|ps| {
+            let (prune_mask, raw_solid, prune_values, node_cache, spline_cache) = &mut *ps.borrow_mut();
+            let mut any_pruned = false;
+            if self.program.is_pointwise(carry.final_root) {
+                prune_mask.clear();
+                prune_mask.resize(cell_len, false);
+                raw_solid.clear();
+                raw_solid.resize(cell_len, false);
+                prune_values.clear();
+                prune_values.resize(cell_len, 0.0);
+                let mut any_raw = false;
+                for ix in 0..vol_cell.size_x {
+                    let x = vol_cell.block_x(ix);
+                    for iz in 0..vol_cell.size_z {
+                        let z = vol_cell.block_z(iz);
+                        for iy in 0..vol_cell.size_y {
+                            let y = vol_cell.block_y(iy);
+                            let lo_y = (y - cell_size as i32).max(min_y);
+                            let hi_y = (y + cell_size as i32).min(min_y + height as i32 - 1);
+                            let bounds = self.program.bounds_y_cached(
+                                carry.final_root,
+                                x,
+                                lo_y,
+                                hi_y,
+                                z,
+                                node_cache,
+                                spline_cache,
+                            );
+                            if bounds.min > 0.001 {
+                                let idx = vol_cell.index_unchecked(ix, iy, iz);
+                                raw_solid[idx] = true;
+                                prune_values[idx] = bounds.min as f32;
+                                any_raw = true;
+                            }
+                        }
+                    }
+                }
+                if any_raw {
+                    for ix in 0..vol_cell.size_x {
+                        let x0 = ix.saturating_sub(1);
+                        let x1 = (ix + 1).min(vol_cell.size_x - 1);
+                        for iz in 0..vol_cell.size_z {
+                            let z0 = iz.saturating_sub(1);
+                            let z1 = (iz + 1).min(vol_cell.size_z - 1);
+                            for iy in 0..vol_cell.size_y {
+                                let idx = vol_cell.index_unchecked(ix, iy, iz);
+                                if !raw_solid[idx] {
+                                    continue;
+                                }
+                                let y0 = iy.saturating_sub(1);
+                                let y1 = (iy + 1).min(vol_cell.size_y - 1);
+                                let mut all_solid = true;
+                                'nbr: for nx in x0..=x1 {
+                                    for nz in z0..=z1 {
+                                        for ny in y0..=y1 {
+                                            if !raw_solid[vol_cell.index_unchecked(nx, ny, nz)] {
+                                                all_solid = false;
+                                                break 'nbr;
+                                            }
+                                        }
+                                    }
+                                }
+                                if all_solid {
+                                    prune_mask[idx] = true;
+                                    any_pruned = true;
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            for p in pool.iter_mut() {
-                p.clear();
-                p.resize(cell_len, 0.0);
-            }
-            self.program.eval_volume(&vol_cell, carry.final_root, &mut pool);
-            pool[carry.final_root].clone()
+            EVAL_POOL.with(|cell| {
+                let mut pool = cell.borrow_mut();
+                while pool.len() < self.program.nodes.len() {
+                    pool.push(Vec::new());
+                }
+                for p in pool.iter_mut() {
+                    p.clear();
+                    p.resize(cell_len, 0.0);
+                }
+                if any_pruned {
+                    self.program.eval_volume_masked(
+                        &vol_cell,
+                        carry.final_root,
+                        &mut pool,
+                        Some(prune_mask),
+                        Some(prune_values),
+                    );
+                } else {
+                    self.program.eval_volume_masked(
+                        &vol_cell,
+                        carry.final_root,
+                        &mut pool,
+                        None,
+                        None,
+                    );
+                }
+                pool[carry.final_root].clone()
+            })
         });
         let final_density = interpolate_cells(&cell_density, cells_y + 1, height);
         t_density = t_start.elapsed().as_micros();
@@ -1003,6 +1113,22 @@ impl PlanV2 {
         }
         t_ore = t_start.elapsed().as_micros();
         let biome_noises = BiomeNoises::new();
+        let surface_seed = {
+            let mut cache: HashMap<(i32, i32), i32> = HashMap::new();
+            let mut max_level = i32::MIN;
+            for ix in 0..16usize {
+                for iz in 0..16usize {
+                    let level = surface_level_volume[ix * 16 + iz].floor() as i32;
+                    if level > max_level {
+                        max_level = level;
+                    }
+                    if ix % 4 == 0 && iz % 4 == 0 {
+                        cache.insert((min_x + ix as i32, min_z + iz as i32), level);
+                    }
+                }
+            }
+            (cache, max_level)
+        };
         let mut aquifer = carry.aquifer.map(|roots| {
             AquiferV2::new(
                 &self.program,
@@ -1019,6 +1145,7 @@ impl PlanV2 {
                 carry.water_id,
                 carry.lava_id,
                 carry.flags & 1 != 0,
+                Some(surface_seed.clone()),
             )
         });
 

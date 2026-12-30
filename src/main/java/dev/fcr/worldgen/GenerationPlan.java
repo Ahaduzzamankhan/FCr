@@ -144,30 +144,52 @@ public final class GenerationPlan {
         if (outBlocks.length < sectionsCount * 4096) {
             return false;
         }
-        int minSectionY = chunk.getMinSectionY();
         boolean postOk = outPost != null && outPost.length * 64 >= sectionsCount * 4096;
-        for (int s = 0; s < sectionsCount; s++) {
-            int sectionIndex = minSectionY == 0 ? s : s;
-            net.minecraft.world.level.chunk.LevelChunkSection section = chunk.getSections()[sectionIndex];
+        net.minecraft.world.level.chunk.LevelChunkSection[] sections = chunk.getSections();
+        int limit = Math.min(sectionsCount, sections.length);
+        for (int s = 0; s < limit; s++) {
+            net.minecraft.world.level.chunk.LevelChunkSection section = sections[s];
             int base = s * 4096;
+            boolean sectionEmpty = section.hasOnlyAir();
+            boolean anyWritten = false;
+            int firstId = outBlocks[base];
+            boolean allAir = firstId == 0;
+            if (allAir) {
+                for (int i = 1; i < 4096; i++) {
+                    if (outBlocks[base + i] != 0) {
+                        allAir = false;
+                        break;
+                    }
+                }
+            }
+            if (allAir && sectionEmpty) {
+                continue;
+            }
             for (int y = 0; y < 16; y++) {
                 int yBase = base + (y << 8);
                 for (int z = 0; z < 16; z++) {
                     int zBase = yBase + (z << 4);
                     for (int x = 0; x < 16; x++) {
                         int id = outBlocks[zBase + x];
+                        if (sectionEmpty && id == 0) {
+                            continue;
+                        }
                         if (id >= 0 && id < palette.length) {
                             section.setBlockState(x, y, z, palette[id], false);
+                            anyWritten = true;
                         }
                     }
                 }
             }
-            section.recalcBlockCounts();
+            if (anyWritten) {
+                section.recalcBlockCounts();
+            }
         }
         if (postOk) {
             int minY = chunk.getMinY();
             int chunkMinX = chunk.getPos().getMinBlockX();
             int chunkMinZ = chunk.getPos().getMinBlockZ();
+            java.lang.reflect.Method markMethod = resolveMarkPosMethod(chunk.getClass());
             for (int w = 0; w < outPost.length; w++) {
                 long bits = outPost[w];
                 while (bits != 0L) {
@@ -180,8 +202,13 @@ public final class GenerationPlan {
                     int lz = (within >> 4) & 15;
                     int lx = within & 15;
                     int by = minY + section * 16 + ly;
-                    markPosCompat(chunk, new net.minecraft.core.BlockPos(
-                            chunkMinX + lx, by, chunkMinZ + lz));
+                    if (markMethod != null) {
+                        try {
+                            markMethod.invoke(chunk, new net.minecraft.core.BlockPos(
+                                    chunkMinX + lx, by, chunkMinZ + lz));
+                        } catch (Throwable ignored) {
+                        }
+                    }
                 }
             }
         }
@@ -199,39 +226,53 @@ public final class GenerationPlan {
         return postOk || outPost == null;
     }
 
-    private static void markPosCompat(
-            net.minecraft.world.level.chunk.ChunkAccess chunk,
-            net.minecraft.core.BlockPos pos) {
+    private static volatile Class<?> CACHED_MARK_POS_CLASS;
+    private static volatile java.lang.reflect.Method CACHED_MARK_POS_METHOD;
+    private static volatile boolean COPY_HEIGHTMAP_LOOKUP_DONE;
+    private static volatile java.lang.reflect.Method CACHED_COPY_HEIGHTMAP_METHOD;
+
+    private static java.lang.reflect.Method resolveMarkPosMethod(Class<?> chunkClass) {
+        if (CACHED_MARK_POS_CLASS == chunkClass) {
+            return CACHED_MARK_POS_METHOD;
+        }
+        java.lang.reflect.Method found = null;
         try {
-            chunk.getClass().getMethod("markPosForPostProcessing", net.minecraft.core.BlockPos.class)
-                    .invoke(chunk, pos);
-            return;
+            found = chunkClass.getMethod("markPosForPostProcessing", net.minecraft.core.BlockPos.class);
         } catch (Throwable ignored) {
         }
-        try {
-            chunk.getClass().getMethod("markPosForPostprocessing", net.minecraft.core.BlockPos.class)
-                    .invoke(chunk, pos);
-        } catch (Throwable ignored) {
-        }
+        CACHED_MARK_POS_CLASS = chunkClass;
+        CACHED_MARK_POS_METHOD = found;
+        return found;
     }
 
     private static void copyHeightmapCompat(
             net.minecraft.world.level.chunk.ChunkAccess chunk,
             net.minecraft.world.level.levelgen.Heightmap.Types dest,
             net.minecraft.world.level.levelgen.Heightmap.Types src) {
-        try {
-            java.lang.reflect.Method method = net.minecraft.world.level.levelgen.Heightmap.class.getMethod(
-                    "copyHeightmap",
-                    net.minecraft.world.level.chunk.ChunkAccess.class,
-                    net.minecraft.world.level.levelgen.Heightmap.Types.class,
-                    net.minecraft.world.level.levelgen.Heightmap.Types.class);
-            method.invoke(null, chunk, dest, src);
-            return;
-        } catch (Throwable ignored) {
+        if (!COPY_HEIGHTMAP_LOOKUP_DONE) {
+            java.lang.reflect.Method found = null;
+            try {
+                found = net.minecraft.world.level.levelgen.Heightmap.class.getMethod(
+                        "copyHeightmap",
+                        net.minecraft.world.level.chunk.ChunkAccess.class,
+                        net.minecraft.world.level.levelgen.Heightmap.Types.class,
+                        net.minecraft.world.level.levelgen.Heightmap.Types.class);
+            } catch (Throwable ignored) {
+            }
+            CACHED_COPY_HEIGHTMAP_METHOD = found;
+            COPY_HEIGHTMAP_LOOKUP_DONE = true;
+        }
+        java.lang.reflect.Method method = CACHED_COPY_HEIGHTMAP_METHOD;
+        if (method != null) {
+            try {
+                method.invoke(null, chunk, dest, src);
+                return;
+            } catch (Throwable ignored) {
+            }
         }
         try {
-            long[] data = chunk.getOrCreateHeightmapUnprimed(dest).getRawData();
-            chunk.setHeightmap(src, data);
+            long[] data = chunk.getOrCreateHeightmapUnprimed(src).getRawData();
+            chunk.setHeightmap(dest, data);
         } catch (Throwable ignored) {
         }
     }

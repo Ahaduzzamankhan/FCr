@@ -44,6 +44,9 @@ public abstract class NoiseBasedChunkGeneratorMixin {
             WorldGenRegion carverBiomeRegion,
             Set<Holder<Biome>> possibleBiomes,
             CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
+        if (!blender.isEmpty() || dev.fcr.compatibility.nativebridge.NativeEngine.worldgen() == null) {
+            return;
+        }
         CarvingMask carvingMask = null;
         try {
             if (!SharedConstants.DEBUG_DISABLE_CARVERS) {
@@ -64,7 +67,7 @@ public abstract class NoiseBasedChunkGeneratorMixin {
             return;
         }
         CompletableFuture<ChunkAccess> nativeFuture = RegistryPlanCompiler.tryBuildTerrain(
-                this.settings, chunk, randomState, blender.isEmpty(), carvingMask);
+                this.settings, chunk, randomState, true, carvingMask);
         if (nativeFuture != null) {
             cir.setReturnValue(nativeFuture);
         }
