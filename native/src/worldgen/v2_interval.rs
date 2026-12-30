@@ -249,8 +249,8 @@ impl DensityProgramV2 {
                     7 if v.min >= 0.0 => DensityBounds { min: v.min.sqrt(), max: v.max.sqrt() },
                     8 => v.neg(),
                     10 => {
-                        let lo = if v.min < 0.0 { -1.0 } else if v.min > 0.0 { 1.0 } else { 0.0 };
-                        let hi = if v.max < 0.0 { -1.0 } else if v.max > 0.0 { 1.0 } else { 0.0 };
+                        let lo: f64 = if v.min < 0.0 { -1.0 } else if v.min > 0.0 { 1.0 } else { 0.0 };
+                        let hi: f64 = if v.max < 0.0 { -1.0 } else if v.max > 0.0 { 1.0 } else { 0.0 };
                         DensityBounds { min: lo.min(hi), max: lo.max(hi) }
                     }
                     _ => DensityBounds::UNKNOWN,

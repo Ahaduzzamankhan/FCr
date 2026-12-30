@@ -5,7 +5,7 @@ use super::v2_density::{
     decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_DOMAIN_WARP, OP_FIND_TOP_SURFACE,
 };
 use super::v2_interval::{DensityBounds, IntervalBounds};
-use super::v2_noise::{NoiseStackV2, PosFactory, Rng};
+use super::v2_noise::{NoiseStackV2, PosFactory};
 use super::v2_surface::{
     clamped_map, decode_surface, BiomeNoises, BiomeProps, ColumnNoiseCache, EvalCtx, Mth_map,
     SurfaceEnv, SurfaceProgram, Zone,
@@ -888,12 +888,12 @@ impl PlanV2 {
         out_post.fill(0);
         let timing = std::env::var_os("FCR_TIMING").is_some();
         let t_start = std::time::Instant::now();
-        let mut t_density = 0u128;
-        let mut t_surflevel = 0u128;
-        let mut t_ore = 0u128;
-        let mut t_scan = 0u128;
+        let t_density: u128;
+        let _t_surflevel = 0u128;
+        let t_ore: u128;
+        let t_scan: u128;
 
-        let vol = DensityVolume::with_step(16, height, 16, min_x, min_y, min_z, 1, 1, 1);
+        let _vol = DensityVolume::with_step(16, height, 16, min_x, min_y, min_z, 1, 1, 1);
         let cell_size = 4usize;
         let cells_y = height / cell_size;
         let vol_cell = DensityVolume::with_step(
@@ -1176,7 +1176,7 @@ impl PlanV2 {
             for x in 0..16usize {
                 let bx = min_x + x as i32;
                 let bz = min_z + z as i32;
-                let max_y = column_max_ys[x + z * 16];
+                let _max_y = column_max_ys[x + z * 16];
                 column_blocks.fill(AIR);
                 column_fluid_updates.fill(false);
                 let gx_right = column_max_ys[(x + 1).min(15) + z * 16];

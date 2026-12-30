@@ -244,7 +244,7 @@ impl DensityProgramV2 {
             }
             needed[i] = true;
             let node = self.nodes[i];
-            let mut push = |idx: usize, stack: &mut Vec<usize>| {
+            let push = |idx: usize, stack: &mut Vec<usize>| {
                 if idx < self.nodes.len() {
                     stack.push(idx);
                 }

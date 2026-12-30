@@ -17,7 +17,7 @@ pub mod worldgen;
 
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -1045,7 +1045,7 @@ mod tests {
                 let x = cell & 15;
                 let z = (cell >> 4) & 15;
                 let y = (cell >> 8) & 15;
-                let mut push =
+                let push =
                     |n: usize, visited: &mut [bool; CELLS], queue: &mut VecDeque<usize>| {
                         if !opaque[n] && !visited[n] {
                             visited[n] = true;
