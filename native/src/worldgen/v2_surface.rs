@@ -132,6 +132,22 @@ pub enum SurfOp {
         filler: u32,
         raw_chance: f32,
     },
+    LegacyOreVein {
+        target: usize,
+        toggle: u32,
+        ridged: u32,
+        gap: u32,
+        copper_ore: u32,
+        copper_raw: u32,
+        copper_filler: u32,
+        iron_ore: u32,
+        iron_raw: u32,
+        iron_filler: u32,
+        copper_min_y: i32,
+        copper_max_y: i32,
+        iron_min_y: i32,
+        iron_max_y: i32,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -367,6 +383,60 @@ impl SurfaceProgram {
                     }
                     return Some(*filler);
                 }
+                SurfOp::LegacyOreVein {
+                    target,
+                    toggle,
+                    ridged,
+                    gap,
+                    copper_ore,
+                    copper_raw,
+                    copper_filler,
+                    iron_ore,
+                    iron_raw,
+                    iron_filler,
+                    copper_min_y,
+                    copper_max_y,
+                    iron_min_y,
+                    iron_max_y,
+                } => {
+                    let idx = ec.iy + (ec.iz + ec.ix * 16) * env.volume_height;
+                    let toggle_val = env.ore_buffers.get(toggle).map(|b| b[idx]).unwrap_or(0.0);
+                    let (ore, raw, filler, min_y, max_y) = if toggle_val > 0.0 {
+                        (*copper_ore, *copper_raw, *copper_filler, *copper_min_y, *copper_max_y)
+                    } else {
+                        (*iron_ore, *iron_raw, *iron_filler, *iron_min_y, *iron_max_y)
+                    };
+                    let y = ec.block_y;
+                    if y < min_y || y > max_y {
+                        pc = *target;
+                        continue;
+                    }
+                    let edge = (max_y - y).min(y - min_y);
+                    let edge_factor = clamped_map(edge as f64, 0.0, 20.0, -0.2, 0.0);
+                    let abs_toggle = toggle_val.abs() as f64;
+                    if abs_toggle + edge_factor < 0.4000000059604645 {
+                        pc = *target;
+                        continue;
+                    }
+                    let mut rng = env
+                        .ore_factory
+                        .at(ec.zone.block_x, ec.block_y, ec.zone.block_z);
+                    if rng.next_f32() > 0.7 {
+                        pc = *target;
+                        continue;
+                    }
+                    let ridged_val = env.ore_buffers.get(ridged).map(|b| b[idx]).unwrap_or(0.0);
+                    if ridged_val >= 0.0 {
+                        pc = *target;
+                        continue;
+                    }
+                    let richness = clamped_map(abs_toggle, 0.4, 0.6, 0.1, 0.3);
+                    let gap_val = env.ore_buffers.get(gap).map(|b| b[idx]).unwrap_or(0.0);
+                    if (rng.next_f32() as f64) < richness && gap_val > -0.30000001192092896 {
+                        return Some(if rng.next_f32() < 0.02 { raw } else { ore });
+                    }
+                    return Some(filler);
+                }
             }
             pc += 1;
         }
@@ -459,6 +529,22 @@ pub fn decode_surface(bytes: &[u8]) -> Result<SurfaceProgram, String> {
                 raw: r.u32()?,
                 filler: r.u32()?,
                 raw_chance: r.f32()?,
+            },
+            17 => SurfOp::LegacyOreVein {
+                target: r.u32()? as usize,
+                toggle: r.u32()?,
+                ridged: r.u32()?,
+                gap: r.u32()?,
+                copper_ore: r.u32()?,
+                copper_raw: r.u32()?,
+                copper_filler: r.u32()?,
+                iron_ore: r.u32()?,
+                iron_raw: r.u32()?,
+                iron_filler: r.u32()?,
+                copper_min_y: r.i32()?,
+                copper_max_y: r.i32()?,
+                iron_min_y: r.i32()?,
+                iron_max_y: r.i32()?,
             },
             _ => return Err(format!("bad surface op {}", op)),
         };

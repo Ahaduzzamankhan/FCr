@@ -22,7 +22,7 @@ public abstract class FacpDispatcherStatsMixin {
     @Unique
     private static final ThreadLocal<int[]> FCR_STATS_LEVEL = ThreadLocal.withInitial(() -> new int[1]);
 
-    @Inject(method = "submit", at = @At("HEAD"), require = 0)
+    @Inject(method = "submit", at = @At("HEAD"))
     private void fcr$recordFacpSubmit(Runnable task, long pos, IntSupplier level, CallbackInfo ci) {
         try {
             if (!FcrRuntime.active(OptimizationModule.FACP_GENERATION)

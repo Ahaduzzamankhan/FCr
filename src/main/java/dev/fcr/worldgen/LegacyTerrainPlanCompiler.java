@@ -16,6 +16,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.levelgen.Beardifier;
+import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.NoiseRouter;
@@ -140,6 +143,8 @@ public final class LegacyTerrainPlanCompiler {
         short[] biomeIds = new short[0];
         int[] outBlocks = new int[0];
         long[] outPost = new long[0];
+        float[] beardier = new float[0];
+        final MutableContext beardierCtx = new MutableContext();
         long[] biomeHashes = new long[8];
         float[] biomeTemps = new float[8];
         byte[] biomeMods = new byte[8];
@@ -667,7 +672,18 @@ public final class LegacyTerrainPlanCompiler {
                         return this.emit(invokeNoArg(fn, "wrapped"));
                     }
                     case "BeardifierMarker": {
-                        return this.addNode(0, 0.0);
+                        return this.addNode(24);
+                    }
+                    case "WeirdScaledSampler": {
+                        int input = this.emit(invokeNoArg(fn, "input"));
+                        Object noise = invokeNoArg(invokeNoArg(fn, "noise"), "noise");
+                        int stack = this.serializeStack(noise);
+                        if (input < 0 || stack < 0) {
+                            return -1;
+                        }
+                        String rarity = ((Enum<?>) invokeNoArg(fn, "rarityValueMapper")).name();
+                        int kind = rarity.equals("TYPE2") ? 1 : 0;
+                        return this.addNode(23, input, stack, kind);
                     }
                     default: {
                         this.unsupported = true;
@@ -1141,6 +1157,58 @@ public final class LegacyTerrainPlanCompiler {
         return id;
     }
 
+    private static boolean emitterNeedsNewOps(Emitter emitter) {
+        for (Node n : emitter.nodes) {
+            if (n.op >= 23) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void emitLegacyOreVein(SurfaceBuilder surf, MaterialCompiler mat,
+            Emitter emitter, NoiseRouter router) {
+        try {
+            int toggleNode = emitter.emit(router.veinToggle());
+            int ridgedNode = emitter.emit(router.veinRidged());
+            int gapNode = emitter.emit(router.veinGap());
+            if (toggleNode < 0 || ridgedNode < 0 || gapNode < 0) {
+                mat.unsupported = true;
+                return;
+            }
+            int oreIdx = surf.pushOp(17);
+            surf.buf.u32(oreIdx + 1);
+            surf.buf.u32(toggleNode);
+            surf.buf.u32(ridgedNode);
+            surf.buf.u32(gapNode);
+            surf.buf.u32(mat.registerBlock(Blocks.COPPER_ORE.defaultBlockState()));
+            surf.buf.u32(mat.registerBlock(Blocks.RAW_COPPER_BLOCK.defaultBlockState()));
+            surf.buf.u32(mat.registerBlock(Blocks.GRANITE.defaultBlockState()));
+            surf.buf.u32(mat.registerBlock(Blocks.DEEPSLATE_IRON_ORE.defaultBlockState()));
+            surf.buf.u32(mat.registerBlock(Blocks.RAW_IRON_BLOCK.defaultBlockState()));
+            surf.buf.u32(mat.registerBlock(Blocks.TUFF.defaultBlockState()));
+            int[] copperY = veinTypeRange("COPPER");
+            int[] ironY = veinTypeRange("IRON");
+            surf.buf.i32(copperY[0]);
+            surf.buf.i32(copperY[1]);
+            surf.buf.i32(ironY[0]);
+            surf.buf.i32(ironY[1]);
+        } catch (Throwable t) {
+            mat.unsupported = true;
+        }
+    }
+
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    private static int[] veinTypeRange(String name) {
+        try {
+            Class<?> type = Class.forName("net.minecraft.world.level.levelgen.OreVeinifier$VeinType");
+            Object value = Enum.valueOf((Class) type, name);
+            return new int[] { (Integer) getField(value, "minY"), (Integer) getField(value, "maxY") };
+        } catch (Throwable t) {
+            return name.equals("COPPER") ? new int[] { 0, 50 } : new int[] { -60, -8 };
+        }
+    }
+
     private static byte[] encodePlan(WorldgenBindings bindings, RandomState state,
             NoiseGeneratorSettings settings, int minY, int height, List<BlockState> outPalette) {
         long seed = seedOf(state);
@@ -1180,6 +1248,12 @@ public final class LegacyTerrainPlanCompiler {
 
         SurfaceBuilder surf = new SurfaceBuilder();
         MaterialCompiler mat = new MaterialCompiler(emitter, surf, state, anchorCtx, palette, paletteIndex);
+        if (settings.oreVeinsEnabled()) {
+            emitLegacyOreVein(surf, mat, emitter, router);
+            if (mat.unsupported || emitter.unsupported) {
+                return null;
+            }
+        }
         Object surfaceRule = settings.surfaceRule();
         if (surfaceRule != null) {
             mat.emitRule(surfaceRule);
@@ -1272,6 +1346,9 @@ public final class LegacyTerrainPlanCompiler {
         byte[] surfBytes = surf.buf.toArray();
         buf.bytes(surfBytes, surfBytes.length);
         if (emitter.unsupported) {
+            return null;
+        }
+        if (!bindings.supportsBeardierTerrain() && emitterNeedsNewOps(emitter)) {
             return null;
         }
         outPalette.clear();
@@ -1378,7 +1455,71 @@ public final class LegacyTerrainPlanCompiler {
         return plan;
     }
 
-    public static boolean buildChunk(NativePlan plan, WorldgenBindings bindings, ChunkAccess chunk) {
+    private static final class MutableContext implements DensityFunction.FunctionContext {
+        int x;
+        int y;
+        int z;
+
+        @Override
+        public int blockX() {
+            return this.x;
+        }
+
+        @Override
+        public int blockY() {
+            return this.y;
+        }
+
+        @Override
+        public int blockZ() {
+            return this.z;
+        }
+    }
+
+    private static float[] computeBeardierGrid(ChunkScratch scratch, ChunkAccess chunk,
+            StructureManager structureManager, int height) {
+        if (structureManager == null) {
+            return null;
+        }
+        try {
+            Beardifier beardier = Beardifier.forStructuresInChunk(structureManager, chunk.getPos());
+            Object piecesObj = getField(beardier, "pieces");
+            Object junctionsObj = getField(beardier, "junctions");
+            boolean hasPieces = piecesObj instanceof List<?> list && !list.isEmpty();
+            boolean hasJunctions = junctionsObj instanceof List<?> list && !list.isEmpty();
+            if (!hasPieces && !hasJunctions) {
+                return null;
+            }
+            int need = 16 * height * 16;
+            if (scratch.beardier.length != need) {
+                scratch.beardier = new float[need];
+            } else {
+                java.util.Arrays.fill(scratch.beardier, 0.0f);
+            }
+            int minX = chunk.getPos().getMinBlockX();
+            int minZ = chunk.getPos().getMinBlockZ();
+            int minY = chunk.getMinY();
+            MutableContext ctx = scratch.beardierCtx;
+            for (int ix = 0; ix < 16; ix++) {
+                int baseX = (ix * 16) * height;
+                ctx.x = minX + ix;
+                for (int iz = 0; iz < 16; iz++) {
+                    int base = baseX + iz * height;
+                    ctx.z = minZ + iz;
+                    for (int iy = 0; iy < height; iy++) {
+                        ctx.y = minY + iy;
+                        scratch.beardier[base + iy] = (float) beardier.compute(ctx);
+                    }
+                }
+            }
+            return scratch.beardier;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public static boolean buildChunk(NativePlan plan, WorldgenBindings bindings, ChunkAccess chunk,
+            StructureManager structureManager) {
         if (plan == null || bindings == null || chunk == null) {
             return false;
         }
@@ -1415,19 +1556,41 @@ public final class LegacyTerrainPlanCompiler {
                 }
             }
         }
-        int rc = bindings.buildChunkV2(
-                plan.handle,
-                chunk.getPos().getMinBlockX(),
-                chunk.getPos().getMinBlockZ(),
-                sections,
-                null,
-                0,
-                scratch.biomeIds,
-                scratch.biomeHashes,
-                scratch.biomeTemps,
-                scratch.biomeMods,
-                scratch.outBlocks,
-                scratch.outPost);
+        float[] beardier = bindings.supportsBeardierTerrain()
+                ? computeBeardierGrid(scratch, chunk, structureManager, height)
+                : null;
+        int rc;
+        if (beardier != null) {
+            rc = bindings.buildChunkV3(
+                    plan.handle,
+                    chunk.getPos().getMinBlockX(),
+                    chunk.getPos().getMinBlockZ(),
+                    sections,
+                    null,
+                    0,
+                    scratch.biomeIds,
+                    scratch.biomeHashes,
+                    scratch.biomeTemps,
+                    scratch.biomeMods,
+                    scratch.outBlocks,
+                    scratch.outPost,
+                    minY,
+                    beardier);
+        } else {
+            rc = bindings.buildChunkV2(
+                    plan.handle,
+                    chunk.getPos().getMinBlockX(),
+                    chunk.getPos().getMinBlockZ(),
+                    sections,
+                    null,
+                    0,
+                    scratch.biomeIds,
+                    scratch.biomeHashes,
+                    scratch.biomeTemps,
+                    scratch.biomeMods,
+                    scratch.outBlocks,
+                    scratch.outPost);
+        }
         if (rc != WorldgenBindings.WG_OK) {
             return false;
         }
@@ -1442,6 +1605,15 @@ public final class LegacyTerrainPlanCompiler {
             ChunkAccess chunk,
             RandomState randomState,
             boolean blenderEmpty) {
+        return tryBuildTerrain(settingsHolder, chunk, randomState, blenderEmpty, null);
+    }
+
+    public static CompletableFuture<ChunkAccess> tryBuildTerrain(
+            Holder<NoiseGeneratorSettings> settingsHolder,
+            ChunkAccess chunk,
+            RandomState randomState,
+            boolean blenderEmpty,
+            StructureManager structureManager) {
         if (randomState == null || settingsHolder == null || chunk == null || !blenderEmpty) {
             return null;
         }
@@ -1459,7 +1631,7 @@ public final class LegacyTerrainPlanCompiler {
         if (plan == null) {
             return null;
         }
-        if (!buildChunk(plan, bindings, chunk)) {
+        if (!buildChunk(plan, bindings, chunk, structureManager)) {
             return null;
         }
         NATIVE_TERRAIN.put(chunk, Boolean.TRUE);
@@ -1600,6 +1772,10 @@ public final class LegacyTerrainPlanCompiler {
         }
         writeDensityTables(buf, emitter);
         if (emitter.unsupported) {
+            return null;
+        }
+        WorldgenBindings biomeBindings = NativeEngine.worldgen();
+        if (biomeBindings != null && !biomeBindings.supportsBeardierTerrain() && emitterNeedsNewOps(emitter)) {
             return null;
         }
         List<Pair<Climate.ParameterPoint, Holder<Biome>>> values = table.values();

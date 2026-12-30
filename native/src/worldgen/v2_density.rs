@@ -30,6 +30,67 @@ pub const OP_UPSCALE: u8 = 19;
 pub const OP_FIND_TOP_SURFACE: u8 = 20;
 pub const OP_DOMAIN_WARP: u8 = 21;
 pub const OP_SIMPLE: u8 = 22;
+pub const OP_WEIRD_SCALED: u8 = 23;
+pub const OP_BEARDIER: u8 = 24;
+
+thread_local! {
+    static BEARDIER_GRID: std::cell::RefCell<Option<(Vec<f32>, i32, i32, i32, usize)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub fn set_beardier_grid(data: Vec<f32>, min_x: i32, min_y: i32, min_z: i32, height: usize) {
+    BEARDIER_GRID.with(|cell| {
+        *cell.borrow_mut() = Some((data, min_x, min_y, min_z, height));
+    });
+}
+
+pub fn clear_beardier_grid() {
+    BEARDIER_GRID.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
+fn beardier_at(x: i32, y: i32, z: i32) -> f32 {
+    BEARDIER_GRID.with(|cell| {
+        let guard = cell.borrow();
+        if let Some((data, min_x, min_y, min_z, height)) = guard.as_ref() {
+            let ix = (x - min_x) as usize;
+            let iy = (y - min_y) as usize;
+            let iz = (z - min_z) as usize;
+            if ix < 16 && iz < 16 && iy < *height {
+                let idx = iy + (iz + ix * 16) * height;
+                if idx < data.len() {
+                    return data[idx];
+                }
+            }
+        }
+        0.0
+    })
+}
+
+fn rarity_map(v: f64, kind: u8) -> f64 {
+    if kind == 0 {
+        if v < -0.5 {
+            0.75
+        } else if v < 0.0 {
+            1.0
+        } else if v < 0.5 {
+            1.5
+        } else {
+            2.0
+        }
+    } else if v < -0.75 {
+        0.5
+    } else if v < -0.5 {
+        0.75
+    } else if v < 0.5 {
+        1.0
+    } else if v < 0.75 {
+        2.0
+    } else {
+        3.0
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum SplineNode {
@@ -865,6 +926,27 @@ impl DensityProgramV2 {
                     };
                     pool[i].fill(v);
                 }
+                OP_WEIRD_SCALED => {
+                    let input = node.a[0] as usize;
+                    let stack = node.a[1] as usize;
+                    let kind = node.a[2] as u8;
+                    let noise = &self.noises[stack];
+                    for idx in 0..len {
+                        let mapped = rarity_map(pool[input][idx] as f64, kind);
+                        let (ix, iy, iz) = unindex(vol, idx);
+                        let bx = vol.block_x(ix) as f64;
+                        let by = vol.block_y(iy) as f64;
+                        let bz = vol.block_z(iz) as f64;
+                        pool[i][idx] =
+                            (mapped * noise.get(bx / mapped, by / mapped, bz / mapped).abs() as f64) as f32;
+                    }
+                }
+                OP_BEARDIER => {
+                    for idx in 0..len {
+                        let (ix, iy, iz) = unindex(vol, idx);
+                        pool[i][idx] = beardier_at(vol.block_x(ix), vol.block_y(iy), vol.block_z(iz));
+                    }
+                }
                 _ => {}
             }
         }
@@ -1206,6 +1288,15 @@ impl DensityProgramV2 {
                 0 => 1.0,
                 _ => 0.0,
             },
+            OP_WEIRD_SCALED => {
+                let input = self.eval_point(node.a[0] as usize, x, y, z) as f64;
+                let mapped = rarity_map(input, node.a[2] as u8);
+                (mapped
+                    * self.noises[node.a[1] as usize]
+                        .get(x as f64 / mapped, y as f64 / mapped, z as f64 / mapped)
+                        .abs() as f64) as f32
+            }
+            OP_BEARDIER => beardier_at(x, y, z),
             _ => f32::NAN,
         }
     }

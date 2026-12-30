@@ -40,7 +40,7 @@ public abstract class NoiseBasedChunkGeneratorLegacyMixin {
             ChunkAccess chunk,
             CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
         CompletableFuture<ChunkAccess> nativeFuture = LegacyTerrainPlanCompiler.tryBuildTerrain(
-                this.settings, chunk, randomState, blender.isEmpty());
+                this.settings, chunk, randomState, blender.isEmpty(), structureManager);
         if (nativeFuture != null) {
             cir.setReturnValue(nativeFuture);
         }
@@ -60,13 +60,6 @@ public abstract class NoiseBasedChunkGeneratorLegacyMixin {
             Blender blender,
             CallbackInfo ci) {
         if (!LegacyTerrainPlanCompiler.isNativeTerrain(chunk)) {
-            return;
-        }
-        try {
-            if (this.settings.value().oreVeinsEnabled()) {
-                return;
-            }
-        } catch (Throwable ignored) {
             return;
         }
         ci.cancel();

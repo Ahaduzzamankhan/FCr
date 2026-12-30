@@ -667,6 +667,89 @@ pub unsafe extern "C" fn fcr_worldgen_build_chunk_v2(
     out_post: *mut u64,
     out_post_words: i32,
 ) -> i32 {
+    build_chunk_impl(
+        handle,
+        chunk_min_x,
+        chunk_min_z,
+        sections_count,
+        carve_words,
+        carve_words_per_col,
+        biome_ids,
+        biome_hashes,
+        biome_temps,
+        biome_mods,
+        palette_len,
+        out_blocks,
+        out_post,
+        out_post_words,
+        0,
+        std::ptr::null(),
+        0,
+    )
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn fcr_worldgen_build_chunk_v3(
+    handle: u64,
+    chunk_min_x: i32,
+    chunk_min_z: i32,
+    sections_count: i32,
+    carve_words: *const u64,
+    carve_words_per_col: i32,
+    biome_ids: *const u16,
+    biome_hashes: *const u64,
+    biome_temps: *const f32,
+    biome_mods: *const u8,
+    palette_len: i32,
+    out_blocks: *mut u32,
+    out_post: *mut u64,
+    out_post_words: i32,
+    chunk_min_y: i32,
+    beardier_words: *const f32,
+    beardier_len: i32,
+) -> i32 {
+    build_chunk_impl(
+        handle,
+        chunk_min_x,
+        chunk_min_z,
+        sections_count,
+        carve_words,
+        carve_words_per_col,
+        biome_ids,
+        biome_hashes,
+        biome_temps,
+        biome_mods,
+        palette_len,
+        out_blocks,
+        out_post,
+        out_post_words,
+        chunk_min_y,
+        beardier_words,
+        beardier_len,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn build_chunk_impl(
+    handle: u64,
+    chunk_min_x: i32,
+    chunk_min_z: i32,
+    sections_count: i32,
+    carve_words: *const u64,
+    carve_words_per_col: i32,
+    biome_ids: *const u16,
+    biome_hashes: *const u64,
+    biome_temps: *const f32,
+    biome_mods: *const u8,
+    palette_len: i32,
+    out_blocks: *mut u32,
+    out_post: *mut u64,
+    out_post_words: i32,
+    chunk_min_y: i32,
+    beardier_words: *const f32,
+    beardier_len: i32,
+) -> i32 {
     if sections_count <= 0 || palette_len <= 0 || out_post_words <= 0 {
         return WG_ERR_BAD_ARG;
     }
@@ -715,7 +798,15 @@ pub unsafe extern "C" fn fcr_worldgen_build_chunk_v2(
                 None => return WG_ERR_BAD_ARG,
             }
         };
-        match plan.build_chunk(
+        let height = sections_count as usize * 16;
+        let beardier_set = if !beardier_words.is_null() && beardier_len > 0 {
+            let grid = std::slice::from_raw_parts(beardier_words, beardier_len as usize).to_vec();
+            super::v2_density::set_beardier_grid(grid, chunk_min_x, chunk_min_y, chunk_min_z, height);
+            true
+        } else {
+            false
+        };
+        let rc = match plan.build_chunk(
             chunk_min_x,
             chunk_min_z,
             carve,
@@ -727,7 +818,11 @@ pub unsafe extern "C" fn fcr_worldgen_build_chunk_v2(
         ) {
             Ok(()) => WG_OK,
             Err(_) => WG_ERR_BAD_ARG,
+        };
+        if beardier_set {
+            super::v2_density::clear_beardier_grid();
         }
+        rc
     }));
     match res {
         Ok(rc) => rc,

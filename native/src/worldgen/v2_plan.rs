@@ -866,17 +866,24 @@ impl PlanV2 {
         );
         let mut ore_buffers: HashMap<u32, Vec<f32>> = HashMap::new();
         for op in &self.surface.ops {
-            if let super::v2_surface::SurfOp::OreVein {
-                density,
-                richness,
-                gap,
-                ..
-            } = op
-            {
-                for n in [density, richness, gap] {
-                    if !ore_buffers.contains_key(n) {
-                        ore_buffers.insert(*n, self.program.eval_sub(&vol, *n as usize));
-                    }
+            let nodes: Vec<u32> = match op {
+                super::v2_surface::SurfOp::OreVein {
+                    density,
+                    richness,
+                    gap,
+                    ..
+                } => vec![*density, *richness, *gap],
+                super::v2_surface::SurfOp::LegacyOreVein {
+                    toggle,
+                    ridged,
+                    gap,
+                    ..
+                } => vec![*toggle, *ridged, *gap],
+                _ => Vec::new(),
+            };
+            for n in nodes {
+                if !ore_buffers.contains_key(&n) {
+                    ore_buffers.insert(n, self.program.eval_sub(&vol, n as usize));
                 }
             }
         }
