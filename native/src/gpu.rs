@@ -1,6 +1,36 @@
 pub const DEFAULT_TARGET_FRAME_MS: f64 = 1000.0 / 60.0;
-const MAX_UPLOAD_BYTES: usize = 2 * 1024 * 1024;
-const MIN_UPLOAD_BYTES: usize = 16 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GraphicsBackend {
+    OpenGl,
+    Vulkan,
+    Unknown,
+}
+
+impl GraphicsBackend {
+    pub fn from_code(code: u32) -> GraphicsBackend {
+        match code {
+            1 => GraphicsBackend::Vulkan,
+            2 => GraphicsBackend::Unknown,
+            _ => GraphicsBackend::OpenGl,
+        }
+    }
+
+    pub fn code(self) -> u32 {
+        match self {
+            GraphicsBackend::OpenGl => 0,
+            GraphicsBackend::Vulkan => 1,
+            GraphicsBackend::Unknown => 2,
+        }
+    }
+
+    pub fn staging_alignment(self) -> usize {
+        match self {
+            GraphicsBackend::Vulkan => crate::vulkan::staging_alignment(),
+            _ => crate::opengl::staging_alignment(),
+        }
+    }
+}
 
 #[inline]
 pub fn target_frame_ms(refresh_hz: f64) -> f64 {
@@ -11,14 +41,16 @@ pub fn target_frame_ms(refresh_hz: f64) -> f64 {
     }
 }
 
+pub fn upload_budget_bytes_for(backend: GraphicsBackend, profile: u32, requested: usize) -> usize {
+    match backend {
+        GraphicsBackend::Vulkan => crate::vulkan::upload_budget_bytes(profile, requested),
+        _ => crate::opengl::upload_budget_bytes(profile, requested),
+    }
+}
+
 #[inline]
 pub fn upload_budget_bytes(profile: u32, requested: usize) -> usize {
-    let ceiling = match profile {
-        2 => MAX_UPLOAD_BYTES / 4,
-        1 => MAX_UPLOAD_BYTES,
-        _ => (MAX_UPLOAD_BYTES * 3) / 4,
-    };
-    requested.clamp(MIN_UPLOAD_BYTES, ceiling)
+    upload_budget_bytes_for(GraphicsBackend::OpenGl, profile, requested)
 }
 
 #[cfg(test)]
@@ -31,9 +63,29 @@ mod tests {
         assert!((target_frame_ms(0.0) - DEFAULT_TARGET_FRAME_MS).abs() < 0.001);
         assert_eq!(
             upload_budget_bytes(0, usize::MAX),
-            (MAX_UPLOAD_BYTES * 3) / 4
+            (crate::opengl::MAX_UPLOAD_BYTES * 3) / 4
         );
-        assert_eq!(upload_budget_bytes(2, usize::MAX), MAX_UPLOAD_BYTES / 4);
-        assert_eq!(upload_budget_bytes(1, 1), MIN_UPLOAD_BYTES);
+        assert_eq!(upload_budget_bytes(2, usize::MAX), crate::opengl::MAX_UPLOAD_BYTES / 4);
+        assert_eq!(upload_budget_bytes(1, 1), crate::opengl::MIN_UPLOAD_BYTES);
+    }
+
+    #[test]
+    fn backend_codes_round_trip_and_unknown_is_safe() {
+        for backend in [
+            GraphicsBackend::OpenGl,
+            GraphicsBackend::Vulkan,
+            GraphicsBackend::Unknown,
+        ] {
+            assert_eq!(GraphicsBackend::from_code(backend.code()), backend);
+        }
+        assert_eq!(GraphicsBackend::from_code(999), GraphicsBackend::OpenGl);
+        assert_eq!(
+            upload_budget_bytes_for(GraphicsBackend::Unknown, 1, usize::MAX),
+            crate::opengl::MAX_UPLOAD_BYTES
+        );
+        assert_eq!(
+            upload_budget_bytes_for(GraphicsBackend::Vulkan, 1, usize::MAX),
+            crate::vulkan::MAX_UPLOAD_BYTES
+        );
     }
 }

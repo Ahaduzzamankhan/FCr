@@ -68,6 +68,8 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle engineCreate;
     private final MethodHandle engineDestroy;
     private final MethodHandle setProfile;
+    private final MethodHandle setGraphicsBackend;
+    private final MethodHandle graphicsBackend;
     private final MethodHandle visibilityOne;
     private final MethodHandle visibilityBatch;
     private final MethodHandle visgraphBuckets;
@@ -126,6 +128,10 @@ public final class NativeBindings implements AutoCloseable {
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
         this.setProfile = linker.downcallHandle(symbol(lookup, "fcr_engine_set_profile"),
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+        this.setGraphicsBackend = optionalHandle(linker, lookup, "fcr_engine_set_graphics_backend",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+        this.graphicsBackend = optionalHandle(linker, lookup, "fcr_engine_graphics_backend",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.visibilityOne = linker.downcallHandle(symbol(lookup, "fcr_engine_visibility_one"),
                 FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
         this.visibilityBatch = linker.downcallHandle(symbol(lookup, "fcr_engine_visibility_batch"),
@@ -589,6 +595,32 @@ public final class NativeBindings implements AutoCloseable {
             return (int) this.profile.invokeExact(engine);
         } catch (Throwable t) {
             throw new NativeCallException("profile call failed", t);
+        }
+    }
+
+    public boolean supportsGraphicsBackend() {
+        return this.setGraphicsBackend != null && this.graphicsBackend != null;
+    }
+
+    public void setGraphicsBackend(MemorySegment engine, int kind) {
+        if (this.setGraphicsBackend == null) {
+            return;
+        }
+        try {
+            this.setGraphicsBackend.invokeExact(engine, kind);
+        } catch (Throwable t) {
+            throw new NativeCallException("set graphics backend call failed", t);
+        }
+    }
+
+    public int graphicsBackend(MemorySegment engine) {
+        if (this.graphicsBackend == null) {
+            return -1;
+        }
+        try {
+            return (int) this.graphicsBackend.invokeExact(engine);
+        } catch (Throwable t) {
+            throw new NativeCallException("graphics backend call failed", t);
         }
     }
 

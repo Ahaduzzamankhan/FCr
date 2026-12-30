@@ -32,12 +32,45 @@ public final class NativeEngine {
     private static volatile MemorySegment engine = MemorySegment.NULL;
     private static volatile boolean available;
     private static volatile int abiVersion;
+    public static final int GRAPHICS_BACKEND_OPENGL = 0;
+    public static final int GRAPHICS_BACKEND_VULKAN = 1;
+    public static final int GRAPHICS_BACKEND_UNKNOWN = 2;
+    private static volatile int graphicsBackendKind = GRAPHICS_BACKEND_UNKNOWN;
     private static int configuredThreads = 1;
     private static int configuredProfile;
     private static int configuredBatch = 16;
     private static long engineGeneration;
 
     private NativeEngine() {
+    }
+
+    public static int graphicsBackendKind() {
+        return graphicsBackendKind;
+    }
+
+    public static String graphicsBackendName() {
+        return switch (graphicsBackendKind) {
+            case GRAPHICS_BACKEND_VULKAN -> "vulkan";
+            case GRAPHICS_BACKEND_OPENGL -> "opengl";
+            default -> "unknown";
+        };
+    }
+
+    private static int detectGraphicsBackendKind() {
+        String override = System.getProperty("fcr.graphicsBackend", "");
+        if (override.equalsIgnoreCase("vulkan")) {
+            return GRAPHICS_BACKEND_VULKAN;
+        }
+        if (override.equalsIgnoreCase("opengl")) {
+            return GRAPHICS_BACKEND_OPENGL;
+        }
+        try {
+            if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("vulkanmod")) {
+                return GRAPHICS_BACKEND_VULKAN;
+            }
+        } catch (Throwable ignored) {
+        }
+        return GRAPHICS_BACKEND_OPENGL;
     }
 
     public static void initialize(Path configDir, boolean enabled, int maxThreads, int profileCode, int batchSize) {
@@ -94,6 +127,11 @@ public final class NativeEngine {
                 }
                 bindings = createdBindings;
                 engine = createdHandle;
+                graphicsBackendKind = detectGraphicsBackendKind();
+                try {
+                    createdBindings.setGraphicsBackend(createdHandle, graphicsBackendKind);
+                } catch (Throwable ignored) {
+                }
                 available = true;
                 installed = true;
                 status = Status.LOADED;
@@ -110,6 +148,7 @@ public final class NativeEngine {
                 detail = "loaded " + platformId + " (ABI " + abi + (activeSubsystems.isEmpty() ? "" : ", " + activeSubsystems) + ") from " + result.detail();
                 System.out.println("[FCR] Native engine initialized: v0.1.4 (ABI " + abi + ", " + platformId
                         + ", workers=" + poolWorkers + ", profile=" + configuredProfile
+                        + ", backend=" + graphicsBackendName()
                         + ", scratch=" + (bytesNow / 1024L) + "KiB, active=[" + activeSubsystems + "])");
             } catch (Throwable error) {
                 if (!installed && createdBindings != null) {

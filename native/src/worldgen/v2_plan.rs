@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use super::density::DensityVolume;
-use super::v2_density::{decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_DOMAIN_WARP};
+use super::v2_density::{
+    decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_DOMAIN_WARP, OP_FIND_TOP_SURFACE,
+};
 use super::v2_noise::{NoiseStackV2, PosFactory, Rng};
 use super::v2_surface::{
     clamped_map, decode_surface, BiomeNoises, BiomeProps, ColumnNoiseCache, EvalCtx, Mth_map,
@@ -793,6 +795,44 @@ fn mark_post(post: &mut [u64], ix: usize, iy: usize, iz: usize) {
     post[idx >> 6] |= 1u64 << (idx & 63);
 }
 
+fn interpolate_cells(cells: &[f32], cells_y: usize, height: usize) -> Vec<f32> {
+    let mut out = vec![0.0f32; 16 * height * 16];
+    let at = |gx: usize, gy: usize, gz: usize| -> f32 {
+        cells[gy + (gz + gx * 5) * cells_y]
+    };
+    for ix in 0..16usize {
+        let gx = (ix / 4).min(3);
+        let fx = (ix % 4) as f32 / 4.0;
+        for iz in 0..16usize {
+            let gz = (iz / 4).min(3);
+            let fz = (iz % 4) as f32 / 4.0;
+            for iy in 0..height {
+                let gy = (iy / 4).min(cells_y.saturating_sub(1));
+                let fy = (iy % 4) as f32 / 4.0;
+                let c000 = at(gx, gy, gz) as f64;
+                let c100 = at(gx + 1, gy, gz) as f64;
+                let c010 = at(gx, gy + 1, gz) as f64;
+                let c110 = at(gx + 1, gy + 1, gz) as f64;
+                let c001 = at(gx, gy, gz + 1) as f64;
+                let c101 = at(gx + 1, gy, gz + 1) as f64;
+                let c011 = at(gx, gy + 1, gz + 1) as f64;
+                let c111 = at(gx + 1, gy + 1, gz + 1) as f64;
+                let fx = fx as f64;
+                let fy = fy as f64;
+                let fz = fz as f64;
+                let x00 = c000 + fx * (c100 - c000);
+                let x10 = c010 + fx * (c110 - c010);
+                let x01 = c001 + fx * (c101 - c001);
+                let x11 = c011 + fx * (c111 - c011);
+                let y0 = x00 + fy * (x10 - x00);
+                let y1 = x01 + fy * (x11 - x01);
+                out[iy + (iz + ix * 16) * height] = (y0 + fz * (y1 - y0)) as f32;
+            }
+        }
+    }
+    out
+}
+
 fn chunk_index(ix: usize, iy: usize, iz: usize) -> usize {
     (iy >> 4) * 4096 + ((iy & 15) << 8) + (iz << 4) + ix
 }
@@ -839,32 +879,97 @@ impl PlanV2 {
         }
         out_blocks.fill(AIR);
         out_post.fill(0);
+        let timing = std::env::var_os("FCR_TIMING").is_some();
+        let t_start = std::time::Instant::now();
+        let mut t_density = 0u128;
+        let mut t_surflevel = 0u128;
+        let mut t_ore = 0u128;
+        let mut t_scan = 0u128;
 
         let vol = DensityVolume::with_step(16, height, 16, min_x, min_y, min_z, 1, 1, 1);
-        let last_node = self.program.nodes.len().saturating_sub(1);
-        let len = vol.size();
+        let cell_size = 4usize;
+        let cells_y = height / cell_size;
+        let vol_cell = DensityVolume::with_step(
+            16 / cell_size + 1,
+            cells_y + 1,
+            16 / cell_size + 1,
+            min_x,
+            min_y,
+            min_z,
+            cell_size as i32,
+            cell_size as i32,
+            cell_size as i32,
+        );
+        let cell_len = vol_cell.size();
         thread_local! {
             static EVAL_POOL: std::cell::RefCell<Vec<Vec<f32>>> =
                 const { std::cell::RefCell::new(Vec::new()) };
         }
-        let final_density = EVAL_POOL.with(|cell| {
+        let cell_density = EVAL_POOL.with(|cell| {
             let mut pool = cell.borrow_mut();
             while pool.len() < self.program.nodes.len() {
                 pool.push(Vec::new());
             }
             for p in pool.iter_mut() {
                 p.clear();
-                p.resize(len, 0.0);
+                p.resize(cell_len, 0.0);
             }
-            self.program.eval_volume(&vol, last_node, &mut pool);
+            self.program.eval_volume(&vol_cell, carry.final_root, &mut pool);
             pool[carry.final_root].clone()
         });
+        let final_density = interpolate_cells(&cell_density, cells_y + 1, height);
+        t_density = t_start.elapsed().as_micros();
         let surface_level_root = carry.chunk_surface_root;
-        let surface_level_volume = self.program.eval_sub(
-            &DensityVolume::with_step(16, 1, 16, min_x, 0, min_z, 1, 1, 1),
-            surface_level_root,
-        );
+        let prelim_node = self.program.nodes[surface_level_root];
+        let surface_level_volume = if prelim_node.op == OP_FIND_TOP_SURFACE
+            && prelim_node.a[0] as usize == carry.final_root
+        {
+            let upper = prelim_node.a[1] as usize;
+            let lower = prelim_node.a[2] as i32;
+            let cell_h = prelim_node.a[3] as i32;
+            let ub_vol = DensityVolume::with_step(16, 1, 16, min_x, 0, min_z, 1, 1, 1);
+            let ub_vals = self.program.eval_sub(&ub_vol, upper);
+            let mut levels = vec![0.0f32; 256];
+            for ix in 0..16usize {
+                for iz in 0..16usize {
+                    let ub = ub_vals[ix * 16 + iz];
+                    let top_y = (ub / cell_h as f32).floor() as i32 * cell_h;
+                    let mut level = lower as f32;
+                    if top_y > lower {
+                        let mut y = top_y;
+                        while y >= lower {
+                            let iy = y - min_y;
+                            if iy >= 0 && (iy as usize) < height
+                                && final_density[iy as usize + (iz + ix * 16) * height] > 0.0
+                            {
+                                level = y as f32;
+                                break;
+                            }
+                            y -= cell_h;
+                        }
+                    }
+                    levels[ix * 16 + iz] = level;
+                }
+            }
+            levels
+        } else {
+            let coarse = self.program.eval_sub(
+                &DensityVolume::with_step(5, 1, 5, min_x, 0, min_z, 4, 1, 4),
+                surface_level_root,
+            );
+            let mut levels = vec![0.0f32; 256];
+            for ix in 0..16usize {
+                let gx = ((ix + 2) / 4).min(4);
+                for iz in 0..16usize {
+                    let gz = ((iz + 2) / 4).min(4);
+                    levels[ix * 16 + iz] = coarse[gz + gx * 5];
+                }
+            }
+            levels
+        };
+        let t_surflevel = t_start.elapsed().as_micros();
         let mut ore_buffers: HashMap<u32, Vec<f32>> = HashMap::new();
+        let mut ore_roots: Vec<u32> = Vec::new();
         for op in &self.surface.ops {
             let nodes: Vec<u32> = match op {
                 super::v2_surface::SurfOp::OreVein {
@@ -882,11 +987,21 @@ impl PlanV2 {
                 _ => Vec::new(),
             };
             for n in nodes {
-                if !ore_buffers.contains_key(&n) {
-                    ore_buffers.insert(n, self.program.eval_sub(&vol, n as usize));
+                if !ore_roots.contains(&n) {
+                    ore_roots.push(n);
                 }
             }
         }
+        if !ore_roots.is_empty() {
+            let max_root = *ore_roots.iter().max().unwrap() as usize;
+            let mut pool: Vec<Vec<f32>> = Vec::new();
+            self.program.eval_volume(&vol_cell, max_root, &mut pool);
+            for n in ore_roots {
+                let expanded = interpolate_cells(&pool[n as usize], cells_y + 1, height);
+                ore_buffers.insert(n, expanded);
+            }
+        }
+        t_ore = t_start.elapsed().as_micros();
         let biome_noises = BiomeNoises::new();
         let mut aquifer = carry.aquifer.map(|roots| {
             AquiferV2::new(
@@ -908,39 +1023,14 @@ impl PlanV2 {
         });
 
         let density_at = |ix: usize, iy: usize, iz: usize| -> f64 {
-            final_density[chunk_index_with(ix, iy, iz, height) as usize] as f64
+            final_density[iy + (iz + ix * 16) * height] as f64
         };
         let mut column_max_ys = vec![-1i32; 256];
         for z in 0..16usize {
             for x in 0..16usize {
-                let bx = min_x + x as i32;
-                let bz = min_z + z as i32;
                 let mut max_y = -1i32;
                 for iy in (0..height).rev() {
-                    let by = min_y + iy as i32;
-                    let block = match aquifer.as_mut() {
-                        Some(aq) => aq.compute_substance(bx, by, bz, density_at(x, iy, z)),
-                        None => {
-                            if density_at(x, iy, z) > 0.0 {
-                                SOLID
-                            } else if carry.flags & 1 != 0 {
-                                if by < (-54).min(carry.sea_level) {
-                                    if by < carry.lava_level {
-                                        carry.lava_id
-                                    } else {
-                                        AIR
-                                    }
-                                } else if by < carry.sea_level {
-                                    carry.water_id
-                                } else {
-                                    AIR
-                                }
-                            } else {
-                                AIR
-                            }
-                        }
-                    };
-                    if block != AIR {
+                    if density_at(x, iy, z) > 0.0 {
                         max_y = iy as i32;
                         break;
                     }
@@ -949,6 +1039,7 @@ impl PlanV2 {
             }
         }
 
+        t_scan = t_start.elapsed().as_micros();
         let mut column_blocks: Vec<u32> = vec![AIR; height];
         let mut column_fluid_updates: Vec<bool> = vec![false; height];
         let stack_count = self.program.noises.len();
@@ -967,9 +1058,9 @@ impl PlanV2 {
                 let gz_left = column_max_ys[x + z.saturating_sub(1) * 16];
                 let surface_gradient_x = gx_right - gx_left;
                 let surface_gradient_z = gz_right - gz_left;
-                let mut top_index_y = max_y;
-                if max_y >= 0 {
-                    for iy in 0..=max_y as usize {
+                let mut top_index_y = -1i32;
+                {
+                    for iy in 0..height {
                         let by = min_y + iy as i32;
                         let block = match aquifer.as_mut() {
                             Some(aq) => aq.compute_substance(bx, by, bz, density_at(x, iy, z)),
@@ -995,6 +1086,9 @@ impl PlanV2 {
                         };
                         if block == AIR {
                             continue;
+                        }
+                        if iy as i32 > top_index_y {
+                            top_index_y = iy as i32;
                         }
                         column_blocks[iy] = block;
                         if block != SOLID {
@@ -1219,6 +1313,20 @@ impl PlanV2 {
                     );
                 }
             }
+        }
+        if timing {
+            let total = t_start.elapsed().as_micros();
+            eprintln!(
+                "[FCR-TIME] chunk {} {} density={}us surflevel={}us ore={}us scan={}us surface={}us total={}us",
+                min_x,
+                min_z,
+                t_density,
+                t_surflevel.saturating_sub(t_density),
+                t_ore.saturating_sub(t_surflevel),
+                t_scan.saturating_sub(t_ore),
+                total.saturating_sub(t_scan),
+                total
+            );
         }
         Ok(())
     }

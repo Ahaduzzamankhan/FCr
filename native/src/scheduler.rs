@@ -79,6 +79,7 @@ pub struct Scheduler {
     current_batch: u32,
     max_upload_budget_bytes: usize,
     current_upload_budget_bytes: usize,
+    graphics_backend: crate::gpu::GraphicsBackend,
 }
 
 impl Scheduler {
@@ -112,6 +113,7 @@ impl Scheduler {
             current_batch: DEFAULT_MAX_BATCH,
             max_upload_budget_bytes: DEFAULT_UPLOAD_BUDGET_BYTES,
             current_upload_budget_bytes: DEFAULT_UPLOAD_BUDGET_BYTES,
+            graphics_backend: crate::gpu::GraphicsBackend::Unknown,
         }
     }
 
@@ -295,7 +297,11 @@ impl Scheduler {
         max_batch: u32,
         max_upload_budget_bytes: usize,
     ) {
-        let safe_upload = crate::gpu::upload_budget_bytes(profile, max_upload_budget_bytes);
+        let safe_upload = crate::gpu::upload_budget_bytes_for(
+            self.graphics_backend,
+            profile,
+            max_upload_budget_bytes,
+        );
         self.set_pacing_limits(max_batch, safe_upload);
     }
 
@@ -307,6 +313,18 @@ impl Scheduler {
     #[inline]
     pub fn upload_budget_bytes(&self) -> usize {
         self.current_upload_budget_bytes
+    }
+
+    pub fn set_graphics_backend(&mut self, kind: u32) {
+        self.graphics_backend = crate::gpu::GraphicsBackend::from_code(kind);
+        self.current_upload_budget_bytes = self
+            .current_upload_budget_bytes
+            .min(self.max_upload_budget_bytes);
+    }
+
+    #[inline]
+    pub fn graphics_backend(&self) -> crate::gpu::GraphicsBackend {
+        self.graphics_backend
     }
 
     fn rekey(&mut self) {

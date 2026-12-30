@@ -234,12 +234,98 @@ impl DensityProgramV2 {
         pool[root].clone()
     }
 
+    fn needed_nodes(&self, root: usize) -> Vec<bool> {
+        let mut needed = vec![false; self.nodes.len()];
+        let mut stack: Vec<usize> = vec![root];
+        let mut spline_stack: Vec<usize> = Vec::new();
+        while let Some(i) = stack.pop() {
+            if i >= self.nodes.len() || needed[i] {
+                continue;
+            }
+            needed[i] = true;
+            let node = self.nodes[i];
+            let mut push = |idx: usize, stack: &mut Vec<usize>| {
+                if idx < self.nodes.len() {
+                    stack.push(idx);
+                }
+            };
+            match node.op {
+                OP_UNARY => push(node.a[1] as usize, &mut stack),
+                OP_BINARY => {
+                    push(node.a[2] as usize, &mut stack);
+                    push(node.a[3] as usize, &mut stack);
+                }
+                OP_CLAMP => push(node.a[0] as usize, &mut stack),
+                OP_LERP => {
+                    push(node.a[0] as usize, &mut stack);
+                    push(node.a[1] as usize, &mut stack);
+                    push(node.a[2] as usize, &mut stack);
+                }
+                OP_POW => {
+                    push(node.a[0] as usize, &mut stack);
+                    let exp_node = node.a[2] as i64;
+                    if exp_node >= 0 {
+                        push(exp_node as usize, &mut stack);
+                    }
+                }
+                OP_ROUND => {
+                    push(node.a[1] as usize, &mut stack);
+                    push(node.a[2] as usize, &mut stack);
+                }
+                OP_SLICE => push(node.a[2] as usize, &mut stack),
+                OP_BLEND_DENSITY => {
+                    push(node.a[0] as usize, &mut stack);
+                    push(node.a[1] as usize, &mut stack);
+                }
+                OP_SHIFT_NOISE => {
+                    push(node.a[1] as usize, &mut stack);
+                    push(node.a[2] as usize, &mut stack);
+                    push(node.a[3] as usize, &mut stack);
+                }
+                OP_RANGE_CHOICE => {
+                    push(node.a[0] as usize, &mut stack);
+                    push(node.a[3] as usize, &mut stack);
+                    push(node.a[4] as usize, &mut stack);
+                }
+                OP_UPSCALE => push(node.a[0] as usize, &mut stack),
+                OP_FIND_TOP_SURFACE => {
+                    push(node.a[0] as usize, &mut stack);
+                    push(node.a[1] as usize, &mut stack);
+                }
+                OP_WEIRD_SCALED => push(node.a[0] as usize, &mut stack),
+                OP_SPLINE => spline_stack.push(node.a[0] as usize),
+                _ => {}
+            }
+            while let Some(sp) = spline_stack.pop() {
+                if sp >= self.splines.len() {
+                    continue;
+                }
+                if let SplineNode::Multipoint {
+                    coordinate,
+                    values,
+                    ..
+                } = &self.splines[sp]
+                {
+                    stack.push(*coordinate);
+                    for &child in values {
+                        spline_stack.push(child);
+                    }
+                }
+            }
+        }
+        needed
+    }
+
     pub fn eval_volume(&self, vol: &DensityVolume, root: usize, pool: &mut Vec<Vec<f32>>) {
         let len = vol.size();
         while pool.len() < self.nodes.len() {
             pool.push(Vec::new());
         }
+        let needed = self.needed_nodes(root);
         for i in 0..=root {
+            if !needed[i] {
+                continue;
+            }
             pool[i].clear();
             pool[i].resize(len, 0.0);
             let node = self.nodes[i];

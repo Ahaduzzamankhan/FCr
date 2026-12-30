@@ -6,10 +6,12 @@ pub mod frame;
 pub mod frustum;
 pub mod gpu;
 pub mod memory;
+pub mod opengl;
 pub mod redstone;
 pub mod scheduler;
 pub mod section;
 pub mod visibility;
+pub mod vulkan;
 pub mod worker;
 pub mod worldgen;
 
@@ -466,6 +468,7 @@ pub struct Engine {
     completed_batches: AtomicU64,
     last_active_workers: AtomicU32,
     last_error: Mutex<String>,
+    graphics_backend: AtomicU32,
     pub(crate) scheduler: Mutex<scheduler::Scheduler>,
     pub(crate) redstone: Mutex<redstone::RedstoneCoalescer>,
     pub(crate) facp: Mutex<facp::FacpScheduler>,
@@ -488,6 +491,7 @@ impl Engine {
             completed_batches: AtomicU64::new(0),
             last_active_workers: AtomicU32::new(1),
             last_error: Mutex::new(String::new()),
+            graphics_backend: AtomicU32::new(2),
             scheduler: Mutex::new(scheduler::Scheduler::new(4, 32.0)),
             redstone: Mutex::new(redstone::RedstoneCoalescer::new()),
             facp: Mutex::new(facp::FacpScheduler::new()),
@@ -560,6 +564,24 @@ pub extern "C" fn fcr_engine_set_profile(engine: *mut Engine, profile: u32) {
     if let Some(engine) = engine_from_ptr(engine) {
         engine.profile.store(profile.min(2), Ordering::Relaxed);
     }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_engine_set_graphics_backend(engine: *mut Engine, kind: u32) {
+    if let Some(engine) = engine_from_ptr(engine) {
+        let backend = gpu::GraphicsBackend::from_code(kind);
+        engine.graphics_backend.store(backend.code(), Ordering::Relaxed);
+        if let Ok(mut scheduler) = engine.scheduler.lock() {
+            scheduler.set_graphics_backend(kind);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_engine_graphics_backend(engine: *mut Engine) -> u32 {
+    engine_from_ptr(engine)
+        .map(|e| e.graphics_backend.load(Ordering::Relaxed))
+        .unwrap_or(2)
 }
 
 #[no_mangle]

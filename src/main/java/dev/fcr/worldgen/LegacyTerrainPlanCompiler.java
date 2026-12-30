@@ -144,6 +144,7 @@ public final class LegacyTerrainPlanCompiler {
         int[] outBlocks = new int[0];
         long[] outPost = new long[0];
         float[] beardier = new float[0];
+        double[] beardierCorners = new double[0];
         final MutableContext beardierCtx = new MutableContext();
         long[] biomeHashes = new long[8];
         float[] biomeTemps = new float[8];
@@ -349,6 +350,7 @@ public final class LegacyTerrainPlanCompiler {
         final IdentityHashMap<Object, Integer> nodeIds = new IdentityHashMap<>();
         final List<SplineEntry> splines = new ArrayList<>();
         boolean unsupported = false;
+        String unsupportedDetail = "";
 
         Emitter(RandomState state, NoiseGeneratorSettings settings, long seed, WorldgenAnchorContext anchorCtx) {
             this.state = state;
@@ -668,6 +670,12 @@ public final class LegacyTerrainPlanCompiler {
                     case "BlendDensity": {
                         return this.emit(invokeNoArg(fn, "input"));
                     }
+                    case "BlendAlpha": {
+                        return this.addNode(0, 1.0);
+                    }
+                    case "BlendOffset": {
+                        return this.addNode(0, 0.0);
+                    }
                     case "Marker": {
                         return this.emit(invokeNoArg(fn, "wrapped"));
                     }
@@ -686,11 +694,13 @@ public final class LegacyTerrainPlanCompiler {
                         return this.addNode(23, input, stack, kind);
                     }
                     default: {
+                        this.unsupportedDetail = name;
                         this.unsupported = true;
                         return -1;
                     }
                 }
             } catch (Throwable t) {
+                this.unsupportedDetail = fn.getClass().getSimpleName() + ":" + t.getClass().getSimpleName();
                 this.unsupported = true;
                 return -1;
             }
@@ -946,10 +956,12 @@ public final class LegacyTerrainPlanCompiler {
                         return;
                     }
                     default: {
+                        this.emitter.unsupportedDetail = "rule:" + name;
                         this.unsupported = true;
                     }
                 }
             } catch (Throwable t) {
+                this.emitter.unsupportedDetail = "rule:" + t.getClass().getSimpleName();
                 this.unsupported = true;
             }
         }
@@ -1030,10 +1042,12 @@ public final class LegacyTerrainPlanCompiler {
                         return;
                     }
                     default: {
+                        this.emitter.unsupportedDetail = "condition:" + name;
                         this.unsupported = true;
                     }
                 }
             } catch (Throwable t) {
+                this.emitter.unsupportedDetail = "condition:" + t.getClass().getSimpleName();
                 this.unsupported = true;
             }
         }
@@ -1157,6 +1171,31 @@ public final class LegacyTerrainPlanCompiler {
         return id;
     }
 
+    private static final java.util.Set<Integer> LOGGED_PLAN_FAILURES = new java.util.HashSet<>();
+    private static final java.util.Set<Integer> LOGGED_PLAN_SUCCESSES = new java.util.HashSet<>();
+
+    private static void logPlanFailure(NoiseGeneratorSettings settings, Emitter emitter, String stage) {
+        int key = System.identityHashCode(settings);
+        synchronized (LOGGED_PLAN_FAILURES) {
+            if (!LOGGED_PLAN_FAILURES.add(key)) {
+                return;
+            }
+        }
+        System.out.println("[FCR] legacy terrain plan unsupported at " + stage + ": "
+                + emitter.unsupportedDetail + " - falling back to vanilla generation for this dimension");
+    }
+
+    private static void logPlanSuccess(NoiseGeneratorSettings settings, Emitter emitter) {
+        int key = System.identityHashCode(settings);
+        synchronized (LOGGED_PLAN_SUCCESSES) {
+            if (!LOGGED_PLAN_SUCCESSES.add(key)) {
+                return;
+            }
+        }
+        System.out.println("[FCR] legacy terrain plan compiled: nodes=" + emitter.nodes.size()
+                + " stacks=" + emitter.stacks.size() + " splines=" + emitter.splines.size());
+    }
+
     private static boolean emitterNeedsNewOps(Emitter emitter) {
         for (Node n : emitter.nodes) {
             if (n.op >= 23) {
@@ -1229,6 +1268,7 @@ public final class LegacyTerrainPlanCompiler {
             aquiferRoots[5] = prelimRoot;
         }
         if (finalRoot < 0 || prelimRoot < 0 || (aquiferRoots != null && aquiferRoots[5] < 0)) {
+            logPlanFailure(settings, emitter, "density");
             return null;
         }
         for (int r : aquiferRoots == null ? new int[0] : aquiferRoots) {
@@ -1251,6 +1291,7 @@ public final class LegacyTerrainPlanCompiler {
         if (settings.oreVeinsEnabled()) {
             emitLegacyOreVein(surf, mat, emitter, router);
             if (mat.unsupported || emitter.unsupported) {
+                logPlanFailure(settings, emitter, "oreVeins");
                 return null;
             }
         }
@@ -1261,6 +1302,7 @@ public final class LegacyTerrainPlanCompiler {
             mat.unsupported = true;
         }
         if (mat.unsupported || emitter.unsupported) {
+            logPlanFailure(settings, emitter, "material");
             return null;
         }
         surf.returnNone();
@@ -1276,6 +1318,7 @@ public final class LegacyTerrainPlanCompiler {
         ext[4] = emitter.serializeStack(state.getOrCreateNoise(Noises.ICEBERG_PILLAR_ROOF));
         ext[5] = emitter.serializeStack(state.getOrCreateNoise(Noises.ICEBERG_SURFACE));
         if (surfaceNoise < 0 || surfaceSecondary < 0 || clayOffset < 0 || emitter.unsupported) {
+            logPlanFailure(settings, emitter, "surfaceStacks");
             return null;
         }
         for (int e : ext) {
@@ -1346,6 +1389,7 @@ public final class LegacyTerrainPlanCompiler {
         byte[] surfBytes = surf.buf.toArray();
         buf.bytes(surfBytes, surfBytes.length);
         if (emitter.unsupported) {
+            logPlanFailure(settings, emitter, "final");
             return null;
         }
         if (!bindings.supportsBeardierTerrain() && emitterNeedsNewOps(emitter)) {
@@ -1353,6 +1397,7 @@ public final class LegacyTerrainPlanCompiler {
         }
         outPalette.clear();
         outPalette.addAll(palette);
+        logPlanSuccess(settings, emitter);
         return buf.toArray();
     }
 
@@ -1500,15 +1545,48 @@ public final class LegacyTerrainPlanCompiler {
             int minZ = chunk.getPos().getMinBlockZ();
             int minY = chunk.getMinY();
             MutableContext ctx = scratch.beardierCtx;
+            int cellsY = height / 4;
+            int cornersY = cellsY + 1;
+            if (scratch.beardierCorners.length != 5 * cornersY * 5) {
+                scratch.beardierCorners = new double[5 * cornersY * 5];
+            }
+            double[] corners = scratch.beardierCorners;
+            for (int cx = 0; cx < 5; cx++) {
+                ctx.x = minX + cx * 4;
+                for (int cz = 0; cz < 5; cz++) {
+                    int base = (cx * 5 + cz) * cornersY;
+                    ctx.z = minZ + cz * 4;
+                    for (int cy = 0; cy < cornersY; cy++) {
+                        ctx.y = minY + cy * 4;
+                        corners[base + cy] = beardier.compute(ctx);
+                    }
+                }
+            }
             for (int ix = 0; ix < 16; ix++) {
-                int baseX = (ix * 16) * height;
-                ctx.x = minX + ix;
+                int gx = Math.min(ix / 4, 3);
+                double fx = (ix % 4) / 4.0;
                 for (int iz = 0; iz < 16; iz++) {
-                    int base = baseX + iz * height;
-                    ctx.z = minZ + iz;
+                    int gz = Math.min(iz / 4, 3);
+                    double fz = (iz % 4) / 4.0;
+                    int base = (ix * 16 + iz) * height;
                     for (int iy = 0; iy < height; iy++) {
-                        ctx.y = minY + iy;
-                        scratch.beardier[base + iy] = (float) beardier.compute(ctx);
+                        int gy = Math.min(iy / 4, cellsY - 1);
+                        double fy = (iy % 4) / 4.0;
+                        double c000 = corners[(gx * 5 + gz) * cornersY + gy];
+                        double c100 = corners[((gx + 1) * 5 + gz) * cornersY + gy];
+                        double c010 = corners[(gx * 5 + gz) * cornersY + gy + 1];
+                        double c110 = corners[((gx + 1) * 5 + gz) * cornersY + gy + 1];
+                        double c001 = corners[(gx * 5 + gz + 1) * cornersY + gy];
+                        double c101 = corners[((gx + 1) * 5 + gz + 1) * cornersY + gy];
+                        double c011 = corners[(gx * 5 + gz + 1) * cornersY + gy + 1];
+                        double c111 = corners[((gx + 1) * 5 + gz + 1) * cornersY + gy + 1];
+                        double x00 = c000 + fx * (c100 - c000);
+                        double x10 = c010 + fx * (c110 - c010);
+                        double x01 = c001 + fx * (c101 - c001);
+                        double x11 = c011 + fx * (c111 - c011);
+                        double y0 = x00 + fy * (x10 - x00);
+                        double y1 = x01 + fy * (x11 - x01);
+                        scratch.beardier[base + iy] = (float) (y0 + fz * (y1 - y0));
                     }
                 }
             }
@@ -1546,7 +1624,7 @@ public final class LegacyTerrainPlanCompiler {
                 for (int lz = 0; lz < 16; lz++) {
                     int zBase = yBase + (lz << 4);
                     for (int lx = 0; lx < 16; lx++) {
-                        Holder<Biome> holder = section.getBiomes().get(lx, ly, lz);
+                        Holder<Biome> holder = section.getBiomes().get(lx >> 2, ly >> 2, lz >> 2);
                         int id = scratch.addBiome(holder);
                         if (scratch.biomeMods[id] < 0) {
                             return false;
