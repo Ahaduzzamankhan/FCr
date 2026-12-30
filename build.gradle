@@ -69,7 +69,7 @@ tasks.withType(JavaCompile).configureEach {
 
 sourceSets {
     main {
-        if (stonecutter.current.version == '26.3') {
+        if (!['26.4', '26.4.1'].contains(stonecutter.current.version)) {
             java {
                 exclude 'dev/fcr/integration/fabric/debug/FcrDebugEntry.java'
                 exclude 'dev/fcr/integration/mixin/FcrDebugEntriesMixin.java'

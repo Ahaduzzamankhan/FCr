@@ -228,12 +228,7 @@ impl PerlinV2 {
         let d001 = self.grad_dot(self.permute(xy00 + fz + 1), rx, ry, rz - 1.0);
         let d101 = self.grad_dot(self.permute(xy10 + fz + 1), rx - 1.0, ry, rz - 1.0);
         let d011 = self.grad_dot(self.permute(xy01 + fz + 1), rx, ry - 1.0, rz - 1.0);
-        let d111 = self.grad_dot(
-            self.permute(xy11 + fz + 1),
-            rx - 1.0,
-            ry - 1.0,
-            rz - 1.0,
-        );
+        let d111 = self.grad_dot(self.permute(xy11 + fz + 1), rx - 1.0, ry - 1.0, rz - 1.0);
         lerp3(
             smoothstep(rx),
             smoothstep(ry_orig),
@@ -468,8 +463,7 @@ impl SimplexNoise {
         } else {
             t *= t;
             let i = index as usize;
-            t * t
-                * (GRAD_X[i] as f64 * x + GRAD_Y[i] as f64 * y + GRAD_Z[i] as f64 * z)
+            t * t * (GRAD_X[i] as f64 * x + GRAD_Y[i] as f64 * y + GRAD_Z[i] as f64 * z)
         }
     }
 

@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Set;
 
 public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
-    private static final Set<String> FACP_GENERATION_HOOKS = Set.of("FacpDispatcherCapMixin");
+    private static final Set<String> FACP_GENERATION_HOOKS = Set.of("FacpDispatcherCapMixin", "FacpDispatcherStatsMixin");
 
     private static final Set<String> DEBUG_ENTRY_26_4 = Set.of(
             "FcrDebugEntriesMixin", "FcrDebugEntryListMixin");
@@ -50,7 +50,8 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
                 || simple.equals("XoroshiroRandomSourceAccessor")
                 || simple.equals("Xoroshiro128PlusPlusAccessor")
                 || simple.equals("ChunkGeneratorBiomesMixin")
-                || simple.equals("NoiseBasedChunkGeneratorMixin"))
+                || simple.equals("NoiseBasedChunkGeneratorMixin")
+                || simple.equals("NoiseBasedChunkGeneratorInvoker"))
                 && !isMinecraftAtLeast26_4()) {
             return false;
         }

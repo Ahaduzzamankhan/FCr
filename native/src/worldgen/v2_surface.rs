@@ -46,9 +46,7 @@ impl BiomeNoises {
         }
         let ice_patches = ((large as f64) * (7.0_f32 as f64))
             + (self.info.get_2d(x as f64 * 0.2, z as f64 * 0.2) as f64);
-        if ice_patches < 0.3
-            && (self.info.get_2d(x as f64 * 0.09, z as f64 * 0.09) as f64) < 0.8
-        {
+        if ice_patches < 0.3 && (self.info.get_2d(x as f64 * 0.09, z as f64 * 0.09) as f64) < 0.8 {
             0.2
         } else {
             base
@@ -59,14 +57,23 @@ impl BiomeNoises {
         let adjusted = self.modify_temperature(props.modifier, props.temperature, x, z);
         let snow_level = sea_level + 17;
         if y > snow_level {
-            let v = self.temperature.get_2d((x as f32 / 8.0_f32) as f64, (z as f32 / 8.0_f32) as f64)
+            let v = self
+                .temperature
+                .get_2d((x as f32 / 8.0_f32) as f64, (z as f32 / 8.0_f32) as f64)
                 * 8.0_f32;
             return adjusted - (v + y as f32 - snow_level as f32) * 0.05_f32 / 40.0_f32;
         }
         adjusted
     }
 
-    pub fn cold_enough_to_snow(&self, props: &BiomeProps, x: i32, y: i32, z: i32, sea_level: i32) -> bool {
+    pub fn cold_enough_to_snow(
+        &self,
+        props: &BiomeProps,
+        x: i32,
+        y: i32,
+        z: i32,
+        sea_level: i32,
+    ) -> bool {
         !(self.temperature(props, x, y, z, sea_level) >= 0.15_f32)
     }
 
@@ -195,11 +202,8 @@ impl ColumnNoiseCache {
         if let Some(v) = self.clay_offset {
             return v;
         }
-        let n = env.stacks[env.clay_offset_stack].get(
-            self.block_x as f64,
-            0.0,
-            self.block_z as f64,
-        );
+        let n =
+            env.stacks[env.clay_offset_stack].get(self.block_x as f64, 0.0, self.block_z as f64);
         let v = (n * 4.0_f32 + 0.5_f32).floor() as i32;
         self.clay_offset = Some(v);
         v
@@ -246,8 +250,7 @@ impl SurfaceProgram {
                     add_depth,
                 } => {
                     let v = ec.water_height == i32::MIN
-                        || ec.block_y
-                            + if *add_depth { ec.stone_depth_above } else { 0 }
+                        || ec.block_y + if *add_depth { ec.stone_depth_above } else { 0 }
                             >= ec.water_height + offset + ec.zone.surface_depth * mult;
                     stack.push(v);
                 }
@@ -262,7 +265,11 @@ impl SurfaceProgram {
                     } else {
                         ec.stone_depth_above
                     };
-                    let surf = if *add_surface { ec.zone.surface_depth } else { 0 };
+                    let surf = if *add_surface {
+                        ec.zone.surface_depth
+                    } else {
+                        0
+                    };
                     let secondary = if *secondary_range == 0 {
                         0
                     } else {
@@ -301,7 +308,8 @@ impl SurfaceProgram {
                     } else if ec.block_y >= *false_y {
                         false
                     } else {
-                        let prob = Mth_map(ec.block_y as f64, *true_y as f64, *false_y as f64, 1.0, 0.0);
+                        let prob =
+                            Mth_map(ec.block_y as f64, *true_y as f64, *false_y as f64, 1.0, 0.0);
                         let mut rng = factory.at(ec.zone.block_x, ec.block_y, ec.zone.block_z);
                         (rng.next_f32() as f64) < prob
                     };
@@ -338,26 +346,16 @@ impl SurfaceProgram {
                     raw_chance,
                 } => {
                     let idx = ec.iy + (ec.iz + ec.ix * 16) * env.volume_height;
-                    let density_val = env
-                        .ore_buffers
-                        .get(density)
-                        .map(|b| b[idx])
-                        .unwrap_or(0.0);
+                    let density_val = env.ore_buffers.get(density).map(|b| b[idx]).unwrap_or(0.0);
                     if density_val <= 0.0 {
                         pc = *target;
                         continue;
                     }
-                    let rich_val = env
-                        .ore_buffers
-                        .get(richness)
-                        .map(|b| b[idx])
-                        .unwrap_or(0.0);
-                    let gap_val = env
-                        .ore_buffers
-                        .get(gap)
-                        .map(|b| b[idx])
-                        .unwrap_or(0.0);
-                    let mut rng = env.ore_factory.at(ec.zone.block_x, ec.block_y, ec.zone.block_z);
+                    let rich_val = env.ore_buffers.get(richness).map(|b| b[idx]).unwrap_or(0.0);
+                    let gap_val = env.ore_buffers.get(gap).map(|b| b[idx]).unwrap_or(0.0);
+                    let mut rng = env
+                        .ore_factory
+                        .at(ec.zone.block_x, ec.block_y, ec.zone.block_z);
                     if rng.next_f32() > density_val {
                         pc = *target;
                         continue;

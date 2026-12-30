@@ -608,3 +608,219 @@ mod tests {
         assert_eq!(out, [11, 11, 11, 11]);
     }
 }
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+static V2_PLANS: Mutex<Option<HashMap<u64, Arc<super::v2_plan::PlanV2>>>> = Mutex::new(None);
+static V2_NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
+
+#[no_mangle]
+pub unsafe extern "C" fn fcr_worldgen_create_terrain_plan(data: *const u8, len: u32) -> u64 {
+    if data.is_null() || len == 0 {
+        return 0;
+    }
+    let bytes = std::slice::from_raw_parts(data, len as usize);
+    let plan = match catch_unwind(AssertUnwindSafe(|| super::v2_plan::decode_plan(bytes))) {
+        Ok(Ok(p)) => p,
+        _ => return 0,
+    };
+    let handle = V2_NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+    let mut guard = match V2_PLANS.lock() {
+        Ok(g) => g,
+        Err(_) => return 0,
+    };
+    let map = guard.get_or_insert_with(HashMap::new);
+    map.insert(handle, Arc::new(plan));
+    handle
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_worldgen_destroy_terrain_plan(handle: u64) -> i32 {
+    if handle == 0 {
+        return WG_OK;
+    }
+    if let Ok(mut guard) = V2_PLANS.lock() {
+        if let Some(map) = guard.as_mut() {
+            map.remove(&handle);
+        }
+    }
+    WG_OK
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn fcr_worldgen_build_chunk_v2(
+    handle: u64,
+    chunk_min_x: i32,
+    chunk_min_z: i32,
+    sections_count: i32,
+    carve_words: *const u64,
+    carve_words_per_col: i32,
+    biome_ids: *const u16,
+    biome_hashes: *const u64,
+    biome_temps: *const f32,
+    biome_mods: *const u8,
+    palette_len: i32,
+    out_blocks: *mut u32,
+    out_post: *mut u64,
+    out_post_words: i32,
+) -> i32 {
+    if sections_count <= 0 || palette_len <= 0 || out_post_words <= 0 {
+        return WG_ERR_BAD_ARG;
+    }
+    if biome_ids.is_null()
+        || biome_hashes.is_null()
+        || biome_temps.is_null()
+        || biome_mods.is_null()
+        || out_blocks.is_null()
+        || out_post.is_null()
+    {
+        return WG_ERR_NULL;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let block_count = sections_count as usize * 4096;
+        let mut props = Vec::with_capacity(palette_len as usize);
+        let hashes = std::slice::from_raw_parts(biome_hashes, palette_len as usize);
+        let temps = std::slice::from_raw_parts(biome_temps, palette_len as usize);
+        let mods = std::slice::from_raw_parts(biome_mods, palette_len as usize);
+        for i in 0..palette_len as usize {
+            props.push(super::v2_surface::BiomeProps {
+                hash: hashes[i],
+                temperature: temps[i],
+                modifier: mods[i],
+            });
+        }
+        let ids = std::slice::from_raw_parts(biome_ids, block_count);
+        let blocks = std::slice::from_raw_parts_mut(out_blocks, block_count);
+        let post = std::slice::from_raw_parts_mut(out_post, out_post_words as usize);
+        let carve = if carve_words.is_null() || carve_words_per_col <= 0 {
+            None
+        } else {
+            let words = carve_words_per_col as usize * 256;
+            Some(std::slice::from_raw_parts(carve_words, words))
+        };
+        let plan = {
+            let guard = match V2_PLANS.lock() {
+                Ok(g) => g,
+                Err(_) => return WG_ERR_PANIC,
+            };
+            let map = match guard.as_ref() {
+                Some(m) => m,
+                None => return WG_ERR_BAD_ARG,
+            };
+            match map.get(&handle) {
+                Some(p) => Arc::clone(p),
+                None => return WG_ERR_BAD_ARG,
+            }
+        };
+        match plan.build_chunk(
+            chunk_min_x,
+            chunk_min_z,
+            carve,
+            carve_words_per_col.max(0) as usize,
+            ids,
+            &props,
+            blocks,
+            post,
+        ) {
+            Ok(()) => WG_OK,
+            Err(_) => WG_ERR_BAD_ARG,
+        }
+    }));
+    match res {
+        Ok(rc) => rc,
+        Err(_) => WG_ERR_PANIC,
+    }
+}
+
+static V2_BIOME_PLANS: Mutex<Option<HashMap<u64, Arc<super::v2_biome::BiomePlanV2>>>> =
+    Mutex::new(None);
+static V2_BIOME_NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
+
+#[no_mangle]
+pub unsafe extern "C" fn fcr_worldgen_create_biome_plan(data: *const u8, len: u32) -> u64 {
+    if data.is_null() || len == 0 {
+        return 0;
+    }
+    let bytes = std::slice::from_raw_parts(data, len as usize);
+    let plan = match catch_unwind(AssertUnwindSafe(|| {
+        super::v2_biome::decode_biome_plan(bytes)
+    })) {
+        Ok(Ok(p)) => p,
+        _ => return 0,
+    };
+    let handle = V2_BIOME_NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+    let mut guard = match V2_BIOME_PLANS.lock() {
+        Ok(g) => g,
+        Err(_) => return 0,
+    };
+    let map = guard.get_or_insert_with(HashMap::new);
+    map.insert(handle, Arc::new(plan));
+    handle
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_worldgen_destroy_biome_plan(handle: u64) -> i32 {
+    if handle == 0 {
+        return WG_OK;
+    }
+    if let Ok(mut guard) = V2_BIOME_PLANS.lock() {
+        if let Some(map) = guard.as_mut() {
+            map.remove(&handle);
+        }
+    }
+    WG_OK
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn fcr_worldgen_resolve_noise_biomes_v2(
+    handle: u64,
+    min_quart_x: i32,
+    min_quart_y: i32,
+    min_quart_z: i32,
+    size_x: i32,
+    size_y: i32,
+    size_z: i32,
+    out_ids: *mut i32,
+) -> i32 {
+    if size_x <= 0 || size_y <= 0 || size_z <= 0 || out_ids.is_null() {
+        return WG_ERR_BAD_ARG;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let total = size_x as usize * size_y as usize * size_z as usize;
+        let out = std::slice::from_raw_parts_mut(out_ids, total);
+        let plan = {
+            let guard = match V2_BIOME_PLANS.lock() {
+                Ok(g) => g,
+                Err(_) => return WG_ERR_PANIC,
+            };
+            let map = match guard.as_ref() {
+                Some(m) => m,
+                None => return WG_ERR_BAD_ARG,
+            };
+            match map.get(&handle) {
+                Some(p) => Arc::clone(p),
+                None => return WG_ERR_BAD_ARG,
+            }
+        };
+        match plan.resolve(
+            min_quart_x,
+            min_quart_y,
+            min_quart_z,
+            size_x as usize,
+            size_y as usize,
+            size_z as usize,
+            out,
+        ) {
+            Ok(()) => WG_OK,
+            Err(_) => WG_ERR_BAD_ARG,
+        }
+    }));
+    match res {
+        Ok(rc) => rc,
+        Err(_) => WG_ERR_PANIC,
+    }
+}

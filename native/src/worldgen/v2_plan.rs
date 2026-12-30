@@ -1,9 +1,7 @@
 use std::collections::HashMap;
 
 use super::density::DensityVolume;
-use super::v2_density::{
-    decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_DOMAIN_WARP,
-};
+use super::v2_density::{decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_DOMAIN_WARP};
 use super::v2_noise::{NoiseStackV2, PosFactory, Rng};
 use super::v2_surface::{
     clamped_map, decode_surface, BiomeNoises, BiomeProps, ColumnNoiseCache, EvalCtx, Mth_map,
@@ -64,7 +62,6 @@ pub struct PlanV2 {
     pub palette: Vec<PaletteFlags>,
     pub program: DensityProgramV2,
     pub surface: SurfaceProgram,
-    pub pool: Vec<Vec<f32>>,
 }
 
 fn read_factory(r: &mut super::v2_surface::Reader) -> Result<PosFactory, String> {
@@ -259,7 +256,6 @@ pub fn decode_plan(bytes: &[u8]) -> Result<PlanV2, String> {
         palette,
         program,
         surface,
-        pool: Vec::new(),
     })
 }
 
@@ -406,9 +402,7 @@ impl<'a> AquiferV2<'a> {
         if let Some(v) = self.surface_cache.get(&(qx, qz)) {
             return *v;
         }
-        let val = self
-            .program
-            .eval_point(self.roots.surface_level, qx, 0, qz);
+        let val = self.program.eval_point(self.roots.surface_level, qx, 0, qz);
         let v = val.floor() as i32;
         self.surface_cache.insert((qx, qz), v);
         v
@@ -502,9 +496,7 @@ impl<'a> AquiferV2<'a> {
                 lowest = surface;
             }
         }
-        let fluid_surface = self.compute_surface_level(
-            x, y, z, global_fluid, lowest, center_under,
-        );
+        let fluid_surface = self.compute_surface_level(x, y, z, global_fluid, lowest, center_under);
         let fluid_type = self.compute_fluid_type(x, y, z, global_fluid, fluid_surface);
         FluidStatus {
             fluid_level: fluid_surface,
@@ -532,8 +524,8 @@ impl<'a> AquiferV2<'a> {
             } else {
                 0.0
             };
-            let flooded = (self.program.eval_point(self.roots.floodedness, x, y, z) as f64)
-                .clamp(-1.0, 1.0);
+            let flooded =
+                (self.program.eval_point(self.roots.floodedness, x, y, z) as f64).clamp(-1.0, 1.0);
             let fully_th = Mth_map(factor, 1.0, 0.0, -0.3, 0.8);
             let partially_th = Mth_map(factor, 1.0, 0.0, -0.8, 0.4);
             partially = flooded - partially_th;
@@ -553,8 +545,9 @@ impl<'a> AquiferV2<'a> {
         let cy = y.div_euclid(40);
         let cz = z.div_euclid(16);
         let middle = cy * 40 + 20;
-        let spread = (self.program.eval_point(self.roots.spread, cx, cy, cz) as f64) * 10.0_f32 as f64;
-        let quantized = ((spread / 3.0 + 0.5).floor() as i32) * 3;
+        let spread =
+            (self.program.eval_point(self.roots.spread, cx, cy, cz) as f64) * 10.0_f32 as f64;
+        let quantized = ((spread / 3.0).floor() as i32) * 3;
         let target = middle + quantized;
         lowest.min(target)
     }
@@ -568,7 +561,10 @@ impl<'a> AquiferV2<'a> {
         fluid_surface: i32,
     ) -> u32 {
         let mut fluid_type = global_fluid.fluid_type;
-        if fluid_surface <= -10 && fluid_surface != WAY_BELOW_MIN_Y && global_fluid.fluid_type != self.lava_id {
+        if fluid_surface <= -10
+            && fluid_surface != WAY_BELOW_MIN_Y
+            && global_fluid.fluid_type != self.lava_id
+        {
             let cx = x.div_euclid(64);
             let cy = y.div_euclid(40);
             let cz = z.div_euclid(64);
@@ -596,7 +592,11 @@ impl<'a> AquiferV2<'a> {
         }
         if global.at(y) == self.lava_id && self.lava_id != 0 && global.fluid_type == self.lava_id {
             self.should_schedule = false;
-            return if self.fluids_enabled { self.lava_id } else { AIR };
+            return if self.fluids_enabled {
+                self.lava_id
+            } else {
+                AIR
+            };
         }
         let x_anchor = (x - 5) >> 4;
         let y_anchor = (y + 1).div_euclid(12);
@@ -662,7 +662,11 @@ impl<'a> AquiferV2<'a> {
         let status1 = self.get_status(c1);
         let sim12 = Self::similar(d1, d2);
         let fluid_state = status1.at(y);
-        let actual = if self.fluids_enabled { fluid_state } else { AIR };
+        let actual = if self.fluids_enabled {
+            fluid_state
+        } else {
+            AIR
+        };
         if sim12 <= 0.0 {
             let status2 = self.get_status(c2);
             self.should_schedule =
@@ -680,8 +684,8 @@ impl<'a> AquiferV2<'a> {
         }
         let mut barrier_cached: Option<f64> = None;
         let status2 = self.get_status(c2);
-        let barrier12 = sim12
-            * self.calculate_pressure(x, y, z, &mut barrier_cached, status1, status2);
+        let barrier12 =
+            sim12 * self.calculate_pressure(x, y, z, &mut barrier_cached, status1, status2);
         if density + barrier12 > 0.0 {
             self.should_schedule = false;
             return SOLID;
@@ -793,7 +797,13 @@ fn chunk_index(ix: usize, iy: usize, iz: usize) -> usize {
     (iy >> 4) * 4096 + ((iy & 15) << 8) + (iz << 4) + ix
 }
 
-fn carve_is_carved(carve: Option<&[u64]>, words_per_col: usize, ix: usize, iy: usize, iz: usize) -> bool {
+fn carve_is_carved(
+    carve: Option<&[u64]>,
+    words_per_col: usize,
+    ix: usize,
+    iy: usize,
+    iz: usize,
+) -> bool {
     match carve {
         None => false,
         Some(words) => {
@@ -806,7 +816,7 @@ fn carve_is_carved(carve: Option<&[u64]>, words_per_col: usize, ix: usize, iy: u
 
 impl PlanV2 {
     pub fn build_chunk(
-        &mut self,
+        &self,
         min_x: i32,
         min_z: i32,
         carve: Option<&[u64]>,
@@ -833,16 +843,22 @@ impl PlanV2 {
         let vol = DensityVolume::with_step(16, height, 16, min_x, min_y, min_z, 1, 1, 1);
         let last_node = self.program.nodes.len().saturating_sub(1);
         let len = vol.size();
-        while self.pool.len() < self.program.nodes.len() {
-            self.pool.push(Vec::new());
+        thread_local! {
+            static EVAL_POOL: std::cell::RefCell<Vec<Vec<f32>>> =
+                const { std::cell::RefCell::new(Vec::new()) };
         }
-        for p in self.pool.iter_mut() {
-            p.clear();
-            p.resize(len, 0.0);
-        }
-        self.program.eval_volume(&vol, last_node, &mut self.pool);
-
-        let final_density = self.pool[carry.final_root].clone();
+        let final_density = EVAL_POOL.with(|cell| {
+            let mut pool = cell.borrow_mut();
+            while pool.len() < self.program.nodes.len() {
+                pool.push(Vec::new());
+            }
+            for p in pool.iter_mut() {
+                p.clear();
+                p.resize(len, 0.0);
+            }
+            self.program.eval_volume(&vol, last_node, &mut pool);
+            pool[carry.final_root].clone()
+        });
         let surface_level_root = carry.chunk_surface_root;
         let surface_level_volume = self.program.eval_sub(
             &DensityVolume::with_step(16, 1, 16, min_x, 0, min_z, 1, 1, 1),
@@ -975,7 +991,8 @@ impl PlanV2 {
                         }
                         column_blocks[iy] = block;
                         if block != SOLID {
-                            let schedule = aquifer.as_ref().map(|a| a.should_schedule).unwrap_or(false);
+                            let schedule =
+                                aquifer.as_ref().map(|a| a.should_schedule).unwrap_or(false);
                             if schedule {
                                 column_fluid_updates[iy] = true;
                             }
@@ -990,14 +1007,15 @@ impl PlanV2 {
                 let biome_y = initial_height.clamp(min_y, min_y + carry.height - 1);
                 let initial_biome_id =
                     biome_ids[chunk_index(x, (biome_y - min_y) as usize, z)] as usize;
-                let initial_biome = biome_props
-                    .get(initial_biome_id)
-                    .copied()
-                    .unwrap_or(BiomeProps {
-                        hash: 0,
-                        temperature: 0.8,
-                        modifier: 0,
-                    });
+                let initial_biome =
+                    biome_props
+                        .get(initial_biome_id)
+                        .copied()
+                        .unwrap_or(BiomeProps {
+                            hash: 0,
+                            temperature: 0.8,
+                            modifier: 0,
+                        });
                 let surface_z = Zone {
                     block_x: bx,
                     block_z: bz,
@@ -1025,9 +1043,8 @@ impl PlanV2 {
                 let mut rng_surface = carry.surface_factory.at(bx, 0, bz);
                 let surf_noise_val =
                     self.program.noises[carry.surface_noise].get(bx as f64, 0.0, bz as f64) as f64;
-                let surface_depth = (surf_noise_val * 2.75
-                    + 3.0
-                    + rng_surface.next_f64() * 0.25) as i32;
+                let surface_depth =
+                    (surf_noise_val * 2.75 + 3.0 + rng_surface.next_f64() * 0.25) as i32;
                 let surface_secondary = self.program.noises[carry.surface_secondary]
                     .get(bx as f64, 0.0, bz as f64) as f64;
                 let prelim_level = surface_level_volume[x * 16 + z];
@@ -1044,11 +1061,7 @@ impl PlanV2 {
                 let _ = surface_z;
                 let mut cache = ColumnNoiseCache::new(stack_count, bx, bz);
                 let mut ore_cache: HashMap<u32, f32> = HashMap::new();
-                let col_carve = if carve_disabled {
-                    None
-                } else {
-                    carve
-                };
+                let col_carve = if carve_disabled { None } else { carve };
                 let mut solid_above = 0i32;
                 let mut fluid_height = i32::MIN;
                 let mut next_ceiling_y = i32::MAX;
@@ -1115,7 +1128,9 @@ impl PlanV2 {
                         ore_factory: carry.ore_factory,
                         biome_noises: &biome_noises,
                     };
-                    let mut block = self.surface.evaluate(&mut ec, &env, &mut cache, &mut ore_cache);
+                    let mut block =
+                        self.surface
+                            .evaluate(&mut ec, &env, &mut cache, &mut ore_cache);
                     if carved
                         && (block.is_none()
                             || !self
@@ -1154,9 +1169,12 @@ impl PlanV2 {
                                 ec.stone_depth_above = 1;
                                 ec.stone_depth_below = solid_below;
                                 ec.water_height = fluid_height;
-                                block = self
-                                    .surface
-                                    .evaluate(&mut ec, &env, &mut cache, &mut ore_cache);
+                                block = self.surface.evaluate(
+                                    &mut ec,
+                                    &env,
+                                    &mut cache,
+                                    &mut ore_cache,
+                                );
                             }
                         }
                         carved_top_block = false;
@@ -1236,8 +1254,8 @@ fn extend_eroded_badlands(
     }
     let roof = noises[ext[1]].get(bx * 0.75, 0.0, bz * 0.75);
     let pillar_floor = (roof as f64 * 1.5).abs();
-    let extension_top = 64.0
-        + (pillar_buffer * pillar_buffer * 2.5).min((pillar_floor * 50.0).ceil() + 24.0);
+    let extension_top =
+        64.0 + (pillar_buffer * pillar_buffer * 2.5).min((pillar_floor * 50.0).ceil() + 24.0);
     let max_block_y = min_y + height as i32 - 1;
     let start_block_y = (extension_top.floor() as i32).min(max_block_y);
     let top_block_y = min_y + *top_index_y;
@@ -1326,9 +1344,7 @@ fn extend_frozen_ocean(
         let proceed = if a {
             true
         } else if block == carry.water_id && carry.water_id != 0 {
-            y <= extension_bottom as i32
-                || y >= sea_level
-                || !(rng.next_f64() > 0.15)
+            y <= extension_bottom as i32 || y >= sea_level || !(rng.next_f64() > 0.15)
         } else {
             false
         };

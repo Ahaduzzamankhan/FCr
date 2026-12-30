@@ -558,8 +558,38 @@ public final class RegistryPlanCompiler {
             ChunkAccess chunk,
             RandomState randomState,
             boolean blenderEmpty) {
-        if (randomState == null) {
+        return tryBuildTerrain(settingsHolder, chunk, randomState, blenderEmpty, null);
+    }
+
+    public static CompletableFuture<ChunkAccess> tryBuildTerrain(
+            Holder<NoiseGeneratorSettings> settingsHolder,
+            ChunkAccess chunk,
+            RandomState randomState,
+            boolean blenderEmpty,
+            net.minecraft.world.level.chunk.CarvingMask carvingMask) {
+        if (randomState == null || settingsHolder == null || chunk == null) {
             return null;
+        }
+        WorldgenBindings bindings = NativeEngine.worldgen();
+        if (bindings != null && bindings.supportsFullTerrain()) {
+            if (!blenderEmpty) {
+                return null;
+            }
+            NoiseGeneratorSettings fullSettings = settingsHolder.value();
+            NoiseSettings fullNoiseSettings = fullSettings.noiseSettings()
+                    .clampToHeightAccessor(chunk.getHeightAccessorForGeneration());
+            if (fullNoiseSettings.height() <= 0) {
+                return null;
+            }
+            FullTerrainPlanCompiler.NativePlan fullPlan = FullTerrainPlanCompiler.getOrCompile(
+                    bindings, fullSettings, randomState, fullNoiseSettings.minY(), fullNoiseSettings.height());
+            if (fullPlan == null) {
+                return null;
+            }
+            if (!FullTerrainPlanCompiler.buildChunk(fullPlan, bindings, chunk, carvingMask)) {
+                return null;
+            }
+            return CompletableFuture.completedFuture(chunk);
         }
         PositionalRandomFactory randomFactory = ((RandomStateAccessor) (Object) randomState).fcr$random();
         return tryBuildTerrain(settingsHolder, chunk, randomState.seed(), blenderEmpty, randomFactory);

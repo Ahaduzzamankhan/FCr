@@ -12,6 +12,7 @@
     "FcrDebugEntriesMixin",
     "FcrDebugEntryListMixin",
     "FacpDispatcherCapMixin",
+    "FacpDispatcherStatsMixin",
     "SodiumChunkBuilderMixin",
     "SodiumChunkJobProfileMixin",
     "SodiumRedstoneCoalescerMixin",
@@ -26,7 +27,8 @@
     "Xoroshiro128PlusPlusAccessor",
     "LevelRendererFrameMixin",
     "ChunkGeneratorBiomesMixin",
-    "NoiseBasedChunkGeneratorMixin"
+    "NoiseBasedChunkGeneratorMixin",
+    "NoiseBasedChunkGeneratorInvoker"
   ],
   "injectors": {
     "defaultRequire": 1

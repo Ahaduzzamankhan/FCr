@@ -3,6 +3,7 @@ package dev.fcr.integration.mixin;
 //? if >=26.4 {
 import dev.fcr.worldgen.GenerationPlan;
 import dev.fcr.worldgen.NativeBiomeResolver;
+import dev.fcr.worldgen.NativeBiomeSourceCompiler;
 import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -26,9 +27,19 @@ public abstract class ChunkGeneratorBiomesMixin {
             ProtoChunk protoChunk,
             PalettedContainerFactory containerFactory,
             CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
-        if (GenerationPlan.tryNoiseBiomes(blender.isEmpty())) {
-            cir.setReturnValue(CompletableFuture.completedFuture(protoChunk));
+        if (!blender.isEmpty()) {
+            return;
         }
+        if (protoChunk.isUpgrading() && protoChunk.getNoiseBiomeChunk() != null) {
+            return;
+        }
+        NoiseBiomeResolver resolver = NativeBiomeSourceCompiler.tryCreateResolver(
+                (ChunkGenerator) (Object) this, randomState, protoChunk);
+        if (resolver == null) {
+            return;
+        }
+        protoChunk.fillNoiseBiomesFromNoise(containerFactory, resolver);
+        cir.setReturnValue(CompletableFuture.completedFuture(protoChunk));
     }
 
     @Inject(method = "createBiomes", at = @At("HEAD"), cancellable = true)

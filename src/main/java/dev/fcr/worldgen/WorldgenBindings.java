@@ -20,6 +20,12 @@ public final class WorldgenBindings implements AutoCloseable {
     private final MethodHandle upscaleBiomes;
     private final MethodHandle carveEllipsoidBatch;
     private final MethodHandle buildTerrainPlan;
+    private final MethodHandle createTerrainPlan;
+    private final MethodHandle destroyTerrainPlan;
+    private final MethodHandle buildChunkV2;
+    private final MethodHandle createBiomePlan;
+    private final MethodHandle destroyBiomePlan;
+    private final MethodHandle resolveNoiseBiomesV2;
 
     private WorldgenBindings(
             Arena arena,
@@ -28,7 +34,13 @@ public final class WorldgenBindings implements AutoCloseable {
             MethodHandle noiseBiomes,
             MethodHandle upscaleBiomes,
             MethodHandle carveEllipsoidBatch,
-            MethodHandle buildTerrainPlan) {
+            MethodHandle buildTerrainPlan,
+            MethodHandle createTerrainPlan,
+            MethodHandle destroyTerrainPlan,
+            MethodHandle buildChunkV2,
+            MethodHandle createBiomePlan,
+            MethodHandle destroyBiomePlan,
+            MethodHandle resolveNoiseBiomesV2) {
         this.arena = arena;
         this.abi = abi;
         this.abiVersion = abiVersion;
@@ -36,6 +48,12 @@ public final class WorldgenBindings implements AutoCloseable {
         this.upscaleBiomes = upscaleBiomes;
         this.carveEllipsoidBatch = carveEllipsoidBatch;
         this.buildTerrainPlan = buildTerrainPlan;
+        this.createTerrainPlan = createTerrainPlan;
+        this.destroyTerrainPlan = destroyTerrainPlan;
+        this.buildChunkV2 = buildChunkV2;
+        this.createBiomePlan = createBiomePlan;
+        this.destroyBiomePlan = destroyBiomePlan;
+        this.resolveNoiseBiomesV2 = resolveNoiseBiomesV2;
     }
 
     public static Optional<WorldgenBindings> tryLoad(SymbolLookup lookup) {
@@ -134,8 +152,66 @@ public final class WorldgenBindings implements AutoCloseable {
                                     ValueLayout.ADDRESS)))
                     .orElse(null);
 
+            MethodHandle createTerrainPlan = lookup.find("fcr_worldgen_create_terrain_plan")
+                    .map(sym -> linker.downcallHandle(
+                            sym,
+                            FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_INT)))
+                    .orElse(null);
+            MethodHandle destroyTerrainPlan = lookup.find("fcr_worldgen_destroy_terrain_plan")
+                    .map(sym -> linker.downcallHandle(
+                            sym,
+                            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG)))
+                    .orElse(null);
+            MethodHandle buildChunkV2 = lookup.find("fcr_worldgen_build_chunk_v2")
+                    .map(sym -> linker.downcallHandle(
+                            sym,
+                            FunctionDescriptor.of(
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_LONG,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.ADDRESS,
+                                    ValueLayout.JAVA_INT)))
+                    .orElse(null);
+
+            MethodHandle createBiomePlan = lookup.find("fcr_worldgen_create_biome_plan")
+                    .map(sym -> linker.downcallHandle(
+                            sym,
+                            FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_INT)))
+                    .orElse(null);
+            MethodHandle destroyBiomePlan = lookup.find("fcr_worldgen_destroy_biome_plan")
+                    .map(sym -> linker.downcallHandle(
+                            sym,
+                            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG)))
+                    .orElse(null);
+            MethodHandle resolveNoiseBiomesV2 = lookup.find("fcr_worldgen_resolve_noise_biomes_v2")
+                    .map(sym -> linker.downcallHandle(
+                            sym,
+                            FunctionDescriptor.of(
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_LONG,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.JAVA_INT,
+                                    ValueLayout.ADDRESS)))
+                    .orElse(null);
+
             return Optional.of(new WorldgenBindings(
-                    arena, abi, abiVersion, noiseBiomes, upscaleBiomes, carveEllipsoidBatch, buildTerrainPlan));
+                    arena, abi, abiVersion, noiseBiomes, upscaleBiomes, carveEllipsoidBatch, buildTerrainPlan,
+                    createTerrainPlan, destroyTerrainPlan, buildChunkV2,
+                    createBiomePlan, destroyBiomePlan, resolveNoiseBiomesV2));
         } catch (Throwable ignored) {
             try {
                 arena.close();
@@ -151,6 +227,143 @@ public final class WorldgenBindings implements AutoCloseable {
 
     public boolean supportsTerrainPlan() {
         return this.buildTerrainPlan != null;
+    }
+
+    public boolean supportsFullTerrain() {
+        return this.createTerrainPlan != null && this.destroyTerrainPlan != null && this.buildChunkV2 != null;
+    }
+
+    public boolean supportsBiomePlan() {
+        return this.createBiomePlan != null && this.destroyBiomePlan != null && this.resolveNoiseBiomesV2 != null;
+    }
+
+    public long createBiomePlan(byte[] planBytes) {
+        if (this.createBiomePlan == null || planBytes == null || planBytes.length == 0) {
+            return 0L;
+        }
+        try (Arena callArena = Arena.ofConfined()) {
+            MemorySegment pData = callArena.allocateFrom(ValueLayout.JAVA_BYTE, planBytes);
+            return (long) this.createBiomePlan.invokeExact(pData, planBytes.length);
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    public int destroyBiomePlan(long handle) {
+        if (this.destroyBiomePlan == null || handle == 0L) {
+            return WG_OK;
+        }
+        try {
+            return (int) this.destroyBiomePlan.invokeExact(handle);
+        } catch (Throwable ignored) {
+            return -3;
+        }
+    }
+
+    public int resolveNoiseBiomesV2(
+            long handle,
+            int minQuartX,
+            int minQuartY,
+            int minQuartZ,
+            int sizeX,
+            int sizeY,
+            int sizeZ,
+            int[] outIds) {
+        if (this.resolveNoiseBiomesV2 == null || handle == 0L || outIds == null) {
+            return -2;
+        }
+        try (Arena callArena = Arena.ofConfined()) {
+            MemorySegment pOut = callArena.allocate(ValueLayout.JAVA_INT, outIds.length);
+            int rc = (int) this.resolveNoiseBiomesV2.invokeExact(
+                    handle,
+                    minQuartX,
+                    minQuartY,
+                    minQuartZ,
+                    sizeX,
+                    sizeY,
+                    sizeZ,
+                    pOut);
+            if (rc == WG_OK) {
+                MemorySegment.copy(pOut, ValueLayout.JAVA_INT, 0, outIds, 0, outIds.length);
+            }
+            return rc;
+        } catch (Throwable ignored) {
+            return -3;
+        }
+    }
+
+    public long createTerrainPlan(byte[] planBytes) {
+        if (this.createTerrainPlan == null || planBytes == null || planBytes.length == 0) {
+            return 0L;
+        }
+        try (Arena callArena = Arena.ofConfined()) {
+            MemorySegment pData = callArena.allocateFrom(ValueLayout.JAVA_BYTE, planBytes);
+            return (long) this.createTerrainPlan.invokeExact(pData, planBytes.length);
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    public int destroyTerrainPlan(long handle) {
+        if (this.destroyTerrainPlan == null || handle == 0L) {
+            return WG_OK;
+        }
+        try {
+            return (int) this.destroyTerrainPlan.invokeExact(handle);
+        } catch (Throwable ignored) {
+            return -3;
+        }
+    }
+
+    public int buildChunkV2(
+            long handle,
+            int chunkMinX,
+            int chunkMinZ,
+            int sectionsCount,
+            long[] carveWords,
+            int carveWordsPerCol,
+            short[] biomeIds,
+            long[] biomeHashes,
+            float[] biomeTemps,
+            byte[] biomeMods,
+            int[] outBlocks,
+            long[] outPost) {
+        if (this.buildChunkV2 == null || handle == 0L) {
+            return -2;
+        }
+        try (Arena callArena = Arena.ofConfined()) {
+            MemorySegment pCarve = carveWords != null && carveWords.length > 0
+                    ? callArena.allocateFrom(ValueLayout.JAVA_LONG, carveWords)
+                    : MemorySegment.NULL;
+            MemorySegment pIds = callArena.allocateFrom(ValueLayout.JAVA_SHORT, biomeIds);
+            MemorySegment pHashes = callArena.allocateFrom(ValueLayout.JAVA_LONG, biomeHashes);
+            MemorySegment pTemps = callArena.allocateFrom(ValueLayout.JAVA_FLOAT, biomeTemps);
+            MemorySegment pMods = callArena.allocateFrom(ValueLayout.JAVA_BYTE, biomeMods);
+            MemorySegment pOutBlocks = callArena.allocate(ValueLayout.JAVA_INT, outBlocks.length);
+            MemorySegment pOutPost = callArena.allocate(ValueLayout.JAVA_LONG, outPost.length);
+            int rc = (int) this.buildChunkV2.invokeExact(
+                    handle,
+                    chunkMinX,
+                    chunkMinZ,
+                    sectionsCount,
+                    pCarve,
+                    carveWordsPerCol,
+                    pIds,
+                    pHashes,
+                    pTemps,
+                    pMods,
+                    biomeHashes.length,
+                    pOutBlocks,
+                    pOutPost,
+                    outPost.length);
+            if (rc == WG_OK) {
+                MemorySegment.copy(pOutBlocks, ValueLayout.JAVA_INT, 0, outBlocks, 0, outBlocks.length);
+                MemorySegment.copy(pOutPost, ValueLayout.JAVA_LONG, 0, outPost, 0, outPost.length);
+            }
+            return rc;
+        } catch (Throwable ignored) {
+            return -3;
+        }
     }
 
     public int resolveNoiseBiomes(

@@ -2,15 +2,20 @@ package dev.fcr.integration.mixin;
 
 //? if >=26.4 {
 import dev.fcr.worldgen.RegistryPlanCompiler;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
+import net.minecraft.world.level.chunk.CarvingMask;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.blending.Blender;
+import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -39,8 +44,27 @@ public abstract class NoiseBasedChunkGeneratorMixin {
             WorldGenRegion carverBiomeRegion,
             Set<Holder<Biome>> possibleBiomes,
             CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
+        CarvingMask carvingMask = null;
+        try {
+            if (!SharedConstants.DEBUG_DISABLE_CARVERS) {
+                var sampler = randomState.createClimateSampler(SamplerContext.builder().enableCaches().build());
+                NoiseBiomeResolver resolver = ((ChunkGenerator) (Object) this)
+                        .getBiomeSource()
+                        .createResolver(sampler);
+                carvingMask = ((NoiseBasedChunkGeneratorInvoker) (Object) this).fcr$generateCarvingMask(
+                        chunk,
+                        blender,
+                        randomState,
+                        carverBiomeRegion,
+                        resolver,
+                        chunk.getHeightAccessorForGeneration(),
+                        randomState.verticalAnchors());
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
         CompletableFuture<ChunkAccess> nativeFuture = RegistryPlanCompiler.tryBuildTerrain(
-                this.settings, chunk, randomState, blender.isEmpty());
+                this.settings, chunk, randomState, blender.isEmpty(), carvingMask);
         if (nativeFuture != null) {
             cir.setReturnValue(nativeFuture);
         }

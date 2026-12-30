@@ -111,6 +111,10 @@ public final class GenerationPlan {
         return canAccelerate(blenderEmpty) && false;
     }
 
+    public static boolean tryFullTerrain(boolean blenderEmpty) {
+        return canAccelerate(blenderEmpty);
+    }
+
     public static boolean tryBiomes() {
         GenerationPlan plan = ACTIVE_PLAN.get();
         return plan != null && plan.isSupported() && false;
@@ -126,36 +130,34 @@ public final class GenerationPlan {
             net.minecraft.world.level.block.state.BlockState[] palette,
             int[] outBlocks,
             int sectionsCount) {
+        return applyTerrainOutput(chunk, palette, outBlocks, null, sectionsCount);
+    }
+
+    public static boolean applyTerrainOutput(
+            net.minecraft.world.level.chunk.ChunkAccess chunk,
+            net.minecraft.world.level.block.state.BlockState[] palette,
+            int[] outBlocks,
+            long[] outPost,
+            int sectionsCount) {
         if (chunk == null || palette == null || outBlocks == null || sectionsCount <= 0) {
             return false;
         }
         if (outBlocks.length < sectionsCount * 4096) {
             return false;
         }
-        net.minecraft.world.level.chunk.LevelChunkSection[] sections = chunk.getSections();
-        if (sections.length < sectionsCount) {
-            return false;
-        }
+        int minSectionY = chunk.getMinSectionY();
+        boolean postOk = outPost != null && outPost.length * 64 >= sectionsCount * 4096;
         for (int s = 0; s < sectionsCount; s++) {
-            net.minecraft.world.level.chunk.LevelChunkSection section = sections[s];
+            int sectionIndex = minSectionY == 0 ? s : s;
+            net.minecraft.world.level.chunk.LevelChunkSection section = chunk.getSections()[sectionIndex];
             int base = s * 4096;
-            boolean allAir = true;
-            for (int i = 0; i < 4096; i++) {
-                if (outBlocks[base + i] != 0) {
-                    allAir = false;
-                    break;
-                }
-            }
-            if (allAir) {
-                continue;
-            }
             for (int y = 0; y < 16; y++) {
                 int yBase = base + (y << 8);
                 for (int z = 0; z < 16; z++) {
                     int zBase = yBase + (z << 4);
                     for (int x = 0; x < 16; x++) {
                         int id = outBlocks[zBase + x];
-                        if (id > 0 && id < palette.length) {
+                        if (id >= 0 && id < palette.length) {
                             section.setBlockState(x, y, z, palette[id], false);
                         }
                     }
@@ -163,14 +165,39 @@ public final class GenerationPlan {
             }
             section.recalcBlockCounts();
         }
+        if (postOk) {
+            int minY = chunk.getMinY();
+            int chunkMinX = chunk.getPos().getMinBlockX();
+            int chunkMinZ = chunk.getPos().getMinBlockZ();
+            for (int w = 0; w < outPost.length; w++) {
+                long bits = outPost[w];
+                while (bits != 0L) {
+                    int b = Long.numberOfTrailingZeros(bits);
+                    bits &= bits - 1;
+                    int idx = (w << 6) + b;
+                    int section = idx >> 12;
+                    int within = idx & 4095;
+                    int ly = (within >> 8) & 15;
+                    int lz = (within >> 4) & 15;
+                    int lx = within & 15;
+                    int by = minY + section * 16 + ly;
+                    chunk.markPosForPostProcessing(new net.minecraft.core.BlockPos(
+                            chunkMinX + lx, by, chunkMinZ + lz));
+                }
+            }
+        }
         net.minecraft.world.level.levelgen.Heightmap.primeHeightmaps(
                 chunk,
-                java.util.EnumSet.of(
-                        net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG,
-                        net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG,
-                        net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,
-                        net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES));
-        return true;
+                net.minecraft.world.level.chunk.status.ChunkStatus.FINAL_HEIGHTMAPS);
+        net.minecraft.world.level.levelgen.Heightmap.copyHeightmap(
+                chunk,
+                net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE,
+                net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG);
+        net.minecraft.world.level.levelgen.Heightmap.copyHeightmap(
+                chunk,
+                net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR,
+                net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG);
+        return postOk || outPost == null;
     }
     //?}
 }

@@ -1,5 +1,5 @@
 use super::density::DensityVolume;
-use super::v2_noise::{wrap, NoiseStackV2, Rng, PerlinV2};
+use super::v2_noise::{wrap, NoiseStackV2, PerlinV2, Rng};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Node {
@@ -75,7 +75,13 @@ fn mode_samples(mode: u8) -> (i32, i32, bool) {
     }
 }
 
-fn plan_axis(mode: u8, cell_size: i32, min_block: i32, size: usize, mut step: i32) -> Option<AxisPlan> {
+fn plan_axis(
+    mode: u8,
+    cell_size: i32,
+    min_block: i32,
+    size: usize,
+    mut step: i32,
+) -> Option<AxisPlan> {
     let (before, after, exact) = mode_samples(mode);
     if size == 1 {
         step = cell_size;
@@ -424,9 +430,14 @@ impl DensityProgramV2 {
                 }
                 OP_POW => {
                     let base = node.a[0] as usize;
-                    let exp = node.a[1] as f32;
+                    let exp_node = node.a[2] as i64;
                     for idx in 0..len {
-                        pool[i][idx] = (pool[base][idx] as f64).powf(exp as f64) as f32;
+                        let exp = if exp_node >= 0 {
+                            pool[exp_node as usize][idx] as f64
+                        } else {
+                            node.a[1] as f32 as f64
+                        };
+                        pool[i][idx] = (pool[base][idx] as f64).powf(exp) as f32;
                     }
                 }
                 OP_ROUND => {
@@ -503,11 +514,7 @@ impl DensityProgramV2 {
                             let vals = self.eval_sub(&sub, input);
                             for ix in 0..vol.size_x {
                                 for iz in 0..vol.size_z {
-                                    let (six, siz) = if axis == 0 {
-                                        (0, iz)
-                                    } else {
-                                        (ix, 0)
-                                    };
+                                    let (six, siz) = if axis == 0 { (0, iz) } else { (ix, 0) };
                                     for iy in 0..vol.size_y {
                                         let s = six + (siz + 0) * sx;
                                         let _ = s;
@@ -565,16 +572,49 @@ impl DensityProgramV2 {
                     let mut bmax = vec![0.0_f32; len];
                     let mut bmain = vec![0.0_f32; len];
                     self.noises[min_s].add_to_volume(
-                        &mut bmin, vol.size_x, vol.size_y, vol.size_z, vol.min_block_x,
-                        vol.min_block_y, vol.min_block_z, vol.step_x, vol.step_y, vol.step_z, xz, y, 1.0,
+                        &mut bmin,
+                        vol.size_x,
+                        vol.size_y,
+                        vol.size_z,
+                        vol.min_block_x,
+                        vol.min_block_y,
+                        vol.min_block_z,
+                        vol.step_x,
+                        vol.step_y,
+                        vol.step_z,
+                        xz,
+                        y,
+                        1.0,
                     );
                     self.noises[max_s].add_to_volume(
-                        &mut bmax, vol.size_x, vol.size_y, vol.size_z, vol.min_block_x,
-                        vol.min_block_y, vol.min_block_z, vol.step_x, vol.step_y, vol.step_z, xz, y, 1.0,
+                        &mut bmax,
+                        vol.size_x,
+                        vol.size_y,
+                        vol.size_z,
+                        vol.min_block_x,
+                        vol.min_block_y,
+                        vol.min_block_z,
+                        vol.step_x,
+                        vol.step_y,
+                        vol.step_z,
+                        xz,
+                        y,
+                        1.0,
                     );
                     self.noises[main_s].add_to_volume(
-                        &mut bmain, vol.size_x, vol.size_y, vol.size_z, vol.min_block_x,
-                        vol.min_block_y, vol.min_block_z, vol.step_x, vol.step_y, vol.step_z, xz_main, y_main, 1.0,
+                        &mut bmain,
+                        vol.size_x,
+                        vol.size_y,
+                        vol.size_z,
+                        vol.min_block_x,
+                        vol.min_block_y,
+                        vol.min_block_z,
+                        vol.step_x,
+                        vol.step_y,
+                        vol.step_z,
+                        xz_main,
+                        y_main,
+                        1.0,
                     );
                     for idx in 0..len {
                         let choice = (bmain[idx] + 0.5).clamp(0.0, 1.0);
@@ -681,7 +721,10 @@ impl DensityProgramV2 {
                                                     let mut ysum = 0.0_f32;
                                                     for ky in 0..sample_len(my) {
                                                         let yi = y0 + ky as i32;
-                                                        if yi < 0 || yi >= sy as i32 || cyv[ky] == 0.0 {
+                                                        if yi < 0
+                                                            || yi >= sy as i32
+                                                            || cyv[ky] == 0.0
+                                                        {
                                                             continue;
                                                         }
                                                         let idx = yi as usize
@@ -982,11 +1025,8 @@ impl DensityProgramV2 {
                 let xz = node.a[4];
                 let ys = node.a[5];
                 let amp = node.a[6] as f32;
-                self.noises[stack].get(
-                    x as f64 * xz + sx,
-                    y as f64 * ys + sy,
-                    z as f64 * xz + sz,
-                ) * amp
+                self.noises[stack].get(x as f64 * xz + sx, y as f64 * ys + sy, z as f64 * xz + sz)
+                    * amp
             }
             OP_RANGE_CHOICE => {
                 let v = self.eval_point(node.a[0] as usize, x, y, z) as f64;
@@ -998,7 +1038,13 @@ impl DensityProgramV2 {
             }
             OP_POW => {
                 let base = self.eval_point(node.a[0] as usize, x, y, z) as f64;
-                (base.powf(node.a[1] as f32 as f64)) as f32
+                let exp_node = node.a[2] as i64;
+                let exp = if exp_node >= 0 {
+                    self.eval_point(exp_node as usize, x, y, z) as f64
+                } else {
+                    node.a[1] as f32 as f64
+                };
+                (base.powf(exp)) as f32
             }
             OP_ROUND => {
                 let mode = node.a[0] as u8;
@@ -1035,9 +1081,7 @@ impl DensityProgramV2 {
             }
             OP_BLEND_DENSITY => {
                 let d = self.eval_point(node.a[0] as usize, x, y, z);
-                let a = self
-                    .eval_point(node.a[1] as usize, x, y, z)
-                    .clamp(0.0, 1.0);
+                let a = self.eval_point(node.a[1] as usize, x, y, z).clamp(0.0, 1.0);
                 if d < 0.0 {
                     d * (1.0 - a)
                 } else {
@@ -1305,7 +1349,11 @@ pub fn end_island_simplex(seed: i64) -> super::v2_noise::SimplexNoise {
     super::v2_noise::SimplexNoise::from_rng(&mut rng, true)
 }
 
-pub fn end_island_value(simplex: &super::v2_noise::SimplexNoise, block_x: i32, block_z: i32) -> f32 {
+pub fn end_island_value(
+    simplex: &super::v2_noise::SimplexNoise,
+    block_x: i32,
+    block_z: i32,
+) -> f32 {
     let section_x = block_x / 8;
     let section_z = block_z / 8;
     let chunk_x = section_x / 2;
@@ -1324,10 +1372,8 @@ pub fn end_island_value(simplex: &super::v2_noise::SimplexNoise, block_x: i32, b
             if noise >= -0.9_f32 {
                 continue;
             }
-            let size = (((total_x.abs() as f32) * 3439.0
-                + (total_z.abs() as f32) * 147.0)
-                % 13.0)
-                + 9.0;
+            let size =
+                (((total_x.abs() as f32) * 3439.0 + (total_z.abs() as f32) * 147.0) % 13.0) + 9.0;
             let xd = (sub_x - xo * 2) as f32;
             let zd = (sub_z - zo * 2) as f32;
             let new_doffs = (100.0 - (xd * xd + zd * zd).sqrt() * size).clamp(-100.0, 80.0);
@@ -1362,11 +1408,7 @@ pub fn decode_noise_layer(
         }
         _ => return None,
     };
-    Some(super::v2_noise::NoiseLayerV2 {
-        noise,
-        freq,
-        amp,
-    })
+    Some(super::v2_noise::NoiseLayerV2 { noise, freq, amp })
 }
 
 pub fn blend_stacks(stacks: Vec<NoiseStackV2>) -> Vec<NoiseStackV2> {
