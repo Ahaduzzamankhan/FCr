@@ -28,7 +28,10 @@
     "LevelRendererFrameMixin",
     "ChunkGeneratorBiomesMixin",
     "NoiseBasedChunkGeneratorMixin",
-    "NoiseBasedChunkGeneratorInvoker"
+    "NoiseBasedChunkGeneratorInvoker",
+    "ChunkGeneratorBiomes263Mixin",
+    "NoiseBasedChunkGenerator263Mixin",
+    "NoiseBasedChunkGenerator263Invoker"
   ],
   "injectors": {
     "defaultRequire": 1

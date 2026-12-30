@@ -1,6 +1,6 @@
 package dev.fcr.worldgen;
 
-//? if >=26.4 {
+//? if >=26.3 {
 import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.integration.mixin.NormalNoiseAccessor;
 import dev.fcr.integration.mixin.NormalNoiseOctaveAccessor;
@@ -37,7 +37,6 @@ import net.minecraft.world.level.levelgen.densityfunction.generator.ShiftNoiseFu
 import net.minecraft.world.level.levelgen.densityfunction.op.BinaryFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.BlendDensityFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.ClampFunction;
-import net.minecraft.world.level.levelgen.densityfunction.op.DomainWarpFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.FindTopSurfaceFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.IntervalSelectFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.PowFunction;
@@ -139,7 +138,7 @@ public final class RegistryPlanCompiler {
         registerBlock(Blocks.LAVA.defaultBlockState(), paletteList, paletteIndex);
 
         List<int[]> surfaceOps = new ArrayList<>();
-        VerticalAnchor.Context anchorCtx = new VerticalAnchor.Context(minY, height, settings.seaLevel());
+        WorldgenAnchorContext anchorCtx = WorldgenAnchorContext.create(minY, height, settings.seaLevel());
         Holder<MaterialRule> ruleHolder = settings.materialRule();
         if (ruleHolder != null && ruleHolder.isBound()) {
             if (!emitMaterialRule(ruleHolder.value(), builder, anchorCtx, paletteList, paletteIndex, surfaceOps)) {
@@ -194,7 +193,7 @@ public final class RegistryPlanCompiler {
     private static boolean emitMaterialRule(
             MaterialRule rule,
             NoiseRouterSerializer.Builder builder,
-            VerticalAnchor.Context anchorCtx,
+            WorldgenAnchorContext anchorCtx,
             List<BlockState> paletteList,
             Map<BlockState, Integer> paletteIndex,
             List<int[]> outOps) {
@@ -240,12 +239,12 @@ public final class RegistryPlanCompiler {
     private static int emitConditionGuard(
             MaterialCondition condition,
             NoiseRouterSerializer.Builder builder,
-            VerticalAnchor.Context anchorCtx,
+            WorldgenAnchorContext anchorCtx,
             List<int[]> outOps) {
         if (condition instanceof YCondition y
                 && y.surfaceDepthMultiplier() == 0
                 && !y.addStoneDepth()) {
-            int targetY = y.anchor().resolveY(anchorCtx);
+            int targetY = anchorCtx.resolveY(y.anchor());
             int idx = outOps.size();
             outOps.add(new int[]{NoiseRouterSerializer.SOP_JUMP_IF_Y_BELOW, targetY, 0});
             return idx;
@@ -405,10 +404,14 @@ public final class RegistryPlanCompiler {
         }
         if (fn instanceof GradientFunction g
                 && g.axis() == Direction.Axis.Y
-                && g.tiling() == TilingMode.CLAMP_TO_EDGE
-                && g.fromCoordinate() instanceof GradientFunction.Coordinate.Absolute fromAbs
-                && g.toCoordinate() instanceof GradientFunction.Coordinate.Absolute toAbs) {
-            return builder.addYGradient(fromAbs.coordinate(), toAbs.coordinate(), g.fromValue(), g.toValue());
+                && g.tiling() == TilingMode.CLAMP_TO_EDGE) {
+            int from = FullTerrainPlanCompiler.resolveGradientCoordinate(g, "fromCoordinate");
+            int to = FullTerrainPlanCompiler.resolveGradientCoordinate(g, "toCoordinate");
+            if (from != Integer.MIN_VALUE && to != Integer.MIN_VALUE) {
+                return builder.addYGradient(from, to, g.fromValue(), g.toValue());
+            }
+            builder.markUnsupported();
+            return -1;
         }
         if (fn instanceof NoiseFunction nf) {
             return emitNoiseFunction(nf, builder, worldSeed, blenderEmpty, randomFactory);
@@ -417,7 +420,6 @@ public final class RegistryPlanCompiler {
             return emitShiftNoiseFunction(sn, builder, worldSeed, blenderEmpty, randomFactory);
         }
         if (fn instanceof SplineFunction
-                || fn instanceof DomainWarpFunction
                 || fn instanceof FindTopSurfaceFunction) {
             builder.markUnsupported();
             return -1;

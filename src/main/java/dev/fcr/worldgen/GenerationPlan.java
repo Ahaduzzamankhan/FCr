@@ -124,7 +124,7 @@ public final class GenerationPlan {
         return canAccelerate(blenderEmpty) && false;
     }
 
-    //? if >=26.4 {
+    //? if >=26.3 {
     public static boolean applyTerrainOutput(
             net.minecraft.world.level.chunk.ChunkAccess chunk,
             net.minecraft.world.level.block.state.BlockState[] palette,
@@ -189,15 +189,36 @@ public final class GenerationPlan {
         net.minecraft.world.level.levelgen.Heightmap.primeHeightmaps(
                 chunk,
                 net.minecraft.world.level.chunk.status.ChunkStatus.FINAL_HEIGHTMAPS);
-        net.minecraft.world.level.levelgen.Heightmap.copyHeightmap(
+        copyHeightmapCompat(
                 chunk,
                 net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE,
                 net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG);
-        net.minecraft.world.level.levelgen.Heightmap.copyHeightmap(
+        copyHeightmapCompat(
                 chunk,
                 net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR,
                 net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG);
         return postOk || outPost == null;
+    }
+
+    private static void copyHeightmapCompat(
+            net.minecraft.world.level.chunk.ChunkAccess chunk,
+            net.minecraft.world.level.levelgen.Heightmap.Types dest,
+            net.minecraft.world.level.levelgen.Heightmap.Types src) {
+        try {
+            java.lang.reflect.Method method = net.minecraft.world.level.levelgen.Heightmap.class.getMethod(
+                    "copyHeightmap",
+                    net.minecraft.world.level.chunk.ChunkAccess.class,
+                    net.minecraft.world.level.levelgen.Heightmap.Types.class,
+                    net.minecraft.world.level.levelgen.Heightmap.Types.class);
+            method.invoke(null, chunk, dest, src);
+            return;
+        } catch (Throwable ignored) {
+        }
+        try {
+            long[] data = chunk.getOrCreateHeightmapUnprimed(dest).getRawData();
+            chunk.setHeightmap(src, data);
+        } catch (Throwable ignored) {
+        }
     }
     //?}
 }

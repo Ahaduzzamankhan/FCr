@@ -1,6 +1,6 @@
 package dev.fcr.worldgen;
 
-//? if >=26.4 {
+//? if >=26.3 {
 import dev.fcr.integration.mixin.RandomStateAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -40,7 +40,6 @@ import net.minecraft.world.level.levelgen.densityfunction.op.BinaryFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.BlendDensityFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.CacheFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.ClampFunction;
-import net.minecraft.world.level.levelgen.densityfunction.op.DomainWarpFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.FindTopSurfaceFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.IntervalSelectFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.LerpFunction;
@@ -50,7 +49,6 @@ import net.minecraft.world.level.levelgen.densityfunction.op.RoundFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.SliceFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.SplineFunction;
 import net.minecraft.world.level.levelgen.densityfunction.op.UnaryFunction;
-import net.minecraft.world.level.levelgen.densityfunction.op.upscale.UpscaleFunction;
 import net.minecraft.world.level.levelgen.material.condition.AbovePreliminarySurfaceCondition;
 import net.minecraft.world.level.levelgen.material.condition.BiomeCondition;
 import net.minecraft.world.level.levelgen.material.condition.HoleCondition;
@@ -78,6 +76,7 @@ import net.minecraft.world.level.levelgen.synth.SmearedPerlinNoise;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -359,7 +358,7 @@ public final class FullTerrainPlanCompiler {
         final long seed;
         final boolean legacy;
         final PositionalRandomFactory randomFactory;
-        final VerticalAnchor.Context anchorCtx;
+        final WorldgenAnchorContext anchorCtx;
 
         final List<List<NoiseLayerInfo>> stacks = new ArrayList<>();
         final IdentityHashMap<Noise, Integer> stackIds = new IdentityHashMap<>();
@@ -368,7 +367,7 @@ public final class FullTerrainPlanCompiler {
         final List<SplineEntry> splines = new ArrayList<>();
         boolean unsupported = false;
 
-        Emitter(RandomState state, NoiseGeneratorSettings settings, long seed, VerticalAnchor.Context anchorCtx) {
+        Emitter(RandomState state, NoiseGeneratorSettings settings, long seed, WorldgenAnchorContext anchorCtx) {
             this.state = state;
             this.settings = settings;
             this.seed = seed;
@@ -662,8 +661,8 @@ public final class FullTerrainPlanCompiler {
                     case REPEAT -> 1;
                     case MIRRORED_REPEAT -> 2;
                 };
-                int from = resolveGradientCoord(g.fromCoordinate(), this.anchorCtx);
-                int to = resolveGradientCoord(g.toCoordinate(), this.anchorCtx);
+                int from = resolveGradientCoordValue(g, "fromCoordinate", this.anchorCtx);
+                int to = resolveGradientCoordValue(g, "toCoordinate", this.anchorCtx);
                 if (from == Integer.MIN_VALUE || to == Integer.MIN_VALUE) {
                     this.unsupported = true;
                     return -1;
@@ -743,17 +742,44 @@ public final class FullTerrainPlanCompiler {
                 }
                 return this.addNode(20, density, upper, ft.lowerBound(), ft.cellHeight());
             }
-            if (fn instanceof UpscaleFunction up) {
-                int input = this.emit(up.input());
-                if (input < 0) {
+            String simpleName = fn.getClass().getSimpleName();
+            if (simpleName.equals("UpscaleFunction")) {
+                try {
+                    Object inputObj = invokeNoArg(fn, "input");
+                    int input = this.emit((DensityFunction) inputObj);
+                    if (input < 0) {
+                        return -1;
+                    }
+                    int[] axes = new int[6];
+                    String[] names = { "x", "y", "z" };
+                    for (int a = 0; a < 3; a++) {
+                        Object axis = invokeNoArg(fn, names[a]);
+                        Object mode = invokeNoArg(axis, "mode");
+                        Object cell = invokeNoArg(axis, "cellSize");
+                        axes[a * 2] = ((Enum<?>) mode).ordinal();
+                        axes[a * 2 + 1] = ((Number) cell).intValue();
+                    }
+                    return this.addNode(19, input, axes[0], axes[1], axes[2], axes[3], axes[4], axes[5]);
+                } catch (Throwable ignored) {
+                    this.unsupported = true;
                     return -1;
                 }
-                return this.addNode(19, input,
-                        up.x().mode().ordinal(), up.x().cellSize(),
-                        up.y().mode().ordinal(), up.y().cellSize(),
-                        up.z().mode().ordinal(), up.z().cellSize());
             }
-            if (fn instanceof DomainWarpFunction) {
+            if (simpleName.equals("InterpolatedFunction")) {
+                try {
+                    int input = this.emit((DensityFunction) invokeNoArg(fn, "input"));
+                    if (input < 0) {
+                        return -1;
+                    }
+                    int xz = ((Number) invokeNoArg(fn, "cellSizeXz")).intValue();
+                    int y = ((Number) invokeNoArg(fn, "cellSizeY")).intValue();
+                    return this.addNode(19, input, 1, xz, 1, y, 1, xz);
+                } catch (Throwable ignored) {
+                    this.unsupported = true;
+                    return -1;
+                }
+            }
+            if (simpleName.equals("DomainWarpFunction")) {
                 this.unsupported = true;
                 return -1;
             }
@@ -761,12 +787,38 @@ public final class FullTerrainPlanCompiler {
             return -1;
         }
 
-        private int resolveGradientCoord(GradientFunction.Coordinate coord, VerticalAnchor.Context ctx) {
-            if (coord instanceof GradientFunction.Coordinate.Absolute abs) {
-                return abs.coordinate();
-            }
-            if (coord instanceof GradientFunction.Coordinate.YAnchor ya) {
-                return ya.anchor().resolveY(ctx);
+        private static Object invokeNoArg(Object target, String name) throws Exception {
+            Method method = target.getClass().getMethod(name);
+            method.setAccessible(true);
+            return method.invoke(target);
+        }
+
+        private int resolveGradientCoordValue(Object function, String methodName, WorldgenAnchorContext ctx) {
+            try {
+                Method method = function.getClass().getMethod(methodName);
+                method.setAccessible(true);
+                Object value = method.invoke(function);
+                if (value instanceof Number n) {
+                    return n.intValue();
+                }
+                if (value == null) {
+                    return Integer.MIN_VALUE;
+                }
+                try {
+                    Object coordinate = invokeNoArg(value, "coordinate");
+                    if (coordinate instanceof Number n) {
+                        return n.intValue();
+                    }
+                } catch (Throwable ignored) {
+                }
+                try {
+                    Object anchor = invokeNoArg(value, "anchor");
+                    if (anchor instanceof VerticalAnchor va) {
+                        return ctx.resolveY(va);
+                    }
+                } catch (Throwable ignored) {
+                }
+            } catch (Throwable ignored) {
             }
             return Integer.MIN_VALUE;
         }
@@ -830,6 +882,31 @@ public final class FullTerrainPlanCompiler {
         } catch (Throwable t) {
             return -1;
         }
+    }
+
+    public static int resolveGradientCoordinate(Object function, String methodName) {
+        try {
+            Method method = function.getClass().getMethod(methodName);
+            method.setAccessible(true);
+            Object value = method.invoke(function);
+            if (value instanceof Number n) {
+                return n.intValue();
+            }
+            if (value == null) {
+                return Integer.MIN_VALUE;
+            }
+            try {
+                Method coordinate = value.getClass().getMethod("coordinate");
+                coordinate.setAccessible(true);
+                Object resolved = coordinate.invoke(value);
+                if (resolved instanceof Number n) {
+                    return n.intValue();
+                }
+            } catch (Throwable ignored) {
+            }
+        } catch (Throwable ignored) {
+        }
+        return Integer.MIN_VALUE;
     }
 
     public static long fnv1a64(String text) {
@@ -897,13 +974,13 @@ public final class FullTerrainPlanCompiler {
         final Emitter emitter;
         final SurfaceBuilder out;
         final RandomState state;
-        final VerticalAnchor.Context anchorCtx;
+        final WorldgenAnchorContext anchorCtx;
         final List<BlockState> palette;
         final IdentityHashMap<BlockState, Integer> paletteIndex;
         boolean unsupported = false;
 
         MaterialCompiler(Emitter emitter, SurfaceBuilder out, RandomState state,
-                VerticalAnchor.Context anchorCtx, List<BlockState> palette,
+                WorldgenAnchorContext anchorCtx, List<BlockState> palette,
                 IdentityHashMap<BlockState, Integer> paletteIndex) {
             this.emitter = emitter;
             this.out = out;
@@ -1006,7 +1083,7 @@ public final class FullTerrainPlanCompiler {
             }
             if (condition instanceof YCondition y) {
                 this.out.pushOp(SOP_Y);
-                this.out.buf.i32(y.anchor().resolveY(this.anchorCtx));
+                this.out.buf.i32(this.anchorCtx.resolveY(y.anchor()));
                 this.out.buf.i32(y.surfaceDepthMultiplier());
                 this.out.buf.u8(y.addStoneDepth() ? 1 : 0);
                 return;
@@ -1058,8 +1135,8 @@ public final class FullTerrainPlanCompiler {
             }
             if (condition instanceof VerticalGradientCondition vg) {
                 this.out.pushOp(SOP_VGRAD);
-                this.out.buf.i32(vg.trueAtAndBelow().resolveY(this.anchorCtx));
-                this.out.buf.i32(vg.falseAtAndAbove().resolveY(this.anchorCtx));
+                this.out.buf.i32(this.anchorCtx.resolveY(vg.trueAtAndBelow()));
+                this.out.buf.i32(this.anchorCtx.resolveY(vg.falseAtAndAbove()));
                 PositionalRandomFactory factory = this.state.getOrCreateRandomFactory(vg.randomName());
                 this.emitter.writeFactory(this.out.buf, factory);
                 return;
@@ -1164,7 +1241,7 @@ public final class FullTerrainPlanCompiler {
         long seed = state.seed();
         boolean legacy = settings.useLegacyRandomSource();
         PositionalRandomFactory randomFactory = ((RandomStateAccessor) (Object) state).fcr$random();
-        VerticalAnchor.Context anchorCtx = new VerticalAnchor.Context(minY, height, settings.seaLevel());
+        WorldgenAnchorContext anchorCtx = WorldgenAnchorContext.create(minY, height, settings.seaLevel());
         Emitter emitter = new Emitter(state, settings, seed, anchorCtx);
         NoiseRouter router = settings.noiseRouter();
         int finalRoot = emitter.emit(router.finalDensity());
@@ -1429,7 +1506,7 @@ public final class FullTerrainPlanCompiler {
                 for (int lz = 0; lz < 16; lz++) {
                     int zBase = yBase + (lz << 4);
                     for (int lx = 0; lx < 16; lx++) {
-                        Holder<Biome> holder = section.getBiome(lx, ly, lz);
+                        Holder<Biome> holder = section.getBiomes().get(lx, ly, lz);
                         int id = scratch.addBiome(holder);
                         if (scratch.biomeMods[id] < 0) {
                             return false;

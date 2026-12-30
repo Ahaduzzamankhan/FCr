@@ -42,23 +42,50 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         if (FabricBootstrap.c2meLoaded() && FACP_GENERATION_HOOKS.contains(simple)) {
             return false;
         }
-        if ((simple.equals("FcrDebugEntriesMixin")
-                || simple.equals("FcrDebugEntryListMixin")
-                || simple.equals("RandomStateAccessor")
+        if ((simple.equals("FcrDebugEntriesMixin") || simple.equals("FcrDebugEntryListMixin"))
+                && !isMinecraftAtLeast26_4()) {
+            return false;
+        }
+        if ((simple.equals("RandomStateAccessor")
                 || simple.equals("NormalNoiseAccessor")
                 || simple.equals("NormalNoiseOctaveAccessor")
                 || simple.equals("XoroshiroRandomSourceAccessor")
-                || simple.equals("Xoroshiro128PlusPlusAccessor")
-                || simple.equals("ChunkGeneratorBiomesMixin")
+                || simple.equals("Xoroshiro128PlusPlusAccessor"))
+                && !isMinecraftAtLeast26_3()) {
+            return false;
+        }
+        if ((simple.equals("ChunkGeneratorBiomesMixin")
                 || simple.equals("NoiseBasedChunkGeneratorMixin")
                 || simple.equals("NoiseBasedChunkGeneratorInvoker"))
                 && !isMinecraftAtLeast26_4()) {
             return false;
         }
+        if ((simple.equals("ChunkGeneratorBiomes263Mixin")
+                || simple.equals("NoiseBasedChunkGenerator263Mixin")
+                || simple.equals("NoiseBasedChunkGenerator263Invoker"))
+                && !isMinecraft26_3()) {
+            return false;
+        }
         if (simple.equals("FcrDebugOverlayLegacyMixin") && isMinecraftAtLeast26_4()) {
             return false;
         }
-        if (simple.equals("SodiumDirectionalVisGraphMixin") && !isMinecraftAtLeast26_1_2()) {
+        if (simple.equals("SodiumDirectionalVisGraphMixin")
+                && (!isMinecraftAtLeast26_1_2()
+                || !sodiumClassExists("net.caffeinemc.mods.sodium.client.render.chunk.occlusion.DirectionalVisGraph"))) {
+            return false;
+        }
+        if (simple.equals("SodiumSortingTaskMixin")
+                && (!sodiumClassExists("net.caffeinemc.mods.sodium.client.render.chunk.compile.tasks.ChunkBuilderSortingTask")
+                || !sodiumClassExists("net.caffeinemc.mods.sodium.client.render.chunk.compile.ChunkSortOutput"))) {
+            return false;
+        }
+        if ((simple.equals("SodiumChunkBuilderMixin") || simple.equals("SodiumRedstoneCoalescerMixin"))
+                && (!sodiumClassExists("net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkBuilder")
+                || !hasSodiumScheduleTask3())) {
+            return false;
+        }
+        if (simple.equals("SodiumChunkJobProfileMixin")
+                && !sodiumClassExists("net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkJobTyped")) {
             return false;
         }
         if (MixinBindings.isAlwaysApplied(simple)) {
@@ -73,6 +100,62 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         }
         OptimizationModule module = MixinBindings.moduleFor(simple);
         return module == null || FcrRuntime.active(module);
+    }
+
+    private static boolean hasSodiumScheduleTask3() {
+        try {
+            Class<?> type = Class.forName(
+                    "net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkBuilder",
+                    false,
+                    FcrMixinConfigPlugin.class.getClassLoader());
+            for (java.lang.reflect.Method method : type.getDeclaredMethods()) {
+                if (method.getName().equals("scheduleTask") && method.getParameterCount() == 3) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static boolean sodiumClassExists(String name) {
+        try {
+            Class.forName(name, false, FcrMixinConfigPlugin.class.getClassLoader());
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isMinecraftAtLeast26_3() {
+        try {
+            String version = net.fabricmc.loader.api.FabricLoader.getInstance()
+                    .getModContainer("minecraft")
+                    .map(c -> c.getMetadata().getVersion().getFriendlyString())
+                    .orElse("");
+            String[] parts = version.split("[^0-9]+");
+            int major = parts.length > 0 && !parts[0].isEmpty() ? Integer.parseInt(parts[0]) : 0;
+            int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+            return major > 26 || (major == 26 && minor >= 3);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private static boolean isMinecraft26_3() {
+        try {
+            String version = net.fabricmc.loader.api.FabricLoader.getInstance()
+                    .getModContainer("minecraft")
+                    .map(c -> c.getMetadata().getVersion().getFriendlyString())
+                    .orElse("");
+            String[] parts = version.split("[^0-9]+");
+            int major = parts.length > 0 && !parts[0].isEmpty() ? Integer.parseInt(parts[0]) : 0;
+            int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+            int patch = parts.length > 2 ? Integer.parseInt(parts[2]) : 0;
+            return major == 26 && minor == 3 && patch == 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static boolean isMinecraftAtLeast26_4() {

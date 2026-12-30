@@ -25,5 +25,4 @@ public interface NoiseBasedChunkGeneratorInvoker {
             LevelHeightAccessor heightAccessor,
             VerticalAnchor.Context verticalAnchorContext);
 }
-//?} else {
 //?}

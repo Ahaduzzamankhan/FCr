@@ -1,7 +1,6 @@
 package dev.fcr.integration.mixin;
 
 //? if >=26.4 {
-import dev.fcr.worldgen.GenerationPlan;
 import dev.fcr.worldgen.NativeBiomeResolver;
 import dev.fcr.worldgen.NativeBiomeSourceCompiler;
 import net.minecraft.world.level.biome.NoiseBiomeResolver;
@@ -33,11 +32,12 @@ public abstract class ChunkGeneratorBiomesMixin {
         if (protoChunk.isUpgrading() && protoChunk.getNoiseBiomeChunk() != null) {
             return;
         }
-        NoiseBiomeResolver resolver = NativeBiomeSourceCompiler.tryCreateResolver(
+        NativeBiomeSourceCompiler.BiomeLookup lookup = NativeBiomeSourceCompiler.tryCreateResolver(
                 (ChunkGenerator) (Object) this, randomState, protoChunk);
-        if (resolver == null) {
+        if (lookup == null) {
             return;
         }
+        NoiseBiomeResolver resolver = lookup::getNoiseBiome;
         protoChunk.fillNoiseBiomesFromNoise(containerFactory, resolver);
         cir.setReturnValue(CompletableFuture.completedFuture(protoChunk));
     }
@@ -55,5 +55,4 @@ public abstract class ChunkGeneratorBiomesMixin {
         }
     }
 }
-//?} else {
 //?}

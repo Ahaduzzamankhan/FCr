@@ -1,20 +1,18 @@
 package dev.fcr.worldgen;
 
-//? if >=26.4 {
+//? if >=26.3 {
 import dev.fcr.compatibility.nativebridge.NativeEngine;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
-import net.minecraft.world.level.biome.NoiseBiomeResolver;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
-import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.world.level.levelgen.RandomState;
-import net.minecraft.world.level.levelgen.VerticalAnchor;
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
 import com.mojang.datafixers.util.Pair;
 
@@ -26,6 +24,10 @@ import java.util.Map;
 
 public final class NativeBiomeSourceCompiler {
     private NativeBiomeSourceCompiler() {
+    }
+
+    public interface BiomeLookup {
+        Holder<Biome> getNoiseBiome(int quartX, int quartY, int quartZ);
     }
 
     private static final class PalettePlan {
@@ -120,7 +122,9 @@ public final class NativeBiomeSourceCompiler {
             RandomState state,
             NoiseGeneratorSettings settings,
             Climate.ParameterList<Holder<Biome>> table,
-            List<Holder<Biome>> palette) {
+            List<Holder<Biome>> palette,
+            int minY,
+            int height) {
         if (state == null || settings == null || table == null) {
             return null;
         }
@@ -129,7 +133,8 @@ public final class NativeBiomeSourceCompiler {
             return null;
         }
         FullTerrainPlanCompiler.Emitter emitter = new FullTerrainPlanCompiler.Emitter(
-                state, settings, state.seed(), state.verticalAnchors());
+                state, settings, state.seed(),
+                WorldgenAnchorContext.create(minY, height, settings.seaLevel()));
         int[] roots = new int[6];
         DensityFunction[] fns = {
             router.temperature(),
@@ -193,14 +198,16 @@ public final class NativeBiomeSourceCompiler {
             WorldgenBindings bindings,
             RandomState state,
             NoiseGeneratorSettings settings,
-            Climate.ParameterList<Holder<Biome>> table) {
+            Climate.ParameterList<Holder<Biome>> table,
+            int minY,
+            int height) {
         Key key = new Key(settings, state.seed(), table);
         PalettePlan cached = CACHE.get(key);
         if (cached != null) {
             return cached;
         }
         List<Holder<Biome>> palette = new ArrayList<>();
-        byte[] bytes = compile(state, settings, table, palette);
+        byte[] bytes = compile(state, settings, table, palette, minY, height);
         if (bytes == null) {
             return null;
         }
@@ -213,10 +220,10 @@ public final class NativeBiomeSourceCompiler {
         return plan;
     }
 
-    public static NoiseBiomeResolver tryCreateResolver(
+    public static BiomeLookup tryCreateResolver(
             ChunkGenerator generator,
             RandomState state,
-            ProtoChunk chunk) {
+            ChunkAccess chunk) {
         WorldgenBindings bindings = NativeEngine.worldgen();
         if (bindings == null || !bindings.supportsBiomePlan()) {
             return null;
@@ -235,7 +242,7 @@ public final class NativeBiomeSourceCompiler {
             }
             PalettePlan plan;
             synchronized (CACHE) {
-                plan = planFor(bindings, state, settings, table);
+                plan = planFor(bindings, state, settings, table, chunk.getMinY(), chunk.getHeight());
             }
             if (plan == null) {
                 return null;
