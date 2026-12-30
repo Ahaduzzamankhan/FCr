@@ -97,14 +97,43 @@ public final class FcrBridge {
         FcrRuntime.prepLatencies().record(elapsed);
     }
 
+    private static volatile java.lang.reflect.Method facpPositionMethod;
+    private static volatile java.lang.reflect.Method facpVelocityMethod;
+    private static volatile java.lang.reflect.Field facpXField;
+    private static volatile java.lang.reflect.Field facpZField;
+
+    private static void facpReportPlayer(Object player) {
+        try {
+            if (facpPositionMethod == null || facpVelocityMethod == null || facpXField == null || facpZField == null) {
+                synchronized (FcrBridge.class) {
+                    if (facpPositionMethod == null) {
+                        java.lang.Class<?> cls = player.getClass();
+                        facpPositionMethod = cls.getMethod("position");
+                        facpVelocityMethod = cls.getMethod("getDeltaMovement");
+                        java.lang.Class<?> vec = facpPositionMethod.getReturnType();
+                        facpXField = vec.getField("x");
+                        facpZField = vec.getField("z");
+                    }
+                }
+            }
+            Object pos = facpPositionMethod.invoke(player);
+            Object vel = facpVelocityMethod.invoke(player);
+            double x = facpXField.getDouble(pos);
+            double z = facpZField.getDouble(pos);
+            double vx = facpXField.getDouble(vel);
+            double vz = facpZField.getDouble(vel);
+            NativeEngine.facpSetPlayer(x, z, vx, vz);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void onClientTick(Minecraft client) {
         if (FcrRuntime.active(OptimizationModule.FACP_GENERATION)
                 && !FabricBootstrap.c2meLoaded()) {
             try {
-                if (client.player != null) {
-                    var pos = client.player.position();
-                    var vel = client.player.getDeltaMovement();
-                    NativeEngine.facpSetPlayer(pos.x, pos.z, vel.x, vel.z);
+                Object player = client.player;
+                if (player != null) {
+                    facpReportPlayer(player);
                 }
                 NativeEngine.facpReportFrame(lastFrameNanos > 0
                         ? (System.nanoTime() - lastFrameNanos) / 1_000_000.0

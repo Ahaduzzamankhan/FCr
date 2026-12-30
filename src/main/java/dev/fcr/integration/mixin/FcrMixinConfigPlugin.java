@@ -58,6 +58,9 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         if (simple.equals("FcrDebugOverlayLegacyMixin") && isMinecraftAtLeast26_4()) {
             return false;
         }
+        if (simple.equals("SodiumDirectionalVisGraphMixin") && !isMinecraftAtLeast26_1_2()) {
+            return false;
+        }
         if (MixinBindings.isAlwaysApplied(simple)) {
             return true;
         }
@@ -82,6 +85,28 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
             int major = parts.length > 0 && !parts[0].isEmpty() ? Integer.parseInt(parts[0]) : 0;
             int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
             return major > 26 || (major == 26 && minor >= 4);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private static boolean isMinecraftAtLeast26_1_2() {
+        try {
+            String version = net.fabricmc.loader.api.FabricLoader.getInstance()
+                    .getModContainer("minecraft")
+                    .map(c -> c.getMetadata().getVersion().getFriendlyString())
+                    .orElse("");
+            String[] parts = version.split("[^0-9]+");
+            int major = parts.length > 0 && !parts[0].isEmpty() ? Integer.parseInt(parts[0]) : 0;
+            int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+            int patch = parts.length > 2 ? Integer.parseInt(parts[2]) : 0;
+            if (major != 26) {
+                return major > 26;
+            }
+            if (minor != 1) {
+                return minor > 1;
+            }
+            return patch >= 2;
         } catch (Throwable ignored) {
             return true;
         }

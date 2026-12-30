@@ -12,7 +12,7 @@
   - Bounded worker pool, scheduler, CPU/memory/frame/redstone utilities (`api.rs`, `chunk.rs`, `cpu.rs`, `facp.rs`, `frame.rs`, `frustum.rs`, `gpu.rs`, `memory.rs`, `redstone.rs`, `scheduler.rs`, `section.rs`, `worker.rs`).
 - Java FFM bridge (`NativeBindings.java`, `NativeLibraryLoader.java`, `NativePlatform.java`, `NativeEngine.java`).
 - Sodium companion hooks (`SodiumChunkBuilderMixin`, `SodiumDirectionalVisGraphMixin`, `SodiumRedstoneCoalescerMixin`, `SodiumSortingTaskMixin`, etc.).
-- Stonecutter multi-version build targeting Minecraft **26.3.x** and **26.4.1**.
+- Stonecutter multi-version build targeting Minecraft **26.1, 26.1.2, 26.2, 26.3, 26.4 and 26.4.1**.
 
 ### Written in Code — Untested & Fallback-Gated (Chunk Generation Replacement)
 - **Rust worldgen engine (`native/src/worldgen/`, 10 files)**: `mod.rs`, `rng.rs`, `noise.rs`, `density.rs`, `biome.rs`, `aquifer.rs`, `carver.rs`, `surface.rs`, `section.rs`, and `ffi.rs` (`WORLDGEN_ABI_VERSION = 1`).
@@ -20,8 +20,9 @@
 - **MC 26.4+ Mixin hooks**: `ChunkGeneratorBiomesMixin.java` and `NoiseBasedChunkGeneratorMixin.java`, registered in `src/main/resources/fcr.mixins.json` and gated by `isMinecraftAtLeast26_4()` in `FcrMixinConfigPlugin.java`.
 
 ### Live-Wired at Runtime (MC 26.4+)
+- **`createNoiseBiomes` (Stage 3)** — `ChunkGeneratorBiomesMixin.fcr$createNoiseBiomes` compiles the six climate router roots into a native plan and resolves the chunk quart volume with a vanilla-equivalent climate R-tree. Falls back to vanilla for non-multi-noise sources, non-empty blenders and upgrade chunks.
 - **`createBiomes` (Stage 4: 4×4×4 → 16×16×16 biome upscaling)** — `ChunkGeneratorBiomesMixin.fcr$createBiomes` calls `NativeBiomeResolver.tryCreateBiomes(...)` which executes `fcr_worldgen_upscale_biomes` in Rust in a single batched FFM call per chunk via `NativeEngine.worldgen()`, with uniform-section fast paths and clean fallback to vanilla `CachedChunkBiomeResolver` on any error.
-- **`buildTerrain` (Stage 5, verified AST & MaterialRule subset)** — `NoiseBasedChunkGeneratorMixin.fcr$buildTerrain` passes `randomState.seed()` into `RegistryPlanCompiler.tryBuildTerrain(...)`, which walks `NoiseGeneratorSettings.noiseRouter().finalDensity()` (`ConstantFunction`, `BlendDensityFunction` when `blenderEmpty`, `GradientFunction` Y-axis clamp-to-edge, `ClampFunction`, `PowFunction` with constant exponent, `DistanceToPointFunction` Euclidean, `EndIslandFunction` with split world seed, `UnaryFunction`, `BinaryFunction`, `RangeChoiceFunction`, `IntervalSelectFunction` lowered to chained `OP_RANGE_CHOICE`), compiles supported `MaterialRule` subtrees (`BlockRule`, `SequenceRule`, `MaterialRule.HolderHolder`, and `ConditionRule` with exact `YCondition`, `StoneDepthCondition`, `WaterCondition`, `SteepCondition`) into `SurfaceProgram` bytecode with a dynamic `BlockState[]` palette and `BlockFlags` table, executes `fcr_worldgen_build_terrain_plan` in Rust with thread-local scratch buffers, writes sections/counters/4 heightmaps via `GenerationPlan.applyTerrainOutput(...)`, and falls back cleanly to vanilla on any unsupported node/rule or non-empty `Blender`.
+- **`buildTerrain` (Stage 5, full chunk pipeline)** — `NoiseBasedChunkGeneratorMixin.fcr$buildTerrain` generates the carving mask and calls `RegistryPlanCompiler.tryBuildTerrain(...)`. `FullTerrainPlanCompiler` encodes the full density router (all density ops, nested cubic splines, upscaling, blended noise, aquifer roots), surface rules and conditions, clay bands, ore veins and biome palette into a versioned `FCV2` plan. `fcr_worldgen_build_chunk_v2` evaluates density on the vanilla upscaled grids, runs the exact aquifer, carving mask, badlands/frozen ocean extensions, clay bands, ore veins, surface builder and post-processing bitset concurrently per plan (no global plan lock), and Java writes sections, post-processing positions and all four heightmaps via `GenerationPlan.applyTerrainOutput(...)`. Falls back cleanly to vanilla on unsupported plans or non-empty `Blender`.
 
 ### Written & Verified Formula Fixes (Untested Locally)
 - **`native/src/worldgen/biome.rs`** — Fixed `ParamRange::distance` to match Minecraft 26.4's exact `above = value - self.max + 1` formula.
@@ -37,7 +38,7 @@
 ### Still Fallback-Gated (Not Yet Covered by Live AST Compiler)
 - `SplineFunction`, `DomainWarpFunction`, and `FindTopSurfaceFunction` still call `builder.markUnsupported()` and fall back cleanly to vanilla: `SplineFunction` uses nested multi-coordinate `CubicSpline`, `DomainWarpFunction` samples block-coordinate offsets rather than a trilinear volume warp, and `FindTopSurfaceFunction` takes a dynamic `DensityFunction upperBound`.
 - Unsupported `MaterialRule` variants (`BandlandsRule`, `OreVeinRule`) and `MaterialCondition` variants (`BiomeCondition`, `NoiseThresholdCondition`, `NotCondition`, `HoleCondition`, `TemperatureCondition`, `VerticalGradientCondition`, `AbovePreliminarySurfaceCondition`, or depth-modified `YCondition`/`WaterCondition`/`StoneDepthCondition`) also call `builder.markUnsupported()` and fall back cleanly to vanilla.
-- `createNoiseBiomes` remains gated to vanilla Java (`GenerationPlan.tryNoiseBiomes` returns `false`) until `NoiseFunction` + `Climate.ParameterList` extraction is wired.
+- Older versions below 26.4 keep the Java/vanilla worldgen path; `createNoiseBiomes`, `createBiomes` and full `buildTerrain` are live on 26.4 and 26.4.1.
 
 ---
 

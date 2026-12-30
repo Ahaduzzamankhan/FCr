@@ -4,7 +4,6 @@ import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.integration.fabric.FcrBridge;
 import net.minecraft.client.renderer.SectionBufferBuilderPack;
-import net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection.SectionTask.SectionTaskResult;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -17,12 +16,12 @@ public abstract class CompileTaskProfileMixin {
     private long fcr$compileStartNanos;
 
     @Inject(method = "doTask", at = @At("HEAD"))
-    private void fcr$profileStart(SectionBufferBuilderPack buffers, CallbackInfoReturnable<SectionTaskResult> cir) {
+    private void fcr$profileStart(SectionBufferBuilderPack buffers, CallbackInfoReturnable<Object> cir) {
         this.fcr$compileStartNanos = FcrRuntime.active(OptimizationModule.PROFILING) ? System.nanoTime() : 0L;
     }
 
     @Inject(method = "doTask", at = @At("RETURN"))
-    private void fcr$profileEnd(SectionBufferBuilderPack buffers, CallbackInfoReturnable<SectionTaskResult> cir) {
+    private void fcr$profileEnd(SectionBufferBuilderPack buffers, CallbackInfoReturnable<Object> cir) {
         if (this.fcr$compileStartNanos != 0L) {
             FcrBridge.recordCompile(this.fcr$compileStartNanos);
             this.fcr$compileStartNanos = 0L;

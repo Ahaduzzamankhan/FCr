@@ -1,5 +1,6 @@
 package dev.fcr.integration.mixin;
 
+//? if >=26.1.2 {
 import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
 import net.caffeinemc.mods.sodium.client.render.chunk.occlusion.DirectionalVisGraph;
@@ -74,3 +75,5 @@ public abstract class SodiumDirectionalVisGraphMixin {
         }
     }
 }
+//?} else {
+//?}

@@ -1,6 +1,6 @@
 # FCR architecture (Sodium integration)
 
-FCR is a client-side Fabric mod for **Sodium 0.9.4** on Minecraft 26.4.1 (Java 25).
+FCR is a client-side Fabric mod for Sodium on Minecraft **26.1, 26.1.2, 26.2, 26.3, 26.4 and 26.4.1** (Java 25), using Sodium 0.9.4 on 26.1.2+ and Sodium 0.8.8 on 26.1.
 Sodium remains the primary and sole renderer: shaders, RenderPearl state, vertex formats, GPU
 buffers, FRAPI, and Iris compatibility stay in Sodium. FCR accelerates CPU-side chunk preparation
 with a small Rust batch library and a pure-Java fallback.

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FCR — Fast Chunk Renderer Documentation</title>
-<meta name="description" content="Technical documentation for FCR (Fast Chunk Renderer), a Rust-accelerated Sodium companion mod for Minecraft 26.3.x and 26.4.x.">
+<meta name="description" content="Technical documentation for FCR (Fast Chunk Renderer), a Rust-accelerated Sodium companion mod for Minecraft 26.1 through 26.4.1.">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
@@ -1009,9 +1009,9 @@
       <!-- HERO / OVERVIEW -->
       <section class="hero-section" id="overview" data-section="Overview">
         <div class="eyebrow">
-          <span class="pill pill-accent">Minecraft 26.3.x / 26.4.x</span>
+          <span class="pill pill-accent">Minecraft 26.1–26.4.1</span>
           <span class="pill pill-rust">Rust + Java FFM (ABI 5)</span>
-          <span class="pill">Sodium 0.9.4+</span>
+          <span class="pill">Sodium 0.8.8+ on 26.1, 0.9.4+ on 26.1.2+</span>
           <span class="pill">Apache 2.0</span>
         </div>
 
@@ -1073,16 +1073,16 @@
       <!-- INSTALLATION -->
       <section id="installation" data-section="Installation">
         <h2>Installation</h2>
-        <p>FCR requires <strong>Fabric Loader 0.20.1</strong>, <strong>Fabric API</strong>, and <strong>Sodium 0.9.4+</strong> for your matching Minecraft 26.x version. Sodium is declared as a hard dependency in <code>fabric.mod.json</code>.</p>
+        <p>FCR requires <strong>Fabric Loader 0.20.1</strong>, <strong>Fabric API</strong>, and <strong>Sodium 0.8.8+ on 26.1, 0.9.4+ on 26.1.2+</strong> for your matching Minecraft 26.x version. Sodium is declared as a hard dependency in <code>fabric.mod.json</code>.</p>
         <ol>
-          <li>Install Fabric Loader <code>0.20.1</code> and Fabric API for Minecraft <code>26.3.x</code> or <code>26.4.1</code>.</li>
+          <li>Install Fabric Loader <code>0.20.1</code> and Fabric API for Minecraft <code>26.1</code>, <code>26.1.2</code>, <code>26.2</code>, <code>26.3</code>, <code>26.4</code> or <code>26.4.1</code>.</li>
           <li>Place <code>sodium-fabric-0.9.4-mc26.4.jar</code> (or the matching 26.3 build) in your <code>mods/</code> folder.</li>
-          <li>Drop the matching FCR jar (<code>fcr-0.1.3+26.3.jar</code> or <code>fcr-0.1.3+26.4.1.jar</code>) into <code>mods/</code>.</li>
+          <li>Drop the matching FCR jar <code>fcr-0.1.3+&lt;version&gt;.jar</code> into <code>mods/</code>.</li>
           <li>Launch Minecraft. FCR loads its bundled Rust native library automatically and enables defaults out of the box.</li>
         </ol>
         <div class="callout">
           <div class="callout-title">Cross-version packaging</div>
-          The compiled Rust native library is identical across Minecraft <code>26.3.x</code> and <code>26.4.x</code>; only the Java integration jar is built per Stonecutter version node.
+          The compiled Rust native library is identical across Minecraft <code>26.1–26.3</code> and <code>26.4.x</code>; only the Java integration jar is built per Stonecutter version node.
         </div>
       </section>
 
@@ -1111,7 +1111,7 @@
             <!-- Sodium box -->
             <rect x="12" y="24" width="204" height="136" rx="10" fill="var(--surface-subtle)" stroke="var(--accent-border)" stroke-width="1.5"/>
             <text x="114" y="52" text-anchor="middle" fill="var(--accent)" font-size="11" font-weight="700" font-family="ui-monospace, monospace">PRIMARY RENDERER</text>
-            <text x="114" y="76" text-anchor="middle" fill="var(--text)" font-size="15" font-weight="600">Sodium 0.9.4+</text>
+            <text x="114" y="76" text-anchor="middle" fill="var(--text)" font-size="15" font-weight="600">Sodium 0.8.8+ on 26.1, 0.9.4+ on 26.1.2+</text>
             <text x="114" y="102" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5">Shaders · RenderPearl GPU</text>
             <text x="114" y="120" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5">Chunk Meshing · Buffers</text>
             <text x="114" y="138" text-anchor="middle" fill="var(--text-secondary)" font-size="11.5">FRAPI · Iris Compatibility</text>
@@ -1402,7 +1402,7 @@ compatibility.safeFallback=true</code></pre>
       <!-- BUILDING -->
       <section id="building" data-section="Building from Source">
         <h2>Building from Source</h2>
-        <p>Requirements: <strong>JDK 25</strong>, <strong>Gradle 9.9</strong>, <strong>Rust (Cargo)</strong>, and the repository's Stonecutter configuration (<code>versions/26.3</code> and <code>versions/26.4.1</code>).</p>
+        <p>Requirements: <strong>JDK 25</strong>, <strong>Gradle 9.9</strong>, <strong>Rust (Cargo)</strong>, and the repository's Stonecutter configuration (<code>versions/26.1</code> through <code>versions/26.4.1</code>).</p>
 
         <div class="code-block">
           <div class="code-header">
@@ -1414,7 +1414,7 @@ cargo build --release --manifest-path native/Cargo.toml
 Copy-Item -Force native/target/release/fcr_native.dll src/main/resources/native/windows-x86_64/fcr_native.dll
 
 gradle :26.4.1:test          # Minecraft 26.4.x build + unit tests
-gradle :26.3:build           # Minecraft 26.3.x build
+gradle :26.3:build           # Minecraft 26.1–26.3 build
 gradle :26.4.1:runClient     # Launch dev client (26.4.1)</code></pre>
         </div>
 
@@ -1474,7 +1474,7 @@ gradle :26.4.1:runClient     # Launch dev client (26.4.1)</code></pre>
 
       <footer class="footer">
         <span>FCR — Fast Chunk Renderer · v0.1.3</span>
-        <span>Minecraft 26.3.x / 26.4.x · Sodium 0.9.4+ · Apache 2.0</span>
+        <span>Minecraft 26.1–26.4.1 · Sodium 0.8.8+ on 26.1, 0.9.4+ on 26.1.2+ · Apache 2.0</span>
       </footer>
 
     </article>
