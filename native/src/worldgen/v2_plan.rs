@@ -1,0 +1,1351 @@
+use std::collections::HashMap;
+
+use super::density::DensityVolume;
+use super::v2_density::{
+    decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_DOMAIN_WARP,
+};
+use super::v2_noise::{NoiseStackV2, PosFactory, Rng};
+use super::v2_surface::{
+    clamped_map, decode_surface, BiomeNoises, BiomeProps, ColumnNoiseCache, EvalCtx, Mth_map,
+    SurfaceEnv, SurfaceProgram, Zone,
+};
+
+pub const SOLID: u32 = u32::MAX;
+pub const AIR: u32 = 0;
+pub const WAY_BELOW_MIN_Y: i32 = -2032 << 4;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PaletteFlags {
+    pub is_fluid: bool,
+    pub is_uncarvable: bool,
+    pub is_dirt: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AquiferRoots {
+    pub barrier: usize,
+    pub floodedness: usize,
+    pub spread: usize,
+    pub lava: usize,
+    pub exclusion: usize,
+    pub surface_level: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Carry {
+    pub min_y: i32,
+    pub height: i32,
+    pub flags: u8,
+    pub sea_level: i32,
+    pub lava_level: i32,
+    pub water_id: u32,
+    pub lava_id: u32,
+    pub final_root: usize,
+    pub prelim_root: usize,
+    pub chunk_surface_root: usize,
+    pub aquifer: Option<AquiferRoots>,
+    pub aquifer_factory: PosFactory,
+    pub surface_noise: usize,
+    pub surface_secondary: usize,
+    pub clay_offset: usize,
+    pub ext_stacks: [usize; 6],
+    pub surface_factory: PosFactory,
+    pub ore_factory: PosFactory,
+    pub eroded_hash: u64,
+    pub frozen_hash: u64,
+    pub deep_frozen_hash: u64,
+    pub packed_ice: u32,
+    pub snow_block: u32,
+}
+
+pub struct PlanV2 {
+    pub carry: Carry,
+    pub clay_bands: Vec<u32>,
+    pub palette: Vec<PaletteFlags>,
+    pub program: DensityProgramV2,
+    pub surface: SurfaceProgram,
+    pub pool: Vec<Vec<f32>>,
+}
+
+fn read_factory(r: &mut super::v2_surface::Reader) -> Result<PosFactory, String> {
+    let kind = r.u8()?;
+    let lo = r.u64()?;
+    let hi = r.u64()?;
+    Ok(if kind == 1 {
+        PosFactory::Legacy { seed: lo }
+    } else {
+        PosFactory::Xoro { lo, hi }
+    })
+}
+
+pub fn decode_plan(bytes: &[u8]) -> Result<PlanV2, String> {
+    let mut r = super::v2_surface::Reader::new(bytes);
+    let magic = r.bytes(4)?;
+    if magic != b"FCV2" {
+        return Err("bad plan magic".to_string());
+    }
+    let version = r.u32()?;
+    if version != 1 {
+        return Err(format!("unsupported plan version {}", version));
+    }
+    let flags = r.u8()?;
+    let sea_level = r.i32()?;
+    let lava_level = r.i32()?;
+    let min_y = r.i32()?;
+    let height = r.i32()?;
+    let water_id = r.u32()?;
+    let lava_id = r.u32()?;
+    let final_root = r.u32()? as usize;
+    let prelim_root = r.u32()? as usize;
+    let chunk_surface_root = r.u32()? as usize;
+    let has_aquifer = r.u8()?;
+    let aquifer = if has_aquifer != 0 {
+        Some(AquiferRoots {
+            barrier: r.u32()? as usize,
+            floodedness: r.u32()? as usize,
+            spread: r.u32()? as usize,
+            lava: r.u32()? as usize,
+            exclusion: r.u32()? as usize,
+            surface_level: r.u32()? as usize,
+        })
+    } else {
+        None
+    };
+    let aquifer_factory = read_factory(&mut r)?;
+    let surface_noise = r.u32()? as usize;
+    let surface_secondary = r.u32()? as usize;
+    let clay_offset = r.u32()? as usize;
+    let mut ext_stacks = [0usize; 6];
+    for s in ext_stacks.iter_mut() {
+        *s = r.u32()? as usize;
+    }
+    let surface_factory = read_factory(&mut r)?;
+    let ore_factory = read_factory(&mut r)?;
+    let mut clay_bands = Vec::with_capacity(192);
+    for _ in 0..192 {
+        clay_bands.push(r.u32()?);
+    }
+    let eroded_hash = r.u64()?;
+    let frozen_hash = r.u64()?;
+    let deep_frozen_hash = r.u64()?;
+    let packed_ice = r.u32()?;
+    let snow_block = r.u32()?;
+    let palette_len = r.u32()? as usize;
+    let mut palette = Vec::with_capacity(palette_len);
+    for _ in 0..palette_len {
+        let f = r.u8()?;
+        palette.push(PaletteFlags {
+            is_fluid: f & 1 != 0,
+            is_uncarvable: f & 2 != 0,
+            is_dirt: f & 4 != 0,
+        });
+    }
+    let stack_count = r.u32()? as usize;
+    let mut noises = Vec::with_capacity(stack_count);
+    for _ in 0..stack_count {
+        let layer_count = r.u32()? as usize;
+        let mut layers = Vec::with_capacity(layer_count);
+        for _ in 0..layer_count {
+            let kind = r.u8()?;
+            let freq = r.f64()?;
+            let amp = r.f32()?;
+            let offset_scale = r.f64()?;
+            let has_fudge = r.u8()? != 0;
+            let fudge = if has_fudge { Some(r.f64()?) } else { None };
+            let (lo, hi, raw_perms, raw_offsets) = if kind == 2 {
+                let b = r.bytes(256)?;
+                let mut perms = [0u8; 256];
+                perms.copy_from_slice(b);
+                let offsets = [r.f64()?, r.f64()?, r.f64()?];
+                (0u64, 0u64, Some(perms), Some(offsets))
+            } else {
+                (r.u64()?, r.u64()?, None, None)
+            };
+            let layer = decode_noise_layer(
+                kind,
+                freq,
+                amp,
+                offset_scale,
+                fudge,
+                lo,
+                hi,
+                raw_perms,
+                raw_offsets,
+            )
+            .ok_or_else(|| "bad noise layer".to_string())?;
+            layers.push(layer);
+        }
+        noises.push(NoiseStackV2 { layers });
+    }
+    let node_count = r.u32()? as usize;
+    let mut nodes = Vec::with_capacity(node_count);
+    for _ in 0..node_count {
+        let op = r.u8()?;
+        if op == OP_DOMAIN_WARP {
+            return Err("domain warp is not supported".to_string());
+        }
+        let mut a = [0.0_f64; 8];
+        for v in a.iter_mut() {
+            *v = r.f64()?;
+        }
+        nodes.push(Node { op, a });
+    }
+    let spline_count = r.u32()? as usize;
+    let mut splines = Vec::with_capacity(spline_count);
+    for _ in 0..spline_count {
+        let kind = r.u8()?;
+        if kind == 0 {
+            splines.push(SplineNode::Constant(r.f32()?));
+        } else {
+            let coordinate = r.u32()? as usize;
+            let n = r.u32()? as usize;
+            let mut locations = Vec::with_capacity(n);
+            for _ in 0..n {
+                locations.push(r.f32()?);
+            }
+            let mut derivatives = Vec::with_capacity(n);
+            for _ in 0..n {
+                derivatives.push(r.f32()?);
+            }
+            let mut values = Vec::with_capacity(n);
+            for _ in 0..n {
+                values.push(r.u32()? as usize);
+            }
+            splines.push(SplineNode::Multipoint {
+                coordinate,
+                locations,
+                derivatives,
+                values,
+            });
+        }
+    }
+    let surface = decode_surface(r.rest())?;
+    let program = DensityProgramV2 {
+        noises,
+        nodes,
+        splines,
+    };
+    if height <= 0 || height % 16 != 0 {
+        return Err("bad height".to_string());
+    }
+    let carry = Carry {
+        min_y,
+        height,
+        flags,
+        sea_level,
+        lava_level,
+        water_id,
+        lava_id,
+        final_root,
+        prelim_root,
+        chunk_surface_root,
+        aquifer,
+        aquifer_factory,
+        surface_noise,
+        surface_secondary,
+        clay_offset,
+        ext_stacks,
+        surface_factory,
+        ore_factory,
+        eroded_hash,
+        frozen_hash,
+        deep_frozen_hash,
+        packed_ice,
+        snow_block,
+    };
+    Ok(PlanV2 {
+        carry,
+        clay_bands,
+        palette,
+        program,
+        surface,
+        pool: Vec::new(),
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FluidStatus {
+    fluid_level: i32,
+    fluid_type: u32,
+}
+
+impl FluidStatus {
+    fn at(&self, y: i32) -> u32 {
+        if y < self.fluid_level {
+            self.fluid_type
+        } else {
+            AIR
+        }
+    }
+}
+
+struct AquiferV2<'a> {
+    program: &'a DensityProgramV2,
+    roots: AquiferRoots,
+    min_grid_x: i32,
+    min_grid_y: i32,
+    min_grid_z: i32,
+    grid_size_x: i32,
+    grid_size_y: i32,
+    grid_size_z: i32,
+    locations: Vec<Option<[i32; 3]>>,
+    statuses: Vec<Option<FluidStatus>>,
+    surface_cache: HashMap<(i32, i32), i32>,
+    skip_above_y: i32,
+    factory: PosFactory,
+    sea_level: i32,
+    lava_level: i32,
+    water_id: u32,
+    lava_id: u32,
+    fluids_enabled: bool,
+    should_schedule: bool,
+}
+
+const SURFACE_SAMPLING_OFFSETS: [(i32, i32); 13] = [
+    (0, 0),
+    (-2, -1),
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+    (-3, 0),
+    (-2, 0),
+    (-1, 0),
+    (1, 0),
+    (-2, 1),
+    (-1, 1),
+    (0, 1),
+    (1, 1),
+];
+
+const FLOWING_UPDATE_SIMILARITY: f64 = -0.76;
+
+impl<'a> AquiferV2<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        program: &'a DensityProgramV2,
+        roots: AquiferRoots,
+        factory: PosFactory,
+        min_block_x: i32,
+        min_block_y: i32,
+        min_block_z: i32,
+        max_block_x: i32,
+        max_block_y: i32,
+        max_block_z: i32,
+        sea_level: i32,
+        lava_level: i32,
+        water_id: u32,
+        lava_id: u32,
+        fluids_enabled: bool,
+    ) -> Self {
+        let min_grid_x = (min_block_x - 5) >> 4;
+        let max_grid_x = ((max_block_x - 5) >> 4) + 1;
+        let grid_size_x = max_grid_x - min_grid_x + 1;
+        let min_grid_y = (min_block_y + 1).div_euclid(12) - 1;
+        let max_grid_y = ((max_block_y + 1).div_euclid(12)) + 1;
+        let grid_size_y = max_grid_y - min_grid_y + 1;
+        let min_grid_z = (min_block_z - 5) >> 4;
+        let max_grid_z = ((max_block_z - 5) >> 4) + 1;
+        let grid_size_z = max_grid_z - min_grid_z + 1;
+        let total = (grid_size_x * grid_size_y * grid_size_z) as usize;
+        let mut aq = Self {
+            program,
+            roots,
+            min_grid_x,
+            min_grid_y,
+            min_grid_z,
+            grid_size_x,
+            grid_size_y,
+            grid_size_z,
+            locations: vec![None; total],
+            statuses: vec![None; total],
+            surface_cache: HashMap::new(),
+            skip_above_y: i32::MIN,
+            factory,
+            sea_level,
+            lava_level,
+            water_id,
+            lava_id,
+            fluids_enabled,
+            should_schedule: false,
+        };
+        let max_surface = aq.max_surface_level(
+            (min_grid_x << 4) + 0,
+            (min_grid_z << 4) + 0,
+            (max_grid_x << 4) + 9,
+            (max_grid_z << 4) + 9,
+        );
+        let max_adjusted = max_surface + 8;
+        let skip_grid_y = (max_adjusted + 12).div_euclid(12) + 1;
+        aq.skip_above_y = skip_grid_y * 12 + 11 - 1;
+        aq
+    }
+
+    fn global_fluid_at(&self, _x: i32, y: i32, _z: i32) -> FluidStatus {
+        if !self.fluids_enabled {
+            return FluidStatus {
+                fluid_level: i32::MIN,
+                fluid_type: AIR,
+            };
+        }
+        if y < (-54).min(self.sea_level) {
+            FluidStatus {
+                fluid_level: self.lava_level,
+                fluid_type: self.lava_id,
+            }
+        } else {
+            FluidStatus {
+                fluid_level: self.sea_level,
+                fluid_type: self.water_id,
+            }
+        }
+    }
+
+    fn surface_level(&mut self, block_x: i32, block_z: i32) -> i32 {
+        let qx = (block_x >> 2) << 2;
+        let qz = (block_z >> 2) << 2;
+        if let Some(v) = self.surface_cache.get(&(qx, qz)) {
+            return *v;
+        }
+        let val = self
+            .program
+            .eval_point(self.roots.surface_level, qx, 0, qz);
+        let v = val.floor() as i32;
+        self.surface_cache.insert((qx, qz), v);
+        v
+    }
+
+    fn max_surface_level(
+        &mut self,
+        min_block_x: i32,
+        min_block_z: i32,
+        max_block_x: i32,
+        max_block_z: i32,
+    ) -> i32 {
+        let min_qx = min_block_x >> 2;
+        let max_qx = max_block_x >> 2;
+        let min_qz = min_block_z >> 2;
+        let max_qz = max_block_z >> 2;
+        let vol = DensityVolume::with_step(
+            (max_qx - min_qx + 1) as usize,
+            1,
+            (max_qz - min_qz + 1) as usize,
+            min_qx * 4,
+            0,
+            min_qz * 4,
+            4,
+            1,
+            4,
+        );
+        let vals = self.program.eval_sub(&vol, self.roots.surface_level);
+        let mut max_y = i32::MIN;
+        let mut idx = 0usize;
+        for x in 0..vol.size_x {
+            for z in 0..vol.size_z {
+                let level = vals[idx].floor() as i32;
+                idx += 1;
+                let qx = vol.block_x(x);
+                let qz = vol.block_z(z);
+                self.surface_cache.insert((qx, qz), level);
+                if level > max_y {
+                    max_y = level;
+                }
+            }
+        }
+        max_y
+    }
+
+    fn get_index(&self, gx: i32, gy: i32, gz: i32) -> usize {
+        let x = gx - self.min_grid_x;
+        let y = gy - self.min_grid_y;
+        let z = gz - self.min_grid_z;
+        ((y * self.grid_size_z + z) * self.grid_size_x + x) as usize
+    }
+
+    fn get_status(&mut self, index: usize) -> FluidStatus {
+        if let Some(s) = self.statuses[index] {
+            return s;
+        }
+        let loc = self.locations[index].unwrap_or([0, 0, 0]);
+        let s = self.compute_fluid(loc[0], loc[1], loc[2]);
+        self.statuses[index] = Some(s);
+        s
+    }
+
+    fn compute_fluid(&mut self, x: i32, y: i32, z: i32) -> FluidStatus {
+        let global_fluid = self.global_fluid_at(x, y, z);
+        let mut lowest = i32::MAX;
+        let top = y + 12;
+        let bottom = y - 12;
+        let mut center_under = false;
+        for (ox, oz) in SURFACE_SAMPLING_OFFSETS {
+            let sample_x = x + (ox << 4);
+            let sample_z = z + (oz << 4);
+            let surface = self.surface_level(sample_x, sample_z);
+            let adjusted = surface + 8;
+            let start = ox == 0 && oz == 0;
+            if start && bottom > adjusted {
+                return global_fluid;
+            }
+            let pokes = top > adjusted;
+            if pokes || start {
+                let gfs = self.global_fluid_at(sample_x, adjusted, sample_z);
+                if gfs.at(adjusted) != AIR {
+                    if start {
+                        center_under = true;
+                    }
+                    if pokes {
+                        return gfs;
+                    }
+                }
+            }
+            if surface < lowest {
+                lowest = surface;
+            }
+        }
+        let fluid_surface = self.compute_surface_level(
+            x, y, z, global_fluid, lowest, center_under,
+        );
+        let fluid_type = self.compute_fluid_type(x, y, z, global_fluid, fluid_surface);
+        FluidStatus {
+            fluid_level: fluid_surface,
+            fluid_type,
+        }
+    }
+
+    fn compute_surface_level(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        global_fluid: FluidStatus,
+        lowest: i32,
+        center_under: bool,
+    ) -> i32 {
+        let (partially, fully);
+        if self.program.eval_point(self.roots.exclusion, x, y, z) as f64 > 0.0 {
+            partially = -1.0;
+            fully = -1.0;
+        } else {
+            let distance = (lowest + 8) - y;
+            let factor = if center_under {
+                clamped_map(distance as f64, 0.0, 64.0, 1.0, 0.0)
+            } else {
+                0.0
+            };
+            let flooded = (self.program.eval_point(self.roots.floodedness, x, y, z) as f64)
+                .clamp(-1.0, 1.0);
+            let fully_th = Mth_map(factor, 1.0, 0.0, -0.3, 0.8);
+            let partially_th = Mth_map(factor, 1.0, 0.0, -0.8, 0.4);
+            partially = flooded - partially_th;
+            fully = flooded - fully_th;
+        }
+        if fully > 0.0 {
+            global_fluid.fluid_level
+        } else if partially > 0.0 {
+            self.compute_randomized_surface_level(x, y, z, lowest)
+        } else {
+            WAY_BELOW_MIN_Y
+        }
+    }
+
+    fn compute_randomized_surface_level(&self, x: i32, y: i32, z: i32, lowest: i32) -> i32 {
+        let cx = x.div_euclid(16);
+        let cy = y.div_euclid(40);
+        let cz = z.div_euclid(16);
+        let middle = cy * 40 + 20;
+        let spread = (self.program.eval_point(self.roots.spread, cx, cy, cz) as f64) * 10.0_f32 as f64;
+        let quantized = ((spread / 3.0 + 0.5).floor() as i32) * 3;
+        let target = middle + quantized;
+        lowest.min(target)
+    }
+
+    fn compute_fluid_type(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        global_fluid: FluidStatus,
+        fluid_surface: i32,
+    ) -> u32 {
+        let mut fluid_type = global_fluid.fluid_type;
+        if fluid_surface <= -10 && fluid_surface != WAY_BELOW_MIN_Y && global_fluid.fluid_type != self.lava_id {
+            let cx = x.div_euclid(64);
+            let cy = y.div_euclid(40);
+            let cz = z.div_euclid(64);
+            let lava_noise = self.program.eval_point(self.roots.lava, cx, cy, cz) as f64;
+            if lava_noise.abs() > 0.3 {
+                fluid_type = self.lava_id;
+            }
+        }
+        fluid_type
+    }
+
+    fn similar(d1: i32, d2: i32) -> f64 {
+        1.0 - (d2 - d1) as f64 / 25.0
+    }
+
+    fn compute_substance(&mut self, x: i32, y: i32, z: i32, density: f64) -> u32 {
+        if density > 0.0 {
+            self.should_schedule = false;
+            return SOLID;
+        }
+        let global = self.global_fluid_at(x, y, z);
+        if y > self.skip_above_y {
+            self.should_schedule = false;
+            return global.at(y);
+        }
+        if global.at(y) == self.lava_id && self.lava_id != 0 && global.fluid_type == self.lava_id {
+            self.should_schedule = false;
+            return if self.fluids_enabled { self.lava_id } else { AIR };
+        }
+        let x_anchor = (x - 5) >> 4;
+        let y_anchor = (y + 1).div_euclid(12);
+        let z_anchor = (z - 5) >> 4;
+        let mut d1 = i32::MAX;
+        let mut d2 = i32::MAX;
+        let mut d3 = i32::MAX;
+        let mut d4 = i32::MAX;
+        let mut c1 = 0usize;
+        let mut c2 = 0usize;
+        let mut c3 = 0usize;
+        let mut c4 = 0usize;
+        for x1 in 0..=1 {
+            for y1 in -1..=1 {
+                for z1 in 0..=1 {
+                    let sgx = x_anchor + x1;
+                    let sgy = y_anchor + y1;
+                    let sgz = z_anchor + z1;
+                    let index = self.get_index(sgx, sgy, sgz);
+                    let loc = if let Some(l) = self.locations[index] {
+                        l
+                    } else {
+                        let mut rng = self.factory.at(sgx, sgy, sgz);
+                        let lx = rng.next_i32_bounded(10);
+                        let ly = rng.next_i32_bounded(9);
+                        let lz = rng.next_i32_bounded(10);
+                        let l = [(sgx << 4) + lx, sgy * 12 + ly, (sgz << 4) + lz];
+                        self.locations[index] = Some(l);
+                        l
+                    };
+                    let dx = loc[0] - x;
+                    let dy = loc[1] - y;
+                    let dz = loc[2] - z;
+                    let nd = dx * dx + dy * dy + dz * dz;
+                    if d1 >= nd {
+                        c4 = c3;
+                        c3 = c2;
+                        c2 = c1;
+                        c1 = index;
+                        d4 = d3;
+                        d3 = d2;
+                        d2 = d1;
+                        d1 = nd;
+                    } else if d2 >= nd {
+                        c4 = c3;
+                        c3 = c2;
+                        c2 = index;
+                        d4 = d3;
+                        d3 = d2;
+                        d2 = nd;
+                    } else if d3 >= nd {
+                        c4 = c3;
+                        c3 = index;
+                        d4 = d3;
+                        d3 = nd;
+                    } else if d4 >= nd {
+                        c4 = index;
+                        d4 = nd;
+                    }
+                }
+            }
+        }
+        let status1 = self.get_status(c1);
+        let sim12 = Self::similar(d1, d2);
+        let fluid_state = status1.at(y);
+        let actual = if self.fluids_enabled { fluid_state } else { AIR };
+        if sim12 <= 0.0 {
+            let status2 = self.get_status(c2);
+            self.should_schedule =
+                sim12 >= FLOWING_UPDATE_SIMILARITY && !status_equal(&status1, &status2);
+            return actual;
+        }
+        if fluid_state == self.water_id
+            && self.water_id != 0
+            && self.global_fluid_at(x, y - 1, z).at(y - 1) == self.lava_id
+            && self.lava_id != 0
+            && self.global_fluid_at(x, y - 1, z).fluid_type == self.lava_id
+        {
+            self.should_schedule = true;
+            return actual;
+        }
+        let mut barrier_cached: Option<f64> = None;
+        let status2 = self.get_status(c2);
+        let barrier12 = sim12
+            * self.calculate_pressure(x, y, z, &mut barrier_cached, status1, status2);
+        if density + barrier12 > 0.0 {
+            self.should_schedule = false;
+            return SOLID;
+        }
+        let status3 = self.get_status(c3);
+        let sim13 = Self::similar(d1, d3);
+        if sim13 > 0.0 {
+            let barrier13 = sim12
+                * sim13
+                * self.calculate_pressure(x, y, z, &mut barrier_cached, status1, status3);
+            if density + barrier13 > 0.0 {
+                self.should_schedule = false;
+                return SOLID;
+            }
+        }
+        let sim23 = Self::similar(d2, d3);
+        if sim23 > 0.0 {
+            let barrier23 = sim12
+                * sim23
+                * self.calculate_pressure(x, y, z, &mut barrier_cached, status2, status3);
+            if density + barrier23 > 0.0 {
+                self.should_schedule = false;
+                return SOLID;
+            }
+        }
+        let may12 = !status_equal(&status1, &status2);
+        let may23 = sim23 >= FLOWING_UPDATE_SIMILARITY && !status_equal(&status2, &status3);
+        let may13 = sim13 >= FLOWING_UPDATE_SIMILARITY && !status_equal(&status1, &status3);
+        if may12 || may23 || may13 {
+            self.should_schedule = true;
+        } else if sim13 >= FLOWING_UPDATE_SIMILARITY
+            && Self::similar(d1, d4) >= FLOWING_UPDATE_SIMILARITY
+        {
+            let status4 = self.get_status(c4);
+            self.should_schedule = !status_equal(&status1, &status4);
+        } else {
+            self.should_schedule = false;
+        }
+        actual
+    }
+
+    fn calculate_pressure(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        barrier_cached: &mut Option<f64>,
+        s1: FluidStatus,
+        s2: FluidStatus,
+    ) -> f64 {
+        let t1 = s1.at(y);
+        let t2 = s2.at(y);
+        if (t1 == self.lava_id && t2 == self.water_id)
+            || (t1 == self.water_id && t2 == self.lava_id)
+        {
+            return 2.0;
+        }
+        let diff = (s1.fluid_level - s2.fluid_level).abs();
+        if diff == 0 {
+            return 0.0;
+        }
+        let avg = 0.5 * (s1.fluid_level + s2.fluid_level) as f64;
+        let above = y as f64 + 0.5 - avg;
+        let base = diff as f64 / 2.0;
+        let dist = base - above.abs();
+        let gradient = if above > 0.0 {
+            let c = dist;
+            if c > 0.0 {
+                c / 1.5
+            } else {
+                c / 2.5
+            }
+        } else {
+            let c = 3.0 + dist;
+            if c > 0.0 {
+                c / 3.0
+            } else {
+                c / 10.0
+            }
+        };
+        let noise = if gradient < -2.0 || gradient > 2.0 {
+            0.0
+        } else if let Some(v) = *barrier_cached {
+            v
+        } else {
+            let v = self.program.eval_point(self.roots.barrier, x, y, z) as f64;
+            *barrier_cached = Some(v);
+            v
+        };
+        2.0 * (noise + gradient)
+    }
+}
+
+fn status_equal(a: &FluidStatus, b: &FluidStatus) -> bool {
+    a.fluid_level == b.fluid_level && a.fluid_type == b.fluid_type
+}
+
+fn write_block(out: &mut [u32], _post: &mut [u64], ix: usize, iy: usize, iz: usize, id: u32) {
+    let idx = (iy >> 4) * 4096 + ((iy & 15) << 8) + (iz << 4) + ix;
+    out[idx] = id;
+}
+
+fn mark_post(post: &mut [u64], ix: usize, iy: usize, iz: usize) {
+    let idx = (iy >> 4) * 4096 + ((iy & 15) << 8) + (iz << 4) + ix;
+    post[idx >> 6] |= 1u64 << (idx & 63);
+}
+
+fn chunk_index(ix: usize, iy: usize, iz: usize) -> usize {
+    (iy >> 4) * 4096 + ((iy & 15) << 8) + (iz << 4) + ix
+}
+
+fn carve_is_carved(carve: Option<&[u64]>, words_per_col: usize, ix: usize, iy: usize, iz: usize) -> bool {
+    match carve {
+        None => false,
+        Some(words) => {
+            let col = ix + iz * 16;
+            let w = col * words_per_col + (iy >> 6);
+            (words[w] >> (iy & 63)) & 1 != 0
+        }
+    }
+}
+
+impl PlanV2 {
+    pub fn build_chunk(
+        &mut self,
+        min_x: i32,
+        min_z: i32,
+        carve: Option<&[u64]>,
+        carve_words_per_col: usize,
+        biome_ids: &[u16],
+        biome_props: &[BiomeProps],
+        out_blocks: &mut [u32],
+        out_post: &mut [u64],
+    ) -> Result<(), String> {
+        let carry = self.carry;
+        let height = carry.height as usize;
+        let min_y = carry.min_y;
+        let sections = height / 16;
+        let total = sections * 4096;
+        if out_blocks.len() != total || biome_ids.len() != total {
+            return Err("bad output length".to_string());
+        }
+        if out_post.len() * 64 < total {
+            return Err("bad post length".to_string());
+        }
+        out_blocks.fill(AIR);
+        out_post.fill(0);
+
+        let vol = DensityVolume::with_step(16, height, 16, min_x, min_y, min_z, 1, 1, 1);
+        let last_node = self.program.nodes.len().saturating_sub(1);
+        let len = vol.size();
+        while self.pool.len() < self.program.nodes.len() {
+            self.pool.push(Vec::new());
+        }
+        for p in self.pool.iter_mut() {
+            p.clear();
+            p.resize(len, 0.0);
+        }
+        self.program.eval_volume(&vol, last_node, &mut self.pool);
+
+        let final_density = self.pool[carry.final_root].clone();
+        let surface_level_root = carry.chunk_surface_root;
+        let surface_level_volume = self.program.eval_sub(
+            &DensityVolume::with_step(16, 1, 16, min_x, 0, min_z, 1, 1, 1),
+            surface_level_root,
+        );
+        let mut ore_buffers: HashMap<u32, Vec<f32>> = HashMap::new();
+        for op in &self.surface.ops {
+            if let super::v2_surface::SurfOp::OreVein {
+                density,
+                richness,
+                gap,
+                ..
+            } = op
+            {
+                for n in [density, richness, gap] {
+                    if !ore_buffers.contains_key(n) {
+                        ore_buffers.insert(*n, self.program.eval_sub(&vol, *n as usize));
+                    }
+                }
+            }
+        }
+        let biome_noises = BiomeNoises::new();
+        let mut aquifer = carry.aquifer.map(|roots| {
+            AquiferV2::new(
+                &self.program,
+                roots,
+                carry.aquifer_factory,
+                min_x,
+                min_y,
+                min_z,
+                min_x + 15,
+                min_y + carry.height - 1,
+                min_z + 15,
+                carry.sea_level,
+                carry.lava_level,
+                carry.water_id,
+                carry.lava_id,
+                carry.flags & 1 != 0,
+            )
+        });
+
+        let density_at = |ix: usize, iy: usize, iz: usize| -> f64 {
+            final_density[chunk_index_with(ix, iy, iz, height) as usize] as f64
+        };
+        let mut column_max_ys = vec![-1i32; 256];
+        for z in 0..16usize {
+            for x in 0..16usize {
+                let bx = min_x + x as i32;
+                let bz = min_z + z as i32;
+                let mut max_y = -1i32;
+                for iy in (0..height).rev() {
+                    let by = min_y + iy as i32;
+                    let block = match aquifer.as_mut() {
+                        Some(aq) => aq.compute_substance(bx, by, bz, density_at(x, iy, z)),
+                        None => {
+                            if density_at(x, iy, z) > 0.0 {
+                                SOLID
+                            } else if carry.flags & 1 != 0 {
+                                if by < (-54).min(carry.sea_level) {
+                                    if by < carry.lava_level {
+                                        carry.lava_id
+                                    } else {
+                                        AIR
+                                    }
+                                } else if by < carry.sea_level {
+                                    carry.water_id
+                                } else {
+                                    AIR
+                                }
+                            } else {
+                                AIR
+                            }
+                        }
+                    };
+                    if block != AIR {
+                        max_y = iy as i32;
+                        break;
+                    }
+                }
+                column_max_ys[x + z * 16] = max_y;
+            }
+        }
+
+        let mut column_blocks: Vec<u32> = vec![AIR; height];
+        let mut column_fluid_updates: Vec<bool> = vec![false; height];
+        let stack_count = self.program.noises.len();
+        let carve_disabled = carve.is_none();
+
+        for z in 0..16usize {
+            for x in 0..16usize {
+                let bx = min_x + x as i32;
+                let bz = min_z + z as i32;
+                let max_y = column_max_ys[x + z * 16];
+                column_blocks.fill(AIR);
+                column_fluid_updates.fill(false);
+                let gx_right = column_max_ys[(x + 1).min(15) + z * 16];
+                let gx_left = column_max_ys[x.saturating_sub(1) + z * 16];
+                let gz_right = column_max_ys[x + (z + 1).min(15) * 16];
+                let gz_left = column_max_ys[x + z.saturating_sub(1) * 16];
+                let surface_gradient_x = gx_right - gx_left;
+                let surface_gradient_z = gz_right - gz_left;
+                let mut top_index_y = max_y;
+                if max_y >= 0 {
+                    for iy in 0..=max_y as usize {
+                        let by = min_y + iy as i32;
+                        let block = match aquifer.as_mut() {
+                            Some(aq) => aq.compute_substance(bx, by, bz, density_at(x, iy, z)),
+                            None => {
+                                if density_at(x, iy, z) > 0.0 {
+                                    SOLID
+                                } else if carry.flags & 1 != 0 {
+                                    if by < (-54).min(carry.sea_level) {
+                                        if by < carry.lava_level {
+                                            carry.lava_id
+                                        } else {
+                                            AIR
+                                        }
+                                    } else if by < carry.sea_level {
+                                        carry.water_id
+                                    } else {
+                                        AIR
+                                    }
+                                } else {
+                                    AIR
+                                }
+                            }
+                        };
+                        if block == AIR {
+                            continue;
+                        }
+                        column_blocks[iy] = block;
+                        if block != SOLID {
+                            let schedule = aquifer.as_ref().map(|a| a.should_schedule).unwrap_or(false);
+                            if schedule {
+                                column_fluid_updates[iy] = true;
+                            }
+                        }
+                    }
+                }
+                let initial_height = if top_index_y >= 0 {
+                    min_y + top_index_y + 1
+                } else {
+                    min_y
+                };
+                let biome_y = initial_height.clamp(min_y, min_y + carry.height - 1);
+                let initial_biome_id =
+                    biome_ids[chunk_index(x, (biome_y - min_y) as usize, z)] as usize;
+                let initial_biome = biome_props
+                    .get(initial_biome_id)
+                    .copied()
+                    .unwrap_or(BiomeProps {
+                        hash: 0,
+                        temperature: 0.8,
+                        modifier: 0,
+                    });
+                let surface_z = Zone {
+                    block_x: bx,
+                    block_z: bz,
+                    surface_depth: 0,
+                    surface_secondary: 0.0,
+                    min_surface_level: 0,
+                    gradient_x: surface_gradient_x,
+                    gradient_z: surface_gradient_z,
+                };
+
+                if initial_biome.hash == carry.eroded_hash && top_index_y >= 0 {
+                    extend_eroded_badlands(
+                        &mut column_blocks,
+                        &mut top_index_y,
+                        min_y,
+                        height,
+                        &self.program.noises,
+                        carry.ext_stacks,
+                        bx,
+                        bz,
+                        carry.water_id,
+                    );
+                }
+
+                let mut rng_surface = carry.surface_factory.at(bx, 0, bz);
+                let surf_noise_val =
+                    self.program.noises[carry.surface_noise].get(bx as f64, 0.0, bz as f64) as f64;
+                let surface_depth = (surf_noise_val * 2.75
+                    + 3.0
+                    + rng_surface.next_f64() * 0.25) as i32;
+                let surface_secondary = self.program.noises[carry.surface_secondary]
+                    .get(bx as f64, 0.0, bz as f64) as f64;
+                let prelim_level = surface_level_volume[x * 16 + z];
+                let min_surface_level = prelim_level.floor() as i32 + surface_depth - 8;
+                let zone = Zone {
+                    block_x: bx,
+                    block_z: bz,
+                    surface_depth,
+                    surface_secondary,
+                    min_surface_level,
+                    gradient_x: surface_gradient_x,
+                    gradient_z: surface_gradient_z,
+                };
+                let _ = surface_z;
+                let mut cache = ColumnNoiseCache::new(stack_count, bx, bz);
+                let mut ore_cache: HashMap<u32, f32> = HashMap::new();
+                let col_carve = if carve_disabled {
+                    None
+                } else {
+                    carve
+                };
+                let mut solid_above = 0i32;
+                let mut fluid_height = i32::MIN;
+                let mut next_ceiling_y = i32::MAX;
+                let mut carved_top_block = false;
+                let _ = col_carve;
+                for iy in (0..=top_index_y.max(-1)).rev() {
+                    if iy < 0 || iy as usize >= height {
+                        continue;
+                    }
+                    let iyu = iy as usize;
+                    let by = min_y + iy;
+                    let carved = carve_is_carved(carve, carve_words_per_col, x, iyu, z);
+                    let noise_block = column_blocks[iyu];
+                    if noise_block == AIR {
+                        solid_above = 0;
+                        fluid_height = i32::MIN;
+                        carved_top_block &= carved;
+                        continue;
+                    }
+                    if noise_block != SOLID {
+                        if fluid_height == i32::MIN {
+                            fluid_height = by + 1;
+                        }
+                        write_block(out_blocks, out_post, x, iyu, z, noise_block);
+                        if column_fluid_updates[iyu] {
+                            mark_post(out_post, x, iyu, z);
+                        }
+                        carved_top_block &= carved;
+                        continue;
+                    }
+                    if iy <= next_ceiling_y {
+                        next_ceiling_y = ceiling_below_index(&column_blocks, iy);
+                    }
+                    solid_above += 1;
+                    let solid_below = iy - next_ceiling_y + 1;
+                    let biome_id = biome_ids[chunk_index(x, iyu, z)] as usize;
+                    let biome = biome_props[biome_id];
+                    let mut ec = EvalCtx {
+                        zone: Zone {
+                            block_x: zone.block_x,
+                            block_z: zone.block_z,
+                            surface_depth: zone.surface_depth,
+                            surface_secondary: zone.surface_secondary,
+                            min_surface_level: zone.min_surface_level,
+                            gradient_x: zone.gradient_x,
+                            gradient_z: zone.gradient_z,
+                        },
+                        ix: x,
+                        iy: iyu,
+                        iz: z,
+                        block_y: by,
+                        stone_depth_above: solid_above,
+                        stone_depth_below: solid_below,
+                        water_height: fluid_height,
+                        biome,
+                        sea_level: carry.sea_level,
+                    };
+                    let env = SurfaceEnv {
+                        stacks: &self.program.noises,
+                        clay_offset_stack: carry.clay_offset,
+                        clay_bands: &self.clay_bands,
+                        volume_height: height,
+                        ore_buffers: &ore_buffers,
+                        ore_factory: carry.ore_factory,
+                        biome_noises: &biome_noises,
+                    };
+                    let mut block = self.surface.evaluate(&mut ec, &env, &mut cache, &mut ore_cache);
+                    if carved
+                        && (block.is_none()
+                            || !self
+                                .palette
+                                .get(block.unwrap() as usize)
+                                .map(|f| f.is_uncarvable)
+                                .unwrap_or(false))
+                    {
+                        let aq_block = match aquifer.as_mut() {
+                            Some(aq) => aq.compute_substance(bx, by, bz, 0.0),
+                            None => AIR,
+                        };
+                        if aq_block == AIR {
+                            carved_top_block |= solid_above == 1;
+                            continue;
+                        }
+                        if aq_block != SOLID {
+                            carved_top_block |= solid_above == 1;
+                            write_block(out_blocks, out_post, x, iyu, z, aq_block);
+                            let schedule =
+                                aquifer.as_ref().map(|a| a.should_schedule).unwrap_or(false);
+                            if schedule {
+                                mark_post(out_post, x, iyu, z);
+                            }
+                            continue;
+                        }
+                    }
+                    if carved_top_block {
+                        if let Some(id) = block {
+                            let is_dirt = self
+                                .palette
+                                .get(id as usize)
+                                .map(|f| f.is_dirt)
+                                .unwrap_or(false);
+                            if is_dirt {
+                                ec.stone_depth_above = 1;
+                                ec.stone_depth_below = solid_below;
+                                ec.water_height = fluid_height;
+                                block = self
+                                    .surface
+                                    .evaluate(&mut ec, &env, &mut cache, &mut ore_cache);
+                            }
+                        }
+                        carved_top_block = false;
+                    }
+                    if let Some(id) = block {
+                        write_block(out_blocks, out_post, x, iyu, z, id);
+                        let is_fluid = self
+                            .palette
+                            .get(id as usize)
+                            .map(|f| f.is_fluid)
+                            .unwrap_or(false);
+                        if is_fluid {
+                            mark_post(out_post, x, iyu, z);
+                        }
+                    }
+                }
+                if initial_biome.hash == carry.frozen_hash
+                    || initial_biome.hash == carry.deep_frozen_hash
+                {
+                    extend_frozen_ocean(
+                        out_blocks,
+                        out_post,
+                        carve,
+                        carve_words_per_col,
+                        min_surface_level,
+                        initial_biome,
+                        bx,
+                        bz,
+                        initial_height,
+                        &self.program.noises,
+                        &carry,
+                        &biome_noises,
+                        x,
+                        z,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn chunk_index_with(ix: usize, iy: usize, iz: usize, _height: usize) -> usize {
+    chunk_index(ix, iy, iz)
+}
+
+fn ceiling_below_index(blocks: &[u32], iy: i32) -> i32 {
+    let mut probe = iy - 1;
+    while probe >= 0 {
+        if blocks[probe as usize] != SOLID {
+            return probe + 1;
+        }
+        probe -= 1;
+    }
+    WAY_BELOW_MIN_Y
+}
+
+#[allow(clippy::too_many_arguments)]
+fn extend_eroded_badlands(
+    blocks: &mut [u32],
+    top_index_y: &mut i32,
+    min_y: i32,
+    height: usize,
+    noises: &[NoiseStackV2],
+    ext: [usize; 6],
+    bx: i32,
+    bz: i32,
+    water_id: u32,
+) {
+    let bx = bx as f64;
+    let bz = bz as f64;
+    let pillar_surface = (noises[ext[2]].get(bx, 0.0, bz) as f64 * 8.25).abs();
+    let pillar_noise = noises[ext[0]].get(bx * 0.2, 0.0, bz * 0.2);
+    let pillar_buffer = pillar_surface.min((pillar_noise * 15.0_f32) as f64);
+    if pillar_buffer <= 0.0 {
+        return;
+    }
+    let roof = noises[ext[1]].get(bx * 0.75, 0.0, bz * 0.75);
+    let pillar_floor = (roof as f64 * 1.5).abs();
+    let extension_top = 64.0
+        + (pillar_buffer * pillar_buffer * 2.5).min((pillar_floor * 50.0).ceil() + 24.0);
+    let max_block_y = min_y + height as i32 - 1;
+    let start_block_y = (extension_top.floor() as i32).min(max_block_y);
+    let top_block_y = min_y + *top_index_y;
+    if top_block_y + 1 > start_block_y {
+        return;
+    }
+    let mut y = start_block_y;
+    while y >= min_y {
+        let idx = (y - min_y) as usize;
+        let block = blocks[idx];
+        if block == SOLID {
+            break;
+        }
+        if block != AIR && block == water_id && water_id != 0 {
+            return;
+        }
+        y -= 1;
+    }
+    let mut y = start_block_y;
+    while y >= min_y {
+        let idx = (y - min_y) as usize;
+        if blocks[idx] != AIR {
+            break;
+        }
+        blocks[idx] = SOLID;
+        if y - min_y > *top_index_y {
+            *top_index_y = y - min_y;
+        }
+        y -= 1;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn extend_frozen_ocean(
+    out_blocks: &mut [u32],
+    out_post: &mut [u64],
+    carve: Option<&[u64]>,
+    carve_words_per_col: usize,
+    min_surface_level: i32,
+    biome: BiomeProps,
+    bx: i32,
+    bz: i32,
+    initial_height: i32,
+    noises: &[NoiseStackV2],
+    carry: &Carry,
+    biome_noises: &BiomeNoises,
+    x: usize,
+    z: usize,
+) {
+    let min_y = carry.min_y;
+    let height = carry.height;
+    let sea_level = carry.sea_level;
+    let bxf = bx as f64;
+    let bzf = bz as f64;
+    let iceberg_surface = (noises[carry.ext_stacks[5]].get(bxf, 0.0, bzf) as f64 * 8.25).abs();
+    let iceberg_pillar = noises[carry.ext_stacks[3]].get(bxf * 1.28, 0.0, bzf * 1.28);
+    let iceberg = iceberg_surface.min((iceberg_pillar * 15.0_f32) as f64);
+    if iceberg <= 1.8 {
+        return;
+    }
+    let roof_sample = noises[carry.ext_stacks[4]].get(bxf * 1.17, 0.0, bzf * 1.17);
+    let roof = (roof_sample as f64 * 1.5).abs();
+    let mut top = (iceberg * iceberg * 1.2).min((roof * 40.0).ceil() + 14.0);
+    if biome_noises.should_melt(&biome, bx, sea_level, bz, sea_level) {
+        top -= 2.0;
+    }
+    if top <= 2.0 {
+        return;
+    }
+    let extension_bottom = sea_level as f64 - top - 7.0;
+    top += sea_level as f64;
+    let extension_top = top;
+    let mut rng = carry.surface_factory.at(bx, 0, bz);
+    let max_snow_depth = 2 + rng.next_i32_bounded(4);
+    let min_snow_height = sea_level + 18 + rng.next_i32_bounded(10);
+    let mut snow_depth = 0;
+    let start_y = initial_height.max(extension_top as i32 + 1);
+    for y in (min_surface_level..=start_y).rev() {
+        let iy = y - min_y;
+        let block = if iy >= 0 && iy < height {
+            out_blocks[chunk_index(x, iy as usize, z)]
+        } else {
+            AIR
+        };
+        let a = block == AIR && y < extension_top as i32 && rng.next_f64() > 0.01;
+        let proceed = if a {
+            true
+        } else if block == carry.water_id && carry.water_id != 0 {
+            y <= extension_bottom as i32
+                || y >= sea_level
+                || !(rng.next_f64() > 0.15)
+        } else {
+            false
+        };
+        if !proceed {
+            continue;
+        }
+        if iy < 0 || iy >= height {
+            continue;
+        }
+        let id = if snow_depth <= max_snow_depth && y > min_snow_height {
+            snow_depth += 1;
+            carry.snow_block
+        } else {
+            carry.packed_ice
+        };
+        if !carve_is_carved(carve, carve_words_per_col, x, iy as usize, z) {
+            write_block(out_blocks, out_post, x, iy as usize, z, id);
+        }
+    }
+}

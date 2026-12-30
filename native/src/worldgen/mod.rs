@@ -8,3 +8,7 @@ pub mod plan;
 pub mod rng;
 pub mod section;
 pub mod surface;
+pub mod v2_density;
+pub mod v2_noise;
+pub mod v2_plan;
+pub mod v2_surface;

@@ -234,6 +234,12 @@ impl LegacyRandomSource {
         self.seed = ((seed as u64) ^ LEGACY_SCRAMBLE) & LEGACY_MODULUS_MASK;
     }
 
+    pub fn from_state(state: u64) -> Self {
+        Self {
+            seed: state & LEGACY_MODULUS_MASK,
+        }
+    }
+
     #[inline]
     pub fn next_bits(&mut self, bits: u32) -> i32 {
         self.seed = self
