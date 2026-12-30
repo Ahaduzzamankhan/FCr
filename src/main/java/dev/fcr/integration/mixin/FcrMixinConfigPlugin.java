@@ -3,9 +3,12 @@ package dev.fcr.integration.mixin;
 import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.integration.fabric.FabricBootstrap;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
+import org.spongepowered.asm.service.MixinService;
 
 import java.util.List;
 import java.util.Set;
@@ -114,12 +117,14 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
 
     private static boolean hasSodiumScheduleTask3() {
         try {
-            Class<?> type = Class.forName(
-                    "net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkBuilder",
-                    false,
-                    FcrMixinConfigPlugin.class.getClassLoader());
-            for (java.lang.reflect.Method method : type.getDeclaredMethods()) {
-                if (method.getName().equals("scheduleTask") && method.getParameterCount() == 3) {
+            ClassNode node = MixinService.getService().getBytecodeProvider()
+                    .getClassNode("net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkBuilder");
+            if (node == null || node.methods == null) {
+                return false;
+            }
+            for (MethodNode method : node.methods) {
+                if ("scheduleTask".equals(method.name)
+                        && Type.getArgumentTypes(method.desc).length == 3) {
                     return true;
                 }
             }
@@ -130,8 +135,7 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
 
     private static boolean sodiumClassExists(String name) {
         try {
-            Class.forName(name, false, FcrMixinConfigPlugin.class.getClassLoader());
-            return true;
+            return MixinService.getService().getBytecodeProvider().getClassNode(name) != null;
         } catch (Throwable ignored) {
             return false;
         }
