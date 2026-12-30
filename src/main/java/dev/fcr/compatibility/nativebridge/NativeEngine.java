@@ -17,6 +17,8 @@ public final class NativeEngine {
     }
 
     private static final Object LOCK = new Object();
+    private static final Object FACP_LOCK = new Object();
+    private static final Object VISIBILITY_LOCK = new Object();
     private static final SodiumChunkPacer PACER = new SodiumChunkPacer();
     private static Status status = Status.NOT_INITIALIZED;
     private static String detail = "not initialised";
@@ -94,10 +96,20 @@ public final class NativeEngine {
                 available = true;
                 installed = true;
                 status = Status.LOADED;
-                detail = "loaded " + platformId + " (ABI " + abi + (createdBindings.supportsMathExtensions() ? ", math" : "")
-                        + (createdBindings.supportsPacing() ? ", pacing" : "")
-                        + (createdBindings.supportsTranslucentSort() ? ", sorting" : "")
-                        + (createdBindings.supportsRedstone() ? ", redstone" : "") + ") from " + result.detail();
+                String activeSubsystems = (createdBindings.supportsVisGraphBuckets() ? "visibility" : "")
+                        + (createdBindings.supportsMathExtensions() ? ",math" : "")
+                        + (createdBindings.supportsPacing() ? ",pacing" : "")
+                        + (createdBindings.supportsTranslucentSort() ? ",sorting" : "")
+                        + (createdBindings.supportsRedstone() ? ",redstone" : "")
+                        + (createdBindings.supportsFacp() ? ",facp" : "")
+                        + (createdBindings.worldgen() != null ? ",worldgen" : "");
+                if (activeSubsystems.startsWith(",")) {
+                    activeSubsystems = activeSubsystems.substring(1);
+                }
+                detail = "loaded " + platformId + " (ABI " + abi + (activeSubsystems.isEmpty() ? "" : ", " + activeSubsystems) + ") from " + result.detail();
+                System.out.println("[FCR] Native engine initialized: v0.1.3 (ABI " + abi + ", " + platformId
+                        + ", workers=" + poolWorkers + ", profile=" + configuredProfile
+                        + ", scratch=" + (bytesNow / 1024L) + "KiB, active=[" + activeSubsystems + "])");
             } catch (Throwable error) {
                 if (!installed && createdBindings != null) {
                     if (createdHandle != null && createdHandle.address() != 0L) {
@@ -253,53 +265,65 @@ public final class NativeEngine {
     }
 
     public static long resolveVisibility(long[] opaqueWords, int openCells, VisibilityMaskFlood.Scratch javaScratch) {
-        synchronized (LOCK) {
-            if (available && bindings != null && engine.address() != 0L) {
+        Throwable failed = null;
+        synchronized (VISIBILITY_LOCK) {
+            NativeBindings b = bindings;
+            MemorySegment h = engine;
+            if (available && b != null && h.address() != 0L) {
                 try {
-                    return bindings.visibilityOne(engine, opaqueWords, openCells);
+                    return b.visibilityOne(h, opaqueWords, openCells);
                 } catch (Throwable error) {
-                    markFailedLocked("native visibility call failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                    failed = error;
                 }
             }
+        }
+        if (failed != null) {
+            markFailed("native visibility call failed: " + failed.getClass().getSimpleName() + ": " + failed.getMessage());
         }
         return javaScratch.resolve(opaqueWords, openCells);
     }
 
     public static boolean supportsVisGraphBuckets() {
-        synchronized (LOCK) {
-            return available && bindings != null && engine.address() != 0L && bindings.supportsVisGraphBuckets();
-        }
+        NativeBindings b = bindings;
+        return available && b != null && engine.address() != 0L && b.supportsVisGraphBuckets();
     }
 
     public static long[] resolveVisGraphBuckets(long[] opaqueWords) {
-        synchronized (LOCK) {
-            if (!available || bindings == null || engine.address() == 0L
-                    || !bindings.supportsVisGraphBuckets()) {
+        Throwable failed = null;
+        synchronized (VISIBILITY_LOCK) {
+            NativeBindings b = bindings;
+            MemorySegment h = engine;
+            if (!available || b == null || h.address() == 0L || !b.supportsVisGraphBuckets()) {
                 return null;
             }
             try {
                 long[] out = new long[4];
-                int written = bindings.visgraphBuckets(engine, opaqueWords, out);
+                int written = b.visgraphBuckets(h, opaqueWords, out);
                 return written == 4 ? out : null;
             } catch (Throwable error) {
-                markFailedLocked("native visgraph call failed: " + error.getClass().getSimpleName() + ": " + error.getMessage());
-                return null;
+                failed = error;
             }
         }
+        markFailed("native visgraph call failed: " + failed.getClass().getSimpleName() + ": " + failed.getMessage());
+        return null;
     }
 
     public static long resolveNativeOnly(long[] opaqueWords, int openCells) {
-        synchronized (LOCK) {
-            if (!available || bindings == null || engine.address() == 0L) {
+        Throwable failed = null;
+        synchronized (VISIBILITY_LOCK) {
+            NativeBindings b = bindings;
+            MemorySegment h = engine;
+            if (!available || b == null || h.address() == 0L) {
                 return -1L;
             }
             try {
-                return bindings.visibilityOne(engine, opaqueWords, openCells);
+                return b.visibilityOne(h, opaqueWords, openCells);
             } catch (Throwable error) {
-                markFailedLocked("native visibility call failed: " + error);
-                return -1L;
+                failed = error;
             }
         }
+        markFailed("native visibility call failed: " + failed);
+        return -1L;
     }
 
     public static int redstoneObserve(long sectionKey, long nowNanos, long windowNanos) {
@@ -432,26 +456,34 @@ public final class NativeEngine {
     }
 
     private static void shutdownLocked() {
-        if (bindings != null && engine.address() != 0L) {
-            try {
-                bindings.engineDestroy(engine);
-            } catch (Throwable ignored) {
+        synchronized (FACP_LOCK) {
+            synchronized (VISIBILITY_LOCK) {
+                if (bindings != null && engine.address() != 0L) {
+                    try {
+                        bindings.engineDestroy(engine);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                available = false;
+                engine = MemorySegment.NULL;
+                engineGeneration++;
+                closeBindings();
             }
         }
-        available = false;
-        engine = MemorySegment.NULL;
-        engineGeneration++;
-        closeBindings();
     }
 
     private static void markFailedLocked(String why) {
-        if (bindings != null && engine.address() != 0L) {
-            try {
-                bindings.engineDestroy(engine);
-            } catch (Throwable ignored) {
+        synchronized (FACP_LOCK) {
+            synchronized (VISIBILITY_LOCK) {
+                if (bindings != null && engine.address() != 0L) {
+                    try {
+                        bindings.engineDestroy(engine);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                unavailable(why);
             }
         }
-        unavailable(why);
     }
 
     public static boolean hasNativeBindings() {
@@ -839,85 +871,115 @@ public final class NativeEngine {
     }
 
     public static void facpReset() {
-        synchronized (LOCK) {
-            if (!available || bindings == null || !bindings.supportsFacp()) {
+        Throwable failed = null;
+        synchronized (FACP_LOCK) {
+            NativeBindings b = bindings;
+            MemorySegment h = engine;
+            if (!available || b == null || !b.supportsFacp()) {
                 return;
             }
             try {
-                bindings.facpReset(engine);
+                b.facpReset(h);
             } catch (Throwable error) {
-                markFailedLocked("native facp reset failed: " + error);
+                failed = error;
             }
+        }
+        if (failed != null) {
+            markFailed("native facp reset failed: " + failed);
         }
     }
 
     public static void facpSetPlayer(double x, double z, double vx, double vz) {
-        synchronized (LOCK) {
-            if (!available || bindings == null || !bindings.supportsFacp()) {
+        Throwable failed = null;
+        synchronized (FACP_LOCK) {
+            NativeBindings b = bindings;
+            MemorySegment h = engine;
+            if (!available || b == null || !b.supportsFacp()) {
                 return;
             }
             try {
-                bindings.facpSetPlayer(engine, x, z, vx, vz);
+                b.facpSetPlayer(h, x, z, vx, vz);
             } catch (Throwable error) {
-                markFailedLocked("native facp set player failed: " + error);
+                failed = error;
             }
+        }
+        if (failed != null) {
+            markFailed("native facp set player failed: " + failed);
         }
     }
 
     public static int facpSubmit(long[] packedPositions, int[] stages, int[] ticketLevels) {
-        synchronized (LOCK) {
-            if (!available || bindings == null || !bindings.supportsFacp()) {
+        Throwable failed = null;
+        synchronized (FACP_LOCK) {
+            NativeBindings b = bindings;
+            MemorySegment h = engine;
+            if (!available || b == null || !b.supportsFacp()) {
                 return -1;
             }
             try {
-                return bindings.facpSubmit(engine, packedPositions, stages, ticketLevels);
+                return b.facpSubmit(h, packedPositions, stages, ticketLevels);
             } catch (Throwable error) {
-                markFailedLocked("native facp submit failed: " + error);
-                return -1;
+                failed = error;
             }
         }
+        markFailed("native facp submit failed: " + failed);
+        return -1;
     }
 
     public static int facpPoll(long[] outPositions, int[] outStages, int maxCount) {
-        synchronized (LOCK) {
-            if (!available || bindings == null || !bindings.supportsFacp()) {
+        Throwable failed = null;
+        synchronized (FACP_LOCK) {
+            NativeBindings b = bindings;
+            MemorySegment h = engine;
+            if (!available || b == null || !b.supportsFacp()) {
                 return -1;
             }
             try {
-                return bindings.facpPoll(engine, outPositions, outStages, maxCount);
+                return b.facpPoll(h, outPositions, outStages, maxCount);
             } catch (Throwable error) {
-                markFailedLocked("native facp poll failed: " + error);
-                return -1;
+                failed = error;
             }
         }
+        markFailed("native facp poll failed: " + failed);
+        return -1;
     }
 
     public static void facpReportFrame(double frameMs) {
-        synchronized (LOCK) {
-            if (!available || bindings == null || !bindings.supportsFacp()) {
+        Throwable failed = null;
+        synchronized (FACP_LOCK) {
+            NativeBindings b = bindings;
+            MemorySegment h = engine;
+            if (!available || b == null || !b.supportsFacp()) {
                 return;
             }
             try {
-                bindings.facpReportFrame(engine, frameMs);
+                b.facpReportFrame(h, frameMs);
             } catch (Throwable error) {
-                markFailedLocked("native facp report frame failed: " + error);
+                failed = error;
             }
+        }
+        if (failed != null) {
+            markFailed("native facp report frame failed: " + failed);
         }
     }
 
     public static long[] facpStats() {
-        synchronized (LOCK) {
-            if (!available || bindings == null || !bindings.supportsFacp()) {
+        Throwable failed = null;
+        synchronized (FACP_LOCK) {
+            NativeBindings b = bindings;
+            MemorySegment h = engine;
+            if (!available || b == null || !b.supportsFacp()) {
                 return null;
             }
             try {
                 long[] out = new long[6];
-                return bindings.facpStats(engine, out) ? out : null;
+                return b.facpStats(h, out) ? out : null;
             } catch (Throwable error) {
-                markFailedLocked("native facp stats failed: " + error);
-                return null;
+                failed = error;
             }
         }
+        markFailed("native facp stats failed: " + failed);
+        return null;
     }
 
     public static int sortTranslucentQuads(float[] keys, int[] indices, int count) {

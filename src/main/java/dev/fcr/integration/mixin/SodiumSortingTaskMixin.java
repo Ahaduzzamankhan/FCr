@@ -19,7 +19,8 @@ public abstract class SodiumSortingTaskMixin {
                                         CancellationToken cancellationToken,
                                         CallbackInfoReturnable<ChunkSortOutput> cir) {
         try {
-            if (FcrRuntime.active(OptimizationModule.SODIUM_TRANSLUCENT_SORTING)
+            if (FcrRuntime.active(OptimizationModule.PROFILING)
+                    && FcrRuntime.active(OptimizationModule.SODIUM_TRANSLUCENT_SORTING)
                     && NativeEngine.supportsTranslucentSort()) {
                 FcrRuntime.counters().increment(Counter.TRANSLUCENT_SORT_BATCHES);
             }

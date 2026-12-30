@@ -82,6 +82,8 @@ fn edge_mask(cell: usize) -> u32 {
 struct Scratch {
     visited: [u64; OPAQUE_WORDS],
     queue: [u16; CELLS],
+    stack_cells: [u16; CELLS],
+    stack_dirs: [u8; CELLS],
 }
 
 impl Scratch {
@@ -89,6 +91,8 @@ impl Scratch {
         Scratch {
             visited: [0u64; OPAQUE_WORDS],
             queue: [0u16; CELLS],
+            stack_cells: [0u16; CELLS],
+            stack_dirs: [0u8; CELLS],
         }
     }
 
@@ -609,66 +613,67 @@ fn visgraph_face_cell(source: usize, a: usize, b: usize) -> usize {
 }
 
 fn visgraph_buckets(opaque: &[u64; OPAQUE_WORDS], out: &mut [u64; 4]) {
-    let mut stack_cells = [0u16; CELLS];
-    let mut stack_dirs = [0u8; CELLS];
-    for (bucket, &direction_set) in VISGRAPH_DIRECTION_SETS.iter().enumerate() {
-        let mut pair_mask = 0u64;
-        let complement = (!direction_set) & 63;
-        for source in 0..6usize {
-            if complement & (1 << source) == 0 {
-                continue;
-            }
-            let mut visited = *opaque;
-            for a in 0..16usize {
-                for b in 0..16usize {
-                    let cell = visgraph_face_cell(source, a, b);
-                    let word = cell >> 6;
-                    let bit = 1u64 << (cell & 63);
-                    if visited[word] & bit != 0 {
-                        continue;
-                    }
-                    visited[word] |= bit;
-                    let mut exits = 0u32;
-                    stack_cells[0] = cell as u16;
-                    stack_dirs[0] = direction_set as u8;
-                    let mut sp = 1usize;
-                    while sp > 0 {
-                        let frame = sp - 1;
-                        let mask = stack_dirs[frame];
-                        if mask == 0 {
-                            sp -= 1;
+    THREAD_SCRATCH.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        for (bucket, &direction_set) in VISGRAPH_DIRECTION_SETS.iter().enumerate() {
+            let mut pair_mask = 0u64;
+            let complement = (!direction_set) & 63;
+            for source in 0..6usize {
+                if complement & (1 << source) == 0 {
+                    continue;
+                }
+                scratch.visited = *opaque;
+                for a in 0..16usize {
+                    for b in 0..16usize {
+                        let cell_idx = visgraph_face_cell(source, a, b);
+                        let word = cell_idx >> 6;
+                        let bit = 1u64 << (cell_idx & 63);
+                        if scratch.visited[word] & bit != 0 {
                             continue;
                         }
-                        let direction = mask.trailing_zeros() as usize;
-                        stack_dirs[frame] = mask & !(1u8 << direction);
-                        let current = stack_cells[frame] as usize;
-                        if visgraph_out_of_bounds(current, direction) {
-                            exits |= 1u32 << direction;
-                            continue;
+                        scratch.visited[word] |= bit;
+                        let mut exits = 0u32;
+                        scratch.stack_cells[0] = cell_idx as u16;
+                        scratch.stack_dirs[0] = direction_set as u8;
+                        let mut sp = 1usize;
+                        while sp > 0 {
+                            let frame = sp - 1;
+                            let mask = scratch.stack_dirs[frame];
+                            if mask == 0 {
+                                sp -= 1;
+                                continue;
+                            }
+                            let direction = mask.trailing_zeros() as usize;
+                            scratch.stack_dirs[frame] = mask & !(1u8 << direction);
+                            let current = scratch.stack_cells[frame] as usize;
+                            if visgraph_out_of_bounds(current, direction) {
+                                exits |= 1u32 << direction;
+                                continue;
+                            }
+                            let neighbor = (current as i32 + VISGRAPH_DELTAS[direction]) as usize;
+                            let neighbor_word = neighbor >> 6;
+                            let neighbor_bit = 1u64 << (neighbor & 63);
+                            if scratch.visited[neighbor_word] & neighbor_bit != 0 {
+                                continue;
+                            }
+                            scratch.visited[neighbor_word] |= neighbor_bit;
+                            scratch.stack_cells[sp] = neighbor as u16;
+                            scratch.stack_dirs[sp] = direction_set as u8;
+                            sp += 1;
                         }
-                        let neighbor = (current as i32 + VISGRAPH_DELTAS[direction]) as usize;
-                        let neighbor_word = neighbor >> 6;
-                        let neighbor_bit = 1u64 << (neighbor & 63);
-                        if visited[neighbor_word] & neighbor_bit != 0 {
-                            continue;
+                        for to in 0..6usize {
+                            if exits & (1 << to) != 0 {
+                                pair_mask |= 1u64 << (source + to * 6);
+                                pair_mask |= 1u64 << (to + source * 6);
+                            }
                         }
-                        visited[neighbor_word] |= neighbor_bit;
-                        stack_cells[sp] = neighbor as u16;
-                        stack_dirs[sp] = direction_set as u8;
-                        sp += 1;
+                        pair_mask |= 1u64 << (source + source * 6);
                     }
-                    for to in 0..6usize {
-                        if exits & (1 << to) != 0 {
-                            pair_mask |= 1u64 << (source + to * 6);
-                            pair_mask |= 1u64 << (to + source * 6);
-                        }
-                    }
-                    pair_mask |= 1u64 << (source + source * 6);
                 }
             }
+            out[bucket] = pair_mask;
         }
-        out[bucket] = pair_mask;
-    }
+    });
 }
 
 #[no_mangle]

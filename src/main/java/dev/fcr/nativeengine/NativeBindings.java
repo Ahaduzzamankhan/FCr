@@ -40,9 +40,29 @@ public final class NativeBindings implements AutoCloseable {
         }
     }
 
+    private static final class FacpScratch {
+        private final Arena autoArena = Arena.ofAuto();
+        private MemorySegment posSeg = MemorySegment.NULL;
+        private MemorySegment stageSeg = MemorySegment.NULL;
+        private MemorySegment ticketSeg = MemorySegment.NULL;
+        private int capacity;
+
+        void ensure(int count) {
+            if (count <= this.capacity) {
+                return;
+            }
+            int next = Math.max(16, count);
+            this.posSeg = this.autoArena.allocate(next * 8L, 8);
+            this.stageSeg = this.autoArena.allocate(next * 4L, 4);
+            this.ticketSeg = this.autoArena.allocate(next * 4L, 4);
+            this.capacity = next;
+        }
+    }
+
     private final Arena arena;
     private final ThreadLocal<MemorySegment> singleInput;
     private final ThreadLocal<MemorySegment> matrixInput;
+    private final ThreadLocal<FacpScratch> facpScratch = ThreadLocal.withInitial(FacpScratch::new);
     private final int abi;
     private final MethodHandle abiVersion;
     private final MethodHandle engineCreate;
@@ -356,15 +376,12 @@ public final class NativeBindings implements AutoCloseable {
             if (count <= 0) {
                 return 0;
             }
-            try (Arena confined = Arena.ofConfined()) {
-                MemorySegment posSeg = confined.allocate(count * 8L, 8);
-                MemorySegment stageSeg = confined.allocate(count * 4L, 4);
-                MemorySegment ticketSeg = confined.allocate(count * 4L, 4);
-                MemorySegment.copy(packedPositions, 0, posSeg, ValueLayout.JAVA_LONG, 0, count);
-                MemorySegment.copy(stages, 0, stageSeg, ValueLayout.JAVA_INT, 0, count);
-                MemorySegment.copy(ticketLevels, 0, ticketSeg, ValueLayout.JAVA_INT, 0, count);
-                return (int) this.facpSubmit.invokeExact(engine, posSeg, stageSeg, ticketSeg, count);
-            }
+            FacpScratch scratch = this.facpScratch.get();
+            scratch.ensure(count);
+            MemorySegment.copy(packedPositions, 0, scratch.posSeg, ValueLayout.JAVA_LONG, 0, count);
+            MemorySegment.copy(stages, 0, scratch.stageSeg, ValueLayout.JAVA_INT, 0, count);
+            MemorySegment.copy(ticketLevels, 0, scratch.ticketSeg, ValueLayout.JAVA_INT, 0, count);
+            return (int) this.facpSubmit.invokeExact(engine, scratch.posSeg, scratch.stageSeg, scratch.ticketSeg, count);
         } catch (Throwable t) {
             throw new NativeCallException("facp submit failed", t);
         }
@@ -377,16 +394,14 @@ public final class NativeBindings implements AutoCloseable {
             if (count <= 0) {
                 return 0;
             }
-            try (Arena confined = Arena.ofConfined()) {
-                MemorySegment posSeg = confined.allocate(count * 8L, 8);
-                MemorySegment stageSeg = confined.allocate(count * 4L, 4);
-                int written = (int) this.facpPoll.invokeExact(engine, posSeg, stageSeg, count);
-                if (written > 0) {
-                    MemorySegment.copy(posSeg, ValueLayout.JAVA_LONG, 0, outPositions, 0, written);
-                    MemorySegment.copy(stageSeg, ValueLayout.JAVA_INT, 0, outStages, 0, written);
-                }
-                return written;
+            FacpScratch scratch = this.facpScratch.get();
+            scratch.ensure(count);
+            int written = (int) this.facpPoll.invokeExact(engine, scratch.posSeg, scratch.stageSeg, count);
+            if (written > 0) {
+                MemorySegment.copy(scratch.posSeg, ValueLayout.JAVA_LONG, 0, outPositions, 0, written);
+                MemorySegment.copy(scratch.stageSeg, ValueLayout.JAVA_INT, 0, outStages, 0, written);
             }
+            return written;
         } catch (Throwable t) {
             throw new NativeCallException("facp poll failed", t);
         }
