@@ -1,7 +1,7 @@
 <div align="center">
   <img src="src/main/resources/assets/fcr/icon.png" alt="FCR icon" width="96" height="96">
   <h1>FCR — Fast Chunk Renderer</h1>
-  <p>A small Fabric mod that takes some of the CPU load off chunk preparation — and runs full native chunk generation for Minecraft 26.4+ in Rust — while Sodium handles rendering.</p>
+  <p>A small Fabric mod that takes some of the CPU load off chunk preparation — and runs full native chunk generation in Rust on Minecraft 26.1–26.4.1 — while Sodium handles rendering.</p>
 
   <p>
     <img alt="Supported on Fabric" height="36" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/supported/fabric_vector.svg">
@@ -19,29 +19,32 @@
   </p>
 </div>
 
-FCR sits alongside **Sodium** for Minecraft **26.1, 26.1.2, 26.2, 26.3, 26.4 and 26.4.1**. Sodium stays in charge of the GPU pipeline, shaders, and rendering; FCR focuses on the CPU-heavy chunk prep work underneath it (plus full native chunk generation on **26.4+**), using a bundled Rust library (FFM, **ABI 6**, Worldgen ABI 1) with an automatic Java fallback if anything native fails to load or encounters an unsupported worldgen node.
+FCR sits alongside **Sodium** for Minecraft **26.1, 26.1.2, 26.2, 26.3, 26.4 and 26.4.1**. Sodium stays in charge of the GPU pipeline, shaders, and rendering; FCR focuses on the CPU-heavy chunk prep work underneath it (plus full native chunk generation on **every supported version**), using a bundled Rust library (FFM, **ABI 6**, Worldgen ABI 1) with an automatic Java fallback if anything native fails to load or encounters an unsupported worldgen node.
 
 It's built with laptops and lower-core CPUs in mind, where keeping chunk builds from starving the render thread or integrated server matters more than chasing synthetic peak FPS.
 
 ## What it does
 
 - **Rust occlusion BFS** — packs 4,096-cell opaque bitsets and solves face-visibility masks in a Rust batch call through Java's Foreign Function & Memory API.
-- **Native noise biomes (`26.4+`)** — runs `createNoiseBiomes` (Stage 3) in Rust with the six climate router roots and a vanilla-equivalent climate R-tree lookup.
-- **Native biome upscaling (`26.4+`)** — runs `createBiomes` (Stage 4: 4×4×4 → 16×16×16) in Rust via `NativeBiomeResolver`, with a single-biome chunk fast path, lazy fiddle computation, and `ThreadLocal` / `thread_local!` scratch buffers on both Java and Rust sides to avoid per-chunk allocations.
-- **Full native chunk generation (`26.4+`)** — compiles the density router, nested cubic splines, upscaling, blended noise, aquifers, carving mask, surface rules and extensions, clay bands and ore veins into a native plan. Rust builds the chunk and Java writes sections, post-processing bits and all four heightmaps. Unsupported or custom worldgen falls back cleanly to vanilla.
+- **Native noise biomes (all versions)** — runs `createNoiseBiomes` (Stage 3) in Rust with the six climate router roots and a vanilla-equivalent climate R-tree lookup.
+- **Native biome upscaling (all versions)** — runs `createBiomes` (Stage 4: 4×4×4 → 16×16×16) in Rust via `NativeBiomeResolver`, with a single-biome chunk fast path, lazy fiddle computation, and `ThreadLocal` / `thread_local!` scratch buffers on both Java and Rust sides to avoid per-chunk allocations.
+- **Full native chunk generation (all versions)** — compiles the density router, nested cubic splines, upscaling, blended noise, aquifers, carving mask, surface rules and extensions, clay bands, ore veins, weird-scaled sampling and the structure beardifier into a native plan. On 26.3+ this uses the concrete `densityfunction/generator|op` classes directly; on 26.1–26.2 a reflection-based legacy emitter (`LegacyTerrainPlanCompiler`) maps the older `DensityFunctions$*` records and `SurfaceRules$*` sources onto the same Rust plan format. Rust builds the chunk and Java writes sections, post-processing bits and all four heightmaps. Unsupported or custom worldgen falls back cleanly to vanilla.
 - **CPU-aware worker pacing** — caps background chunk worker counts while reserving 2 cores (clamped `1..=8`) so the render thread and integrated server mob AI stay responsive.
 - **Redstone rebuild folding** — tracks rapid dirty-section bursts from clocks, observers, and pistons and folds duplicate rebuilds without dropping the final update.
 - **Translucent sorting helpers** — works alongside Sodium's sorter for water, glass, and ice layers.
 - **Zero-crash fallback** — if the native library isn't available, doesn't match the expected ABI, or hits an unsupported custom/vanilla worldgen node, FCR drops back to Java automatically and the game keeps running.
 
-## Current worldgen coverage (`26.4+`)
+## Current worldgen coverage (26.1–26.4.1)
 
 | Stage / Feature | Status | Notes |
 |---|---|---|
 | `createBiomes` (Stage 4) | **Live in Rust** | Falls back to vanilla `CachedChunkBiomeResolver` on any error |
-| `buildTerrain` (Stage 5) | **Live in Rust (full pipeline)** | Density, aquifers, carving, surface rules/extensions, clay bands, ore veins, heightmaps; clean vanilla fallback on unsupported plans or non-empty `Blender` |
+| `buildTerrain` / `fillFromNoise` (Stage 5) | **Live in Rust (full pipeline)** | Density, aquifers, carving, surface rules/extensions, clay bands, ore veins, heightmaps; clean vanilla fallback on unsupported plans or non-empty `Blender` |
 | `createNoiseBiomes` (Stage 3) | **Live in Rust** | Falls back to vanilla on errors, non-multi-noise sources, non-empty blender or upgrade chunks |
-| `NoiseFunction`, `ShiftNoiseFunction`, `SplineFunction`, `DomainWarpFunction`, `FindTopSurfaceFunction` | **Vanilla fallback** | `NormalNoise` octave fields and `RandomState.random` are private without `@Accessor` mixins |
+| Weird-scaled sampling, structure beardifier, legacy ore veins | **Live in Rust** | Rust ops 23/24 and surface op 17; beardier grid is computed in Java from the vanilla `Beardifier` and passed via `build_chunk_v3` (falls back to v2/zero when unavailable) |
+| `DomainWarpFunction` | **Vanilla fallback** | Unsupported node — the whole plan falls back for that chunk |
+
+Native worldgen stands down completely when **C2ME** is present. Results are vanilla-identical for supported routers (same seed → same terrain); anything unrecognised (custom datapack nodes, retrogen/blending) stays on the vanilla path.
 
 See [`native/chunk/IMPLEMENTATION.md`](native/chunk/IMPLEMENTATION.md) for the exact per-module status and roadmap.
 
@@ -70,7 +73,7 @@ Press **F3** in-game to see live FCR stats (batch per frame, prep time, folded r
 - **Maximum Speed** — lets allowed threads push chunk prep as fast as possible.
 - **Maximum Efficiency** — limits chunk building to 1 worker thread to keep CPU usage and battery draw low (new chunks will appear slower).
 
-> Note: On Minecraft **26.4+**, FCR runs native `createNoiseBiomes`, `createBiomes` and full `buildTerrain` chunk generation, with clean vanilla fallback for custom or unsupported worldgen. Native rendering-side acceleration is available on all listed versions; Sodium directional visibility acceleration requires Sodium 0.9.x (26.1.2+).
+> Note: On all supported Minecraft versions, FCR runs native `createNoiseBiomes`, `createBiomes` and full chunk generation, with clean vanilla fallback for custom or unsupported worldgen. Sodium directional visibility acceleration requires Sodium 0.9.x (26.1.2+).
 
 ## Building from source
 
