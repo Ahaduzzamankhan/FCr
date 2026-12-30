@@ -127,19 +127,25 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fcr-mod-jar-26.3
-          path: versions/26.3/build/libs/fcr-*.jar
+          path: |
+            versions/26.3/build/libs/fcr-*.jar
+            !versions/26.3/build/libs/fcr-*-sources.jar
           if-no-files-found: error
 
       - name: Upload 26.4 JAR
         uses: actions/upload-artifact@v4
         with:
           name: fcr-mod-jar-26.4
-          path: versions/26.4/build/libs/fcr-*.jar
+          path: |
+            versions/26.4/build/libs/fcr-*.jar
+            !versions/26.4/build/libs/fcr-*-sources.jar
           if-no-files-found: error
 
       - name: Upload 26.4.1 JAR
         uses: actions/upload-artifact@v4
         with:
           name: fcr-mod-jar-26.4.1
-          path: versions/26.4.1/build/libs/fcr-*.jar
+          path: |
+            versions/26.4.1/build/libs/fcr-*.jar
+            !versions/26.4.1/build/libs/fcr-*-sources.jar
           if-no-files-found: error

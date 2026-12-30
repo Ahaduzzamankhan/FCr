@@ -106,32 +106,22 @@ impl RNode {
         self.params().distance(target)
     }
 
-    fn search<'a>(&'a self, target: &[i64; 7], candidate: Option<&'a Leaf>) -> Option<&'a Leaf> {
+    fn search<'a>(&'a self, target: &[i64; 7], candidate: Option<&'a Leaf>, min_distance: &mut i64) -> Option<&'a Leaf> {
         match self {
             RNode::Leaf(l) => Some(l),
             RNode::Sub { children, .. } => {
-                let mut min_distance = match candidate {
-                    Some(c) => c.params.distance(target),
-                    None => i64::MAX,
-                };
                 let mut closest = candidate;
                 for child in children {
                     let child_distance = child.bound_distance(target);
-                    if min_distance <= child_distance {
+                    if *min_distance <= child_distance {
                         continue;
                     }
-                    let leaf = child.search(target, closest);
-                    let leaf = leaf.unwrap();
-                    let leaf_distance = if matches!(child, RNode::Leaf(_)) {
-                        child_distance
-                    } else {
-                        leaf.params.distance(target)
-                    };
-                    if min_distance <= leaf_distance {
-                        continue;
+                    if let RNode::Leaf(leaf) = child {
+                        *min_distance = child_distance;
+                        closest = Some(leaf);
+                    } else if let Some(leaf) = child.search(target, closest, min_distance) {
+                        closest = Some(leaf);
                     }
-                    min_distance = leaf_distance;
-                    closest = Some(leaf);
                 }
                 closest
             }
@@ -426,15 +416,35 @@ impl BiomePlanV2 {
                 p.resize(len, 0.0);
             }
             self.program.eval_volume(&vol, last, &mut pool);
-            let roots = self.roots;
+            let s0 = &pool[self.roots[0]];
+            let s1 = &pool[self.roots[1]];
+            let s2 = &pool[self.roots[2]];
+            let s3 = &pool[self.roots[3]];
+            let s4 = &pool[self.roots[4]];
+            let s5 = &pool[self.roots[5]];
+            let mut last_target = [i64::MIN; 7];
+            let mut last_value = 0i32;
+            let mut has_last = false;
             for idx in 0..len {
-                let mut target = [0i64; 7];
-                for k in 0..6 {
-                    target[k] = quantize(pool[roots[k]][idx]);
+                let target = [
+                    quantize(s0[idx]),
+                    quantize(s1[idx]),
+                    quantize(s2[idx]),
+                    quantize(s3[idx]),
+                    quantize(s4[idx]),
+                    quantize(s5[idx]),
+                    0,
+                ];
+                if has_last && target == last_target {
+                    out[idx] = last_value;
+                    continue;
                 }
-                target[6] = 0;
-                let leaf = self.tree.search(&target, None).unwrap();
-                out[idx] = leaf.value as i32;
+                let mut min_distance = i64::MAX;
+                let value = self.tree.search(&target, None, &mut min_distance).unwrap().value as i32;
+                last_target = target;
+                last_value = value;
+                has_last = true;
+                out[idx] = value;
             }
         });
         Ok(())

@@ -50,11 +50,17 @@ public abstract class FacpDispatcherCapMixin {
                     || !NativeEngine.supportsFacp()) {
                 return;
             }
+            if (!FacpPendingTracker.hasPending()) {
+                return;
+            }
             int count = Math.min(16, tasksForChunk.tasks().size());
             if (count <= 0) {
                 return;
             }
-            NativeEngine.facpPoll(FCR_FACP_POS.get(), FCR_FACP_STAGE.get(), count);
+            int polled = NativeEngine.facpPoll(FCR_FACP_POS.get(), FCR_FACP_STAGE.get(), count);
+            if (polled > 0) {
+                FacpPendingTracker.recordPolled(polled);
+            }
         } catch (Throwable ignored) {
         }
     }

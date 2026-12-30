@@ -16,11 +16,15 @@ import java.util.function.IntSupplier;
 @Mixin(value = ChunkTaskDispatcher.class, remap = false)
 public abstract class FacpDispatcherStatsMixin {
     @Unique
-    private static final ThreadLocal<long[]> FCR_STATS_POS = ThreadLocal.withInitial(() -> new long[1]);
+    private static final int FCR_BATCH_SIZE = 16;
     @Unique
-    private static final ThreadLocal<int[]> FCR_STATS_STAGE = ThreadLocal.withInitial(() -> new int[1]);
+    private static final ThreadLocal<long[]> FCR_STATS_POS = ThreadLocal.withInitial(() -> new long[FCR_BATCH_SIZE]);
     @Unique
-    private static final ThreadLocal<int[]> FCR_STATS_LEVEL = ThreadLocal.withInitial(() -> new int[1]);
+    private static final ThreadLocal<int[]> FCR_STATS_STAGE = ThreadLocal.withInitial(() -> new int[FCR_BATCH_SIZE]);
+    @Unique
+    private static final ThreadLocal<int[]> FCR_STATS_LEVEL = ThreadLocal.withInitial(() -> new int[FCR_BATCH_SIZE]);
+    @Unique
+    private static final ThreadLocal<int[]> FCR_STATS_LEN = ThreadLocal.withInitial(() -> new int[1]);
 
     @Inject(method = "submit", at = @At("HEAD"))
     private void fcr$recordFacpSubmit(Runnable task, long pos, IntSupplier level, CallbackInfo ci) {
@@ -35,10 +39,21 @@ public abstract class FacpDispatcherStatsMixin {
             long[] positions = FCR_STATS_POS.get();
             int[] stages = FCR_STATS_STAGE.get();
             int[] levels = FCR_STATS_LEVEL.get();
-            positions[0] = pos;
-            stages[0] = stage;
-            levels[0] = ticketLevel;
-            NativeEngine.facpSubmit(positions, stages, levels);
+            int[] lenBox = FCR_STATS_LEN.get();
+            int idx = lenBox[0];
+            positions[idx] = pos;
+            stages[idx] = stage;
+            levels[idx] = ticketLevel;
+            idx++;
+            if (idx >= FCR_BATCH_SIZE) {
+                lenBox[0] = 0;
+                int accepted = NativeEngine.facpSubmit(positions, stages, levels);
+                if (accepted > 0) {
+                    FacpPendingTracker.recordSubmitted(accepted);
+                }
+            } else {
+                lenBox[0] = idx;
+            }
         } catch (Throwable ignored) {
         }
     }

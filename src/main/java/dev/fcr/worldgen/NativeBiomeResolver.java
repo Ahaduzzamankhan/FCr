@@ -34,10 +34,10 @@ public final class NativeBiomeResolver implements BiomeResolver {
         final IdentityHashMap<Holder<Biome>, Integer> lookup = new IdentityHashMap<>(16);
 
         void ensure(int paddedLen, int outLen) {
-            if (this.paddedIds.length < paddedLen) {
+            if (this.paddedIds.length != paddedLen) {
                 this.paddedIds = new int[paddedLen];
             }
-            if (this.outSections.length < outLen) {
+            if (this.outSections.length != outLen) {
                 this.outSections = new int[outLen];
             }
             this.palette.clear();
@@ -105,7 +105,7 @@ public final class NativeBiomeResolver implements BiomeResolver {
 
         Scratch scratch = SCRATCH.get();
         scratch.ensure(paddedLen, outLen);
-        int[] paddedIds = scratch.paddedIds.length == paddedLen ? scratch.paddedIds : new int[paddedLen];
+        int[] paddedIds = scratch.paddedIds;
         List<Holder<Biome>> palette = scratch.palette;
         IdentityHashMap<Holder<Biome>, Integer> lookup = scratch.lookup;
 
@@ -144,7 +144,7 @@ public final class NativeBiomeResolver implements BiomeResolver {
             return new NativeBiomeResolver(null, null, minSectionY, sectionsCount, firstHolder);
         }
 
-        int[] outSections = scratch.outSections.length == outLen ? scratch.outSections : new int[outLen];
+        int[] outSections = scratch.outSections;
         int rc = bindings.upscaleBiomes(
                 paddedIds,
                 sectionsCount,

@@ -32,6 +32,7 @@ pub struct FacpStats {
 
 pub struct FacpScheduler {
     entries: HashMap<u64, Pending>,
+    scored_scratch: Vec<(u64, f64, u64)>,
     generation: u64,
     seq: u64,
     player_x: f64,
@@ -39,6 +40,7 @@ pub struct FacpScheduler {
     vel_x: f64,
     vel_z: f64,
     has_player: bool,
+    has_stale: bool,
     frame_ewma_ms: f64,
     max_in_flight_cap: u32,
     stats: FacpStats,
@@ -47,7 +49,8 @@ pub struct FacpScheduler {
 impl Default for FacpScheduler {
     fn default() -> Self {
         FacpScheduler {
-            entries: HashMap::new(),
+            entries: HashMap::with_capacity(512),
+            scored_scratch: Vec::with_capacity(512),
             generation: 1,
             seq: 0,
             player_x: 0.0,
@@ -55,6 +58,7 @@ impl Default for FacpScheduler {
             vel_x: 0.0,
             vel_z: 0.0,
             has_player: false,
+            has_stale: false,
             frame_ewma_ms: 8.0,
             max_in_flight_cap: DEFAULT_MAX_IN_FLIGHT,
             stats: FacpStats::default(),
@@ -128,25 +132,34 @@ impl FacpScheduler {
         cap.clamp(1, profile_limit as u32)
     }
 
-    fn score(&self, pending: &Pending) -> f64 {
-        let urgency = URGENCY[pending.stage];
-        let mut score = urgency * 100.0 - (pending.ticket_level as f64) * 10.0;
-        if self.has_player {
-            let dx = (f64::from(pending.x) * 16.0 + 8.0) - self.player_x;
-            let dz = (f64::from(pending.z) * 16.0 + 8.0) - self.player_z;
-            let dist_chunks = (dx * dx + dz * dz).sqrt() / 16.0;
+    #[inline]
+    fn score_fast(
+        pending: &Pending,
+        has_player: bool,
+        player_x: f64,
+        player_z: f64,
+        vel_x: f64,
+        vel_z: f64,
+        inv_speed: f64,
+        pressured: bool,
+    ) -> f64 {
+        let mut score = URGENCY[pending.stage] * 100.0 - (pending.ticket_level as f64) * 10.0;
+        if has_player {
+            let dx = (f64::from(pending.x) * 16.0 + 8.0) - player_x;
+            let dz = (f64::from(pending.z) * 16.0 + 8.0) - player_z;
+            let dist_sq = dx * dx + dz * dz;
+            let dist_blocks = dist_sq.sqrt();
+            let dist_chunks = dist_blocks * 0.0625;
             score -= dist_chunks * 4.0;
             if dist_chunks < 6.0 && (pending.stage == 5 || pending.stage == 8) {
                 score += 50.0;
             }
-            let speed = (self.vel_x * self.vel_x + self.vel_z * self.vel_z).sqrt();
-            if speed > 0.5 && dist_chunks > 0.01 {
-                let dot = (dx * self.vel_x + dz * self.vel_z) / (dist_chunks * 16.0 * speed);
+            if inv_speed > 0.0 && dist_blocks > 0.16 {
+                let dot = (dx * vel_x + dz * vel_z) * (inv_speed / dist_blocks);
                 score += dot.clamp(-1.0, 1.0) * 30.0;
             }
         }
-        let pressure = self.frame_ewma_ms / TARGET_FRAME_MS;
-        if pressure > 0.85 {
+        if pressured {
             score -= f64::from(COST_CLASS[pending.stage]) * 5.0;
         }
         score
@@ -205,26 +218,73 @@ impl FacpScheduler {
         out_stages: &mut [i32],
     ) -> u32 {
         let allowed = (max_count.min(self.allowed_in_flight())) as usize;
-        if allowed == 0 || out_positions.is_empty() || out_stages.is_empty() {
+        if allowed == 0 || out_positions.is_empty() || out_stages.is_empty() || self.entries.is_empty() {
             return 0;
         }
         let limit = allowed.min(out_positions.len()).min(out_stages.len());
-        let generation = self.generation;
-        let before = self.entries.len();
-        self.entries.retain(|_, p| p.generation == generation);
-        self.stats.stale_dropped += (before - self.entries.len()) as u64;
-        if self.entries.is_empty() {
-            self.stats.queued = 0;
+        if self.has_stale {
+            let generation = self.generation;
+            let before = self.entries.len();
+            self.entries.retain(|_, p| p.generation == generation);
+            self.stats.stale_dropped += (before - self.entries.len()) as u64;
+            self.has_stale = false;
+            if self.entries.is_empty() {
+                self.stats.queued = 0;
+                return 0;
+            }
+        }
+        let has_player = self.has_player;
+        let player_x = self.player_x;
+        let player_z = self.player_z;
+        let vel_x = self.vel_x;
+        let vel_z = self.vel_z;
+        let speed_sq = vel_x * vel_x + vel_z * vel_z;
+        let inv_speed = if has_player && speed_sq > 0.25 {
+            1.0 / speed_sq.sqrt()
+        } else {
+            0.0
+        };
+        let pressured = (self.frame_ewma_ms / TARGET_FRAME_MS) > 0.85;
+
+        if limit == 1 {
+            let mut best_key = 0u64;
+            let mut best_score = f64::NEG_INFINITY;
+            let mut best_seq = u64::MAX;
+            for (&k, p) in &self.entries {
+                let s = Self::score_fast(p, has_player, player_x, player_z, vel_x, vel_z, inv_speed, pressured);
+                if s > best_score || (s == best_score && p.seq < best_seq) {
+                    best_key = k;
+                    best_score = s;
+                    best_seq = p.seq;
+                }
+            }
+            if let Some(p) = self.entries.remove(&best_key) {
+                out_positions[0] = ((p.x as i64) << 32) | (p.z as u64 & 0xFFFF_FFFF) as i64;
+                out_stages[0] = p.stage as i32;
+                self.stats.polled += 1;
+                self.stats.queued = self.entries.len() as u64;
+                return 1;
+            }
             return 0;
         }
-        let mut scored: Vec<(u64, f64, u64)> = self
-            .entries
-            .iter()
-            .map(|(k, p)| (*k, self.score(p), p.seq))
-            .collect();
-        scored.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.2.cmp(&b.2)));
+
+        self.scored_scratch.clear();
+        self.scored_scratch.reserve(self.entries.len().saturating_sub(self.scored_scratch.capacity()));
+        for (&k, p) in &self.entries {
+            let s = Self::score_fast(p, has_player, player_x, player_z, vel_x, vel_z, inv_speed, pressured);
+            self.scored_scratch.push((k, s, p.seq));
+        }
+        let cmp = |a: &(u64, f64, u64), b: &(u64, f64, u64)| {
+            b.1.total_cmp(&a.1).then_with(|| a.2.cmp(&b.2))
+        };
+        let take = limit.min(self.scored_scratch.len());
+        if take < self.scored_scratch.len() {
+            self.scored_scratch.select_nth_unstable_by(take - 1, cmp);
+        }
+        self.scored_scratch[..take].sort_unstable_by(cmp);
         let mut written = 0usize;
-        for (k, _, _) in scored.into_iter().take(limit) {
+        for i in 0..take {
+            let k = self.scored_scratch[i].0;
             if let Some(p) = self.entries.remove(&k) {
                 out_positions[written] = ((p.x as i64) << 32) | (p.z as u64 & 0xFFFF_FFFF) as i64;
                 out_stages[written] = p.stage as i32;
@@ -238,6 +298,7 @@ impl FacpScheduler {
 
     pub fn reset(&mut self) {
         self.generation = self.generation.wrapping_add(1).max(1);
+        self.has_stale = !self.entries.is_empty();
     }
 
     pub fn stats(&self) -> FacpStats {
