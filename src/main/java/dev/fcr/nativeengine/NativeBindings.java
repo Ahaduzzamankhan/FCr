@@ -113,6 +113,7 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle facpReportFrame;
     private final MethodHandle facpReset;
     private final MethodHandle facpStats;
+    private final MethodHandle facpQueued;
     private final dev.fcr.worldgen.WorldgenBindings worldgen;
 
     public NativeBindings() {
@@ -267,6 +268,7 @@ public final class NativeBindings implements AutoCloseable {
         MethodHandle facpReportFrame = null;
         MethodHandle facpReset = null;
         MethodHandle facpStats = null;
+        MethodHandle facpQueued = null;
         if (this.abi >= 6) {
             facpConfigure = optionalHandle(linker, lookup, "fcr_facp_configure",
                     FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
@@ -287,6 +289,8 @@ public final class NativeBindings implements AutoCloseable {
                     FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
             facpStats = optionalHandle(linker, lookup, "fcr_facp_stats",
                     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            facpQueued = optionalHandle(linker, lookup, "fcr_facp_queued",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         }
         this.facpConfigure = facpConfigure;
         this.facpRecommendCap = facpRecommendCap;
@@ -296,6 +300,7 @@ public final class NativeBindings implements AutoCloseable {
         this.facpReportFrame = facpReportFrame;
         this.facpReset = facpReset;
         this.facpStats = facpStats;
+        this.facpQueued = facpQueued;
         this.schedConfigure = schedConfigure;
         this.schedAdd = schedAdd;
         this.schedRemove = schedRemove;
@@ -394,9 +399,15 @@ public final class NativeBindings implements AutoCloseable {
     }
 
     public int facpSubmit(MemorySegment engine, long[] packedPositions, int[] stages, int[] ticketLevels) {
+        return this.facpSubmit(engine, packedPositions, stages, ticketLevels,
+                Math.min(packedPositions.length, Math.min(stages.length, ticketLevels.length)));
+    }
+
+    public int facpSubmit(MemorySegment engine, long[] packedPositions, int[] stages, int[] ticketLevels, int maxCount) {
         try {
             require(this.facpSubmit, "fcr_facp_submit");
-            int count = Math.min(packedPositions.length, Math.min(stages.length, ticketLevels.length));
+            int count = Math.min(Math.max(0, maxCount),
+                    Math.min(packedPositions.length, Math.min(stages.length, ticketLevels.length)));
             if (count <= 0) {
                 return 0;
             }
@@ -446,6 +457,18 @@ public final class NativeBindings implements AutoCloseable {
             this.facpReset.invokeExact(engine);
         } catch (Throwable t) {
             throw new NativeCallException("facp reset failed", t);
+        }
+    }
+
+    public int facpQueued(MemorySegment engine) {
+        try {
+            if (this.facpQueued != null) {
+                return (int) this.facpQueued.invokeExact(engine);
+            }
+            long[] out = new long[6];
+            return this.facpStats(engine, out) ? (int) Math.min(Integer.MAX_VALUE, Math.max(0L, out[0])) : 0;
+        } catch (Throwable t) {
+            throw new NativeCallException("facp queued failed", t);
         }
     }
 

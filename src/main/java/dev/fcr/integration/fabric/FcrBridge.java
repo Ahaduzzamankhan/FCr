@@ -4,6 +4,7 @@ import com.google.common.collect.ImmutableMap;
 import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.worldgen.FacpIsolationState;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
+import dev.fcr.integration.mixin.FacpSubmitBuffer;
 import dev.fcr.core.memory.FrameSnapshotCache;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.core.profiling.BenchmarkRecorder;
@@ -98,8 +99,10 @@ public final class FcrBridge {
         FcrRuntime.prepLatencies().record(elapsed);
     }
 
-    private static final java.util.Set<Long> VIEW_AHEAD_FORCED = new java.util.HashSet<>();
+    private static final Object VIEW_AHEAD_LOCK = new Object();
+    private static final Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, java.util.Set<Long>> VIEW_AHEAD_FORCED = new java.util.HashMap<>();
     private static long viewAheadNextScanNanos;
+    private static long viewAheadReadyAtNanos;
     private static volatile java.lang.reflect.Method facpLookMethod;
 
     private static volatile java.lang.reflect.Method facpPositionMethod;
@@ -132,29 +135,50 @@ public final class FcrBridge {
         }
     }
 
-    private static void releaseViewAhead(Minecraft client) {
-        if (VIEW_AHEAD_FORCED.isEmpty()) {
+    private static void scheduleForcedRelease(net.minecraft.server.MinecraftServer server,
+            Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, java.util.Set<Long>> release) {
+        if (release.isEmpty()) {
             return;
         }
-        java.util.Set<Long> release = new java.util.HashSet<>(VIEW_AHEAD_FORCED);
-        VIEW_AHEAD_FORCED.clear();
+        server.execute(() -> {
+            for (Map.Entry<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, java.util.Set<Long>> entry : release.entrySet()) {
+                try {
+                    net.minecraft.server.level.ServerLevel level = server.getLevel(entry.getKey());
+                    if (level == null) {
+                        continue;
+                    }
+                    net.minecraft.server.level.ServerChunkCache source = level.getChunkSource();
+                    for (long key : entry.getValue()) {
+                        try {
+                            source.updateChunkForced(new net.minecraft.world.level.ChunkPos(
+                                    net.minecraft.world.level.ChunkPos.getX(key),
+                                    net.minecraft.world.level.ChunkPos.getZ(key)), false);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private static void releaseViewAhead(Minecraft client) {
+        viewAheadReadyAtNanos = 0L;
+        viewAheadNextScanNanos = 0L;
+        Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, java.util.Set<Long>> release = new java.util.HashMap<>();
+        synchronized (VIEW_AHEAD_LOCK) {
+            if (VIEW_AHEAD_FORCED.isEmpty()) {
+                return;
+            }
+            for (Map.Entry<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, java.util.Set<Long>> entry : VIEW_AHEAD_FORCED.entrySet()) {
+                release.put(entry.getKey(), new java.util.HashSet<>(entry.getValue()));
+            }
+            VIEW_AHEAD_FORCED.clear();
+        }
         try {
             Object serverObj = client.getSingleplayerServer();
             if (serverObj != null) {
-                ((net.minecraft.server.MinecraftServer) serverObj).execute(() -> {
-                    try {
-                        var level = ((net.minecraft.server.MinecraftServer) serverObj)
-                                .getLevel(net.minecraft.world.level.Level.OVERWORLD);
-                        if (level != null) {
-                            for (long key : release) {
-                                level.setChunkForced(
-                                        net.minecraft.world.level.ChunkPos.getX(key),
-                                        net.minecraft.world.level.ChunkPos.getZ(key), false);
-                            }
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                });
+                scheduleForcedRelease((net.minecraft.server.MinecraftServer) serverObj, release);
             }
         } catch (Throwable ignored) {
         }
@@ -205,7 +229,12 @@ public final class FcrBridge {
                 return;
             }
             long now = System.nanoTime();
-            if (now < viewAheadNextScanNanos) {
+            if (viewAheadReadyAtNanos == 0L) {
+                viewAheadReadyAtNanos = now + 1_500_000_000L;
+                viewAheadNextScanNanos = viewAheadReadyAtNanos;
+                return;
+            }
+            if (now < viewAheadReadyAtNanos || now < viewAheadNextScanNanos) {
                 return;
             }
             viewAheadNextScanNanos = now + 500_000_000L;
@@ -242,69 +271,77 @@ public final class FcrBridge {
                 lookX /= lookLen;
                 lookZ /= lookLen;
             }
-            int renderDist = Math.max(2, client.options.renderDistance().get());
+            int renderDist = Math.max(2, Math.min(32, client.options.getEffectiveRenderDistance()));
             int ahead = Math.max(0, Math.min(16, cfg.getInt("optimization.generation.viewAheadDistance", 6)));
             int budget = Math.max(1, Math.min(64, cfg.getInt("optimization.generation.viewAheadBudget", 8)));
             boolean surrounded = mode == dev.fcr.config.GenerationLoadingMode.SURROUNDED;
-            double predX = surrounded ? px : px + lookX * (renderDist * 16.0 * 0.55) + vx * 40.0;
-            double predZ = surrounded ? pz : pz + lookZ * (renderDist * 16.0 * 0.55) + vz * 40.0;
-            int centerCx = (int) Math.floor(predX) >> 4;
-            int centerCz = (int) Math.floor(predZ) >> 4;
-            int radius = Math.min(64, renderDist + ahead);
+            int playerCx = (int) Math.floor(px) >> 4;
+            int playerCz = (int) Math.floor(pz) >> 4;
+            int radius = renderDist + ahead;
+            net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension = client.level.dimension();
+            net.minecraft.server.MinecraftServer server = (net.minecraft.server.MinecraftServer) serverObj;
+            Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, java.util.Set<Long>> stale = new java.util.HashMap<>();
+            java.util.Set<Long> owned;
+            synchronized (VIEW_AHEAD_LOCK) {
+                var iterator = VIEW_AHEAD_FORCED.entrySet().iterator();
+                while (iterator.hasNext()) {
+                    var entry = iterator.next();
+                    if (!entry.getKey().equals(dimension)) {
+                        stale.put(entry.getKey(), new java.util.HashSet<>(entry.getValue()));
+                        iterator.remove();
+                    }
+                }
+                java.util.Set<Long> current = VIEW_AHEAD_FORCED.get(dimension);
+                owned = current == null ? new java.util.HashSet<>() : new java.util.HashSet<>(current);
+            }
+            scheduleForcedRelease(server, stale);
             record Scored(long key, double score, double distSq) {
             }
             java.util.List<Scored> candidates = new java.util.ArrayList<>();
-            for (int cx = centerCx - radius; cx <= centerCx + radius; cx++) {
-                for (int cz = centerCz - radius; cz <= centerCz + radius; cz++) {
+            double maxDist = radius * 16.0;
+            double maxDistSq = maxDist * maxDist;
+            for (int cx = playerCx - radius; cx <= playerCx + radius; cx++) {
+                for (int cz = playerCz - radius; cz <= playerCz + radius; cz++) {
                     long key = net.minecraft.world.level.ChunkPos.pack(cx, cz);
-                    if (VIEW_AHEAD_FORCED.contains(key)) {
+                    if (owned.contains(key)) {
                         continue;
                     }
-                    double wx = cx * 16.0 + 8.0 - predX;
-                    double wz = cz * 16.0 + 8.0 - predZ;
+                    int offX = cx - playerCx;
+                    int offZ = cz - playerCz;
+                    if (Math.max(Math.abs(offX), Math.abs(offZ)) <= renderDist) {
+                        continue;
+                    }
+                    double wx = cx * 16.0 + 8.0 - px;
+                    double wz = cz * 16.0 + 8.0 - pz;
                     double distSq = wx * wx + wz * wz;
-                    double maxDist = radius * 16.0;
-                    if (distSq > maxDist * maxDist) {
+                    if (distSq > maxDistSq) {
                         continue;
                     }
-                    double dx = cx * 16.0 + 8.0 - px;
-                    double dz = cz * 16.0 + 8.0 - pz;
-                    double len = Math.hypot(dx, dz);
-                    if (len < Math.max(0, renderDist - 1) * 16.0) {
-                        continue;
-                    }
-                    double dot = len < 0.01 ? 1.0 : (dx * lookX + dz * lookZ) / len;
+                    double len = Math.sqrt(distSq);
+                    double dot = len < 0.01 ? 1.0 : (wx * lookX + wz * lookZ) / len;
                     if (!surrounded && dot < -0.25) {
                         continue;
                     }
-                    double score = surrounded ? -len : dot;
+                    double score = surrounded ? -distSq : dot;
                     candidates.add(new Scored(key, score, distSq));
                 }
             }
             candidates.sort(java.util.Comparator
                     .<Scored>comparingDouble(s -> -s.score())
                     .thenComparingDouble(Scored::distSq));
-            java.util.Set<Long> desired = new java.util.HashSet<>(VIEW_AHEAD_FORCED);
-            int room = Math.max(0, 192 - desired.size());
-            for (Scored scored : candidates) {
-                if (room-- <= 0) {
-                    break;
-                }
-                desired.add(scored.key());
-            }
             java.util.List<Long> toRelease = new java.util.ArrayList<>();
-            for (long key : VIEW_AHEAD_FORCED) {
-                int cx = net.minecraft.world.level.ChunkPos.getX(key);
-                int cz = net.minecraft.world.level.ChunkPos.getZ(key);
-                double wx = cx * 16.0 + 8.0 - predX;
-                double wz = cz * 16.0 + 8.0 - predZ;
-                if (wx * wx + wz * wz > Math.pow((radius + 4) * 16.0, 2)) {
+            for (long key : owned) {
+                double dx = net.minecraft.world.level.ChunkPos.getX(key) - playerCx;
+                double dz = net.minecraft.world.level.ChunkPos.getZ(key) - playerCz;
+                if (dx * dx + dz * dz > (double) radius * radius) {
                     toRelease.add(key);
                 }
             }
+            int maxForced = Math.max(64, Math.min(512, radius * 8));
+            int room = Math.max(0, maxForced - (owned.size() - toRelease.size()));
             java.util.List<Long> toForce = new java.util.ArrayList<>();
             for (Scored scored : candidates) {
-                if (toForce.size() >= budget) {
+                if (toForce.size() >= budget || toForce.size() >= room) {
                     break;
                 }
                 toForce.add(scored.key());
@@ -312,22 +349,39 @@ public final class FcrBridge {
             if (toForce.isEmpty() && toRelease.isEmpty()) {
                 return;
             }
-            VIEW_AHEAD_FORCED.removeAll(toRelease);
-            VIEW_AHEAD_FORCED.addAll(toForce);
-            ((net.minecraft.server.MinecraftServer) serverObj).execute(() -> {
+            final java.util.List<Long> releaseKeys = toRelease;
+            final java.util.List<Long> forceKeys = toForce;
+            server.execute(() -> {
                 try {
-                    var level = ((net.minecraft.server.MinecraftServer) serverObj)
-                            .getLevel(net.minecraft.world.level.Level.OVERWORLD);
-                    if (level != null) {
-                        for (long key : toRelease) {
-                            level.setChunkForced(
+                    net.minecraft.server.level.ServerLevel level = server.getLevel(dimension);
+                    if (level == null) {
+                        return;
+                    }
+                    net.minecraft.server.level.ServerChunkCache source = level.getChunkSource();
+                    for (long key : releaseKeys) {
+                        try {
+                            source.updateChunkForced(new net.minecraft.world.level.ChunkPos(
                                     net.minecraft.world.level.ChunkPos.getX(key),
-                                    net.minecraft.world.level.ChunkPos.getZ(key), false);
+                                    net.minecraft.world.level.ChunkPos.getZ(key)), false);
+                            synchronized (VIEW_AHEAD_LOCK) {
+                                java.util.Set<Long> current = VIEW_AHEAD_FORCED.get(dimension);
+                                if (current != null) {
+                                    current.remove(key);
+                                }
+                            }
+                        } catch (Throwable ignored) {
                         }
-                        for (long key : toForce) {
-                            level.setChunkForced(
+                    }
+                    for (long key : forceKeys) {
+                        try {
+                            if (source.updateChunkForced(new net.minecraft.world.level.ChunkPos(
                                     net.minecraft.world.level.ChunkPos.getX(key),
-                                    net.minecraft.world.level.ChunkPos.getZ(key), true);
+                                    net.minecraft.world.level.ChunkPos.getZ(key)), true)) {
+                                synchronized (VIEW_AHEAD_LOCK) {
+                                    VIEW_AHEAD_FORCED.computeIfAbsent(dimension, k -> new java.util.HashSet<>()).add(key);
+                                }
+                            }
+                        } catch (Throwable ignored) {
                         }
                     }
                 } catch (Throwable ignored) {
@@ -348,8 +402,11 @@ public final class FcrBridge {
                 NativeEngine.facpReportFrame(lastFrameNanos > 0
                         ? (System.nanoTime() - lastFrameNanos) / 1_000_000.0
                         : 16.0);
+                FacpSubmitBuffer.flush();
             } catch (Throwable ignored) {
             }
+        } else {
+            FacpSubmitBuffer.clear();
         }
         updateViewAhead(client);
         adjustGenerationIsolation();
@@ -411,6 +468,7 @@ public final class FcrBridge {
         } catch (Throwable ignored) {
         }
         stopBenchmarkRecording();
+        FacpSubmitBuffer.clear();
         autoStopAtNanos = AUTO_STOP_UNSET;
         autoStarted = false;
         lastFrameNanos = 0L;
@@ -437,6 +495,7 @@ public final class FcrBridge {
         lastFrameNanos = 0L;
         nextDiagnosticsNanos = 0L;
         lastDiagnosticsSubmitted = -1L;
+        FacpSubmitBuffer.clear();
         FcrRuntime.releaseWorldResources();
         FcrRuntime.nextEpoch();
         NativeEngine.pacer().resetCounters();

@@ -101,6 +101,14 @@ class FcrConfigTest {
         assertEquals(16, config.effectiveNativeThreads(16));
         config.setProfile(PerformanceProfile.MAX_EFFICIENCY);
         assertEquals(1, config.effectiveNativeThreads(16));
+        config.setProfile(PerformanceProfile.BALANCED);
+        assertEquals(96, config.effectiveNativeThreads(128));
+        config.setInt("native.maxThreads", 64);
+        config.setProfile(PerformanceProfile.MAX_SPEED);
+        assertEquals(64, config.effectiveNativeThreads(128));
+        config.setInt("native.maxThreads", 200);
+        assertEquals(128, config.effectiveNativeThreads(128));
+        assertEquals(Runtime.getRuntime().availableProcessors(), config.nativeMaxThreads());
     }
 
     @Test

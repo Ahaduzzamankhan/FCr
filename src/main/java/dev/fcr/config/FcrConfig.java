@@ -29,11 +29,11 @@ public final class FcrConfig {
         add("optimization.facp.enabled", "true", "FACP: Rust generation-dispatch scheduling and adaptive in-flight caps for the integrated server. Stands down automatically when C2ME is installed.");
         add("optimization.worldgen.terrain", "true", "Native Rust terrain generation on all supported versions. Applies without a restart; vanilla generation runs when disabled or a plan is unsupported.");
         add("worldgen.csp.enabled", "false", "Interval-bounds density pruning (CSP) for native terrain generation. Experimental and currently slower than the default path on the overworld router; enable to experiment. Applies without a restart.");
-        add("worldgen.cellSize", "4", "Density sampling cell size for native terrain generation. 4 matches vanilla exactly; 8 is faster but approximates cave/terrain shapes. Applies without a restart.");
+        add("worldgen.cellSize", "4", "Density sampling cell size for native terrain generation. 4 uses 4x4x4 cells; 8 uses 4 horizontal and 8 vertical cells (8 horizontal and 4 vertical in the End), matching vanilla's cell layout for faster generation with accurate terrain. Applies without a restart.");
         add("worldgen.customDatapack.enabled", "false", "Experimental full native support for custom datapack worldgen, including domain-warp density nodes. Off by default; unsupported custom nodes still fall back to vanilla. Applies without a restart.");
         add("optimization.generation.viewAhead", "true", "Legacy view-ahead switch (superseded by optimization.generation.loadingMode).");
-        add("optimization.generation.loadingMode", "viewAhead", "Chunk loading order: classic (old), viewAhead (directional pre-generation) or surrounded (uniform pre-generation around the player up to render distance). Applies without a restart.");
-        add("optimization.generation.viewAheadDistance", "6", "Extra chunks ahead of render distance used by view-ahead loading (0..16).");
+        add("optimization.generation.loadingMode", "viewAhead", "Chunk loading order: classic (old), viewAhead (directional pre-generation outside the game render distance) or surrounded (uniform pre-generation outside the game render distance). Applies without a restart.");
+        add("optimization.generation.viewAheadDistance", "6", "Extra chunks outside the game render distance used by view-ahead loading (0..16).");
         add("optimization.generation.viewAheadBudget", "8", "Max chunks view-ahead loading starts per scan (every 0.5s).");
         add("optimization.generation.maxInFlight", "0", "Override the FACP in-flight generation cap (0 = auto from profile/cores). Applies on world load.");
         add("optimization.generation.aquifers", "true", "Aquifer fluids in native terrain generation. Disabling uses plain sea/lava levels instead. Applies to newly generated chunks without a restart.");
@@ -57,7 +57,7 @@ public final class FcrConfig {
         add("debug.logModuleStates", "true", "Log the state of every FCR module at startup.");
         add("profile", "balanced", "Performance profile: balanced, maxSpeed or maxEfficiency.");
         add("native.enabled", "true", "Use the Rust native engine for chunk visibility work when the library loads.");
-        add("native.maxThreads", "0", "Max native worker threads (0 = derive from profile and CPU count).");
+        add("native.maxThreads", "0", "Max native worker threads (0 = derive from profile and CPU count, capped at this PC's logical thread count).");
         add("native.batchSize", "16", "Sections per native batch call. Larger batches wake workers less often.");
     }
 
@@ -156,7 +156,8 @@ public final class FcrConfig {
     }
 
     public int nativeMaxThreads() {
-        return clamp(this.getInt("native.maxThreads", 0), 0, 64);
+        int pcThreads = Math.max(1, Runtime.getRuntime().availableProcessors());
+        return clamp(this.getInt("native.maxThreads", 0), 0, pcThreads);
     }
 
     public int nativeBatchSize() {
@@ -170,11 +171,11 @@ public final class FcrConfig {
             case MAX_SPEED -> cores;
             case BALANCED -> Math.max(1, cores - Math.max(1, cores / 4));
         };
-        int explicit = this.nativeMaxThreads();
+        int explicit = clamp(this.getInt("native.maxThreads", 0), 0, cores);
         if (explicit > 0) {
             budget = Math.min(budget, explicit);
         }
-        return clamp(budget, 1, 64);
+        return clamp(budget, 1, cores);
     }
 
     public int effectiveNativeBatchSize() {

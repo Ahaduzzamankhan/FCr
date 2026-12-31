@@ -16,17 +16,6 @@ import java.util.function.IntSupplier;
 @Mixin(ChunkTaskDispatcher.class)
 public abstract class FacpDispatcherStatsMixin {
     @Unique
-    private static final int FCR_BATCH_SIZE = 16;
-    @Unique
-    private static final ThreadLocal<long[]> FCR_STATS_POS = ThreadLocal.withInitial(() -> new long[FCR_BATCH_SIZE]);
-    @Unique
-    private static final ThreadLocal<int[]> FCR_STATS_STAGE = ThreadLocal.withInitial(() -> new int[FCR_BATCH_SIZE]);
-    @Unique
-    private static final ThreadLocal<int[]> FCR_STATS_LEVEL = ThreadLocal.withInitial(() -> new int[FCR_BATCH_SIZE]);
-    @Unique
-    private static final ThreadLocal<int[]> FCR_STATS_LEN = ThreadLocal.withInitial(() -> new int[1]);
-
-    @Unique
     private static final java.util.concurrent.atomic.AtomicBoolean FCR_FACP_LOGGED =
             new java.util.concurrent.atomic.AtomicBoolean();
 
@@ -51,24 +40,7 @@ public abstract class FacpDispatcherStatsMixin {
                 ticketLevel = 33;
             }
             int stage = Math.max(0, Math.min(10, 33 - ticketLevel));
-            long[] positions = FCR_STATS_POS.get();
-            int[] stages = FCR_STATS_STAGE.get();
-            int[] levels = FCR_STATS_LEVEL.get();
-            int[] lenBox = FCR_STATS_LEN.get();
-            int idx = lenBox[0];
-            positions[idx] = pos;
-            stages[idx] = stage;
-            levels[idx] = ticketLevel;
-            idx++;
-            if (idx >= FCR_BATCH_SIZE) {
-                lenBox[0] = 0;
-                int accepted = NativeEngine.facpSubmit(positions, stages, levels);
-                if (accepted > 0) {
-                    FacpPendingTracker.recordSubmitted(accepted);
-                }
-            } else {
-                lenBox[0] = idx;
-            }
+            FacpSubmitBuffer.record(pos, stage, ticketLevel);
         } catch (Throwable ignored) {
         }
     }

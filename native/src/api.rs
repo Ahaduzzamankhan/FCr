@@ -442,6 +442,17 @@ pub extern "C" fn fcr_facp_reset(engine_ptr: *mut Engine) {
 }
 
 #[no_mangle]
+pub extern "C" fn fcr_facp_queued(engine_ptr: *mut Engine) -> u32 {
+    let Some(engine) = engine(engine_ptr) else {
+        return 0;
+    };
+    match engine.facp.lock() {
+        Ok(facp) => facp.queued().min(u32::MAX as u64) as u32,
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn fcr_facp_stats(engine_ptr: *mut Engine, out: *mut u64) -> i32 {
     let Some(engine) = engine(engine_ptr) else {
         return 0;

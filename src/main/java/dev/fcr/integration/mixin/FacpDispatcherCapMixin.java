@@ -77,10 +77,7 @@ public abstract class FacpDispatcherCapMixin {
             if (count <= 0) {
                 return;
             }
-            int polled = NativeEngine.facpPoll(FCR_FACP_POS.get(), FCR_FACP_STAGE.get(), count);
-            if (polled > 0) {
-                FacpPendingTracker.recordPolled(polled);
-            }
+            NativeEngine.facpPoll(FCR_FACP_POS.get(), FCR_FACP_STAGE.get(), count);
         } catch (Throwable ignored) {
         }
     }

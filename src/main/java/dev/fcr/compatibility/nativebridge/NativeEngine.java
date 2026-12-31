@@ -1029,6 +1029,11 @@ public final class NativeEngine {
     }
 
     public static int facpSubmit(long[] packedPositions, int[] stages, int[] ticketLevels) {
+        return facpSubmit(packedPositions, stages, ticketLevels,
+                Math.min(packedPositions.length, Math.min(stages.length, ticketLevels.length)));
+    }
+
+    public static int facpSubmit(long[] packedPositions, int[] stages, int[] ticketLevels, int count) {
         Throwable failed = null;
         synchronized (FACP_LOCK) {
             NativeBindings b = bindings;
@@ -1037,7 +1042,7 @@ public final class NativeEngine {
                 return -1;
             }
             try {
-                return b.facpSubmit(h, packedPositions, stages, ticketLevels);
+                return b.facpSubmit(h, packedPositions, stages, ticketLevels, count);
             } catch (Throwable error) {
                 failed = error;
             }
@@ -1081,6 +1086,24 @@ public final class NativeEngine {
         if (failed != null) {
             markFailed("native facp report frame failed: " + failed);
         }
+    }
+
+    public static int facpQueued() {
+        Throwable failed = null;
+        synchronized (FACP_LOCK) {
+            NativeBindings b = bindings;
+            MemorySegment h = engine;
+            if (!available || b == null || !b.supportsFacp()) {
+                return 0;
+            }
+            try {
+                return b.facpQueued(h);
+            } catch (Throwable error) {
+                failed = error;
+            }
+        }
+        markFailed("native facp queued failed: " + failed);
+        return 0;
     }
 
     public static long[] facpStats() {

@@ -65,7 +65,7 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                         OptionImpact.LOW, false, NativeEngine::setCspEnabled))
                 .addOption(this.intOption(builder, "worldgen.cellSize",
                         "Density Cell Size",
-                        "Density sampling cell size for native terrain generation. 4 matches vanilla exactly; 8 is much faster but approximates cave and terrain shapes. Applies without a restart.",
+                        "Density sampling cell size for native terrain generation. 4 uses 4x4x4 cells; 8 uses 4 horizontal and 8 vertical cells (8 horizontal and 4 vertical in the End), matching vanilla's cell layout for faster generation with accurate terrain. Applies without a restart.",
                         OptionImpact.HIGH, 4, 8, false, NativeEngine::setCellSize))
                 .addOption(this.booleanOption(builder, "worldgen.customDatapack.enabled",
                         "Custom Datapack Worldgen (Experimental)",
@@ -82,7 +82,7 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                         OptionImpact.MEDIUM, false, null))
                 .addOption(this.intOption(builder, "optimization.generation.viewAheadDistance",
                         "View-Ahead Distance",
-                        "Extra chunks ahead of render distance covered by view-ahead loading. Applies without a restart.",
+                        "Extra chunks outside the game render distance covered by view-ahead loading. Applies without a restart.",
                         OptionImpact.LOW, 0, 16, false))
                 .addOption(this.intOption(builder, "optimization.generation.viewAheadBudget",
                         "View-Ahead Budget",
@@ -109,8 +109,8 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                 .addOption(this.profileOption(builder))
                 .addOption(this.intOption(builder, "native.maxThreads",
                         "Native Worker Limit",
-                        "Maximum Rust worker threads. 0 derives the limit from the profile and CPU count.",
-                        OptionImpact.MEDIUM, 0, 64))
+                        "Maximum Rust worker threads, capped at this PC's logical thread count. 0 derives the limit from the profile and CPU count.",
+                        OptionImpact.MEDIUM, 0, Math.max(1, Runtime.getRuntime().availableProcessors())))
                 .addOption(this.intOption(builder, "native.batchSize",
                         "Native Batch Size",
                         "Sections per native batch. Larger batches wake workers less often.",
@@ -173,7 +173,7 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
     private EnumOptionBuilder<GenerationLoadingMode> loadingModeOption(ConfigBuilder builder) {
         return builder.createEnumOption(optionId("optimization.generation.loadingMode"), GenerationLoadingMode.class)
                 .setName(Component.literal("Chunk Loading Mode"))
-                .setTooltip(Component.literal("Classic (old) uses Minecraft's loading order. View-Ahead pre-generates chunks where you look and move. Surrounded pre-generates uniformly all around you up to render distance. Applies without a restart."))
+                .setTooltip(Component.literal("Classic (old) uses Minecraft's loading order. View-Ahead pre-generates chunks outside the game render distance where you look and move. Surrounded pre-generates uniformly outside the game render distance. Applies without a restart."))
                 .setDefaultValue(GenerationLoadingMode.VIEW_AHEAD)
                 .setBinding(value -> {
                     FcrRuntime.config().setLoadingMode(value);

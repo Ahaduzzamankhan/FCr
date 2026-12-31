@@ -1,6 +1,6 @@
 use super::density::DensityVolume;
 use super::v2_density::{
-    decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_FIND_TOP_SURFACE,
+    decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_END_ISLAND, OP_FIND_TOP_SURFACE,
 };
 use super::v2_interval::{DensityBounds, IntervalBounds};
 use super::v2_noise::{NoiseStackV2, PosFactory};
@@ -891,7 +891,7 @@ fn mark_post(post: &mut [u64], ix: usize, iy: usize, iz: usize) {
     post[idx >> 6] |= 1u64 << (idx & 63);
 }
 
-pub static CELL_SIZE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(4);
+static CELL_SIZE_MODE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(4);
 
 pub fn set_cell_size(value: usize) {
     let snapped = [1usize, 2, 4, 8, 16]
@@ -899,33 +899,35 @@ pub fn set_cell_size(value: usize) {
         .filter(|d| *d <= value.max(1))
         .last()
         .unwrap_or(4);
-    CELL_SIZE.store(snapped, std::sync::atomic::Ordering::Relaxed);
+    let mode = if snapped >= 8 { 8 } else { snapped };
+    CELL_SIZE_MODE.store(mode, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn cell_size() -> usize {
-    CELL_SIZE.load(std::sync::atomic::Ordering::Relaxed).max(1)
+    CELL_SIZE_MODE.load(std::sync::atomic::Ordering::Relaxed).clamp(1, 8)
 }
 
 fn interpolate_cells(
     cells: &[f32],
-    cells_y: usize,
+    corners_y: usize,
     height: usize,
     out: &mut [f32],
-    cell_size: usize,
+    cell_xz: usize,
+    cell_y: usize,
 ) {
     out.fill(0.0);
-    let corners_xz = 16 / cell_size + 1;
+    let corners_xz = 16 / cell_xz + 1;
     let at =
-        |gx: usize, gy: usize, gz: usize| -> f32 { cells[gy + (gz + gx * corners_xz) * cells_y] };
+        |gx: usize, gy: usize, gz: usize| -> f32 { cells[gy + (gz + gx * corners_xz) * corners_y] };
     for ix in 0..16usize {
-        let gx = (ix / cell_size).min(corners_xz - 2);
-        let fx = (ix % cell_size) as f32 / cell_size as f32;
+        let gx = (ix / cell_xz).min(corners_xz - 2);
+        let fx = (ix % cell_xz) as f32 / cell_xz as f32;
         for iz in 0..16usize {
-            let gz = (iz / cell_size).min(corners_xz - 2);
-            let fz = (iz % cell_size) as f32 / cell_size as f32;
+            let gz = (iz / cell_xz).min(corners_xz - 2);
+            let fz = (iz % cell_xz) as f32 / cell_xz as f32;
             for iy in 0..height {
-                let gy = (iy / cell_size).min(cells_y.saturating_sub(1));
-                let fy = (iy % cell_size) as f32 / cell_size as f32;
+                let gy = (iy / cell_y).min(corners_y.saturating_sub(2));
+                let fy = (iy % cell_y) as f32 / cell_y as f32;
                 let c000 = at(gx, gy, gz) as f64;
                 let c100 = at(gx + 1, gy, gz) as f64;
                 let c010 = at(gx, gy + 1, gz) as f64;
@@ -1003,18 +1005,27 @@ impl PlanV2 {
         let mut t_scan: u128 = 0;
 
         let _vol = DensityVolume::with_step(16, height, 16, min_x, min_y, min_z, 1, 1, 1);
-        let cell_size = cell_size();
-        let cells_y = height / cell_size;
+        let cell_mode = cell_size();
+        let anisotropic = cell_mode >= 8;
+        let end_like = anisotropic && self.program.nodes.iter().any(|n| n.op == OP_END_ISLAND);
+        let (cell_xz, cell_y) = if !anisotropic {
+            (cell_mode, cell_mode)
+        } else if end_like {
+            (8, 4)
+        } else {
+            (4, 8)
+        };
+        let cells_y = height / cell_y;
         let vol_cell = DensityVolume::with_step(
-            16 / cell_size + 1,
+            16 / cell_xz + 1,
             cells_y + 1,
-            16 / cell_size + 1,
+            16 / cell_xz + 1,
             min_x,
             min_y,
             min_z,
-            cell_size as i32,
-            cell_size as i32,
-            cell_size as i32,
+            cell_xz as i32,
+            cell_y as i32,
+            cell_xz as i32,
         );
         let cell_len = vol_cell.size();
         thread_local! {
@@ -1164,7 +1175,14 @@ impl PlanV2 {
                         None,
                     );
                 }
-                interpolate_cells(&pool[carry.final_root], cells_y + 1, height, final_density, cell_size);
+                interpolate_cells(
+                    &pool[carry.final_root],
+                    cells_y + 1,
+                    height,
+                    final_density,
+                    cell_xz,
+                    cell_y,
+                );
             });
         });
         let final_density = &final_density[..];
@@ -1251,7 +1269,14 @@ impl PlanV2 {
                     let expanded = &mut ore_buffers[n as usize];
                     expanded.clear();
                     expanded.resize(16 * height * 16, 0.0);
-                    interpolate_cells(&pool[n as usize], cells_y + 1, height, expanded, cell_size);
+                    interpolate_cells(
+                        &pool[n as usize],
+                        cells_y + 1,
+                        height,
+                        expanded,
+                        cell_xz,
+                        cell_y,
+                    );
                 }
             });
         }
