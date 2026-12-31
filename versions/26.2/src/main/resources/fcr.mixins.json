@@ -8,7 +8,7 @@
     "FcrDebugOverlayLegacy262Mixin",
     "SectionCopySnapshotMixin",
     "RenderRegionCacheEpochMixin",
-    "CompileTaskProfileLegacyMixin",
+    "CompileTaskProfileMixin",
     "FacpDispatcherCapMixin",
     "FacpDispatcherStatsMixin",
     "SodiumChunkBuilderMixin",
@@ -19,7 +19,7 @@
     "SodiumBitArrayAccessor",
     "VisibilitySetAccessor",
     "LevelRendererFrameMixin",
-    "NoiseBasedChunkGeneratorLegacyMixin",
+    "NoiseBasedChunkGeneratorLegacy262Mixin",
     "ChunkGeneratorBiomesLegacyMixin",
     "RandomStateSeedCaptureMixin"
   ],

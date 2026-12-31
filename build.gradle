@@ -102,6 +102,16 @@ sourceSets {
                 exclude 'dev/fcr/integration/mixin/FcrDebugOverlayLegacy262Mixin.java'
             }
         }
+        if (stonecutter.current.version == '26.2') {
+            java {
+                exclude 'dev/fcr/integration/mixin/CompileTaskProfileLegacyMixin.java'
+            }
+        }
+        if (stonecutter.current.version != '26.2') {
+            java {
+                exclude 'dev/fcr/integration/mixin/NoiseBasedChunkGeneratorLegacy262Mixin.java'
+            }
+        }
     }
 
     test {
