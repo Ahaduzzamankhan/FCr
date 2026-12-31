@@ -438,6 +438,35 @@ pub struct NoiseStackV2 {
 }
 
 impl NoiseStackV2 {
+    pub fn prune_insignificant(&mut self) {
+        if self.layers.len() <= 1 {
+            return;
+        }
+        let bounds: Vec<f64> = self
+            .layers
+            .iter()
+            .map(|l| l.amp.abs() as f64 * if l.noise.fudge.is_some() { 4.0 } else { 2.0 })
+            .collect();
+        let total: f64 = bounds.iter().sum();
+        if total <= 0.0 {
+            return;
+        }
+        let threshold = (total * 0.001).max(1.0e-4);
+        let strongest = bounds
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(index, _)| index)
+            .unwrap_or(0);
+        let old = std::mem::take(&mut self.layers);
+        self.layers = old
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| *index == strongest || bounds[*index] >= threshold)
+            .map(|(_, layer)| layer)
+            .collect();
+    }
+
     pub fn get(&self, x: f64, y: f64, z: f64) -> f32 {
         let mut v = 0.0_f32;
         for l in &self.layers {

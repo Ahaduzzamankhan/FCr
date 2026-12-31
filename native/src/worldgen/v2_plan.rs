@@ -265,7 +265,9 @@ pub fn decode_plan(bytes: &[u8]) -> Result<PlanV2, String> {
             .ok_or_else(|| "bad noise layer".to_string())?;
             layers.push(layer);
         }
-        noises.push(NoiseStackV2 { layers });
+        let mut stack = NoiseStackV2 { layers };
+        stack.prune_insignificant();
+        noises.push(stack);
     }
     let node_count = r.u32()? as usize;
     let mut nodes = Vec::with_capacity(node_count);
