@@ -1,6 +1,7 @@
 package dev.fcr.integration.mixin;
 
 import dev.fcr.compatibility.fallback.FcrRuntime;
+import dev.fcr.worldgen.FacpIsolationState;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.integration.fabric.FabricBootstrap;
@@ -25,19 +26,7 @@ public abstract class FacpDispatcherCapMixin {
     @Mutable
     private int maxChunksInExecution;
 
-    @Unique
-    private static volatile int fcr$vanillaCap;
 
-    @Unique
-    private static volatile int fcr$effectiveCap = Integer.MAX_VALUE;
-
-    public static void setIsolationCap(int cap) {
-        fcr$effectiveCap = cap;
-    }
-
-    public static int vanillaCap() {
-        return fcr$vanillaCap;
-    }
     @Unique
     private static final ThreadLocal<long[]> FCR_FACP_POS = ThreadLocal.withInitial(() -> new long[16]);
     @Unique
@@ -46,8 +35,7 @@ public abstract class FacpDispatcherCapMixin {
     @Inject(method = "<init>", at = @At("TAIL"), require = 0)
     private void fcr$applyFacpCap(TaskScheduler<Runnable> executor, Executor dispatcherExecutor,
                                   int vanillaCap, CallbackInfo ci) {
-        fcr$vanillaCap = vanillaCap;
-        fcr$effectiveCap = vanillaCap;
+        FacpIsolationState.recordVanillaCap(vanillaCap);
         try {
             if (!FcrRuntime.active(OptimizationModule.FACP_GENERATION)
                     || FabricBootstrap.c2meLoaded()
@@ -69,9 +57,10 @@ public abstract class FacpDispatcherCapMixin {
     @Inject(method = "scheduleForExecution", at = @At("HEAD"), require = 0)
     private void fcr$recordFacpDispatch(ChunkTaskPriorityQueue.TasksForChunk tasksForChunk, CallbackInfo ci) {
         try {
-            int effective = fcr$effectiveCap;
-            if (effective >= 1 && fcr$vanillaCap >= 1) {
-                this.maxChunksInExecution = Math.min(effective, fcr$vanillaCap);
+            int effective = FacpIsolationState.effectiveCap();
+            int vanilla = FacpIsolationState.vanillaCap();
+            if (effective >= 1 && vanilla >= 1) {
+                this.maxChunksInExecution = Math.min(effective, vanilla);
             }
         } catch (Throwable ignored) {
         }

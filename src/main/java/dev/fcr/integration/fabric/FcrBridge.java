@@ -2,7 +2,7 @@ package dev.fcr.integration.fabric;
 
 import com.google.common.collect.ImmutableMap;
 import dev.fcr.compatibility.fallback.FcrRuntime;
-import dev.fcr.integration.mixin.FacpDispatcherCapMixin;
+import dev.fcr.worldgen.FacpIsolationState;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.core.memory.FrameSnapshotCache;
 import dev.fcr.core.optimization.OptimizationModule;
@@ -167,12 +167,12 @@ public final class FcrBridge {
             if ((++isolationTickCounter % 20) != 0) {
                 return;
             }
-            int vanillaCap = FacpDispatcherCapMixin.vanillaCap();
+            int vanillaCap = FacpIsolationState.vanillaCap();
             if (vanillaCap < 1) {
                 return;
             }
             if (!FcrRuntime.config().getBoolean("optimization.generation.isolation", true)) {
-                FacpDispatcherCapMixin.setIsolationCap(Integer.MAX_VALUE);
+                FacpIsolationState.setIsolationCap(Integer.MAX_VALUE);
                 return;
             }
             double ratio = NativeEngine.pacer().ewmaFrameMs() / 16.666;
@@ -186,7 +186,7 @@ public final class FcrBridge {
             } else {
                 cap = vanillaCap;
             }
-            FacpDispatcherCapMixin.setIsolationCap(cap);
+            FacpIsolationState.setIsolationCap(cap);
         } catch (Throwable ignored) {
         }
     }
