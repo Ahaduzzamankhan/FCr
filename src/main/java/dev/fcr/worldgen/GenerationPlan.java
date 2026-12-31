@@ -145,6 +145,9 @@ public final class GenerationPlan {
             return false;
         }
         boolean postOk = outPost != null && outPost.length * 64 >= sectionsCount * 4096;
+        if (outPost != null && !postOk) {
+            return false;
+        }
         net.minecraft.world.level.chunk.LevelChunkSection[] sections = chunk.getSections();
         int limit = Math.min(sectionsCount, sections.length);
         for (int s = 0; s < limit; s++) {
@@ -196,6 +199,9 @@ public final class GenerationPlan {
                     int b = Long.numberOfTrailingZeros(bits);
                     bits &= bits - 1;
                     int idx = (w << 6) + b;
+                    if (idx >= sectionsCount * 4096) {
+                        continue;
+                    }
                     int section = idx >> 12;
                     int within = idx & 4095;
                     int ly = (within >> 8) & 15;
@@ -223,7 +229,7 @@ public final class GenerationPlan {
                 chunk,
                 net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR,
                 net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG);
-        return postOk || outPost == null;
+        return true;
     }
 
     private static volatile Class<?> CACHED_MARK_POS_CLASS;

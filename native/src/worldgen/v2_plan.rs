@@ -1,6 +1,6 @@
 use super::density::DensityVolume;
 use super::v2_density::{
-    decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_DOMAIN_WARP, OP_FIND_TOP_SURFACE,
+    decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_FIND_TOP_SURFACE,
 };
 use super::v2_interval::{DensityBounds, IntervalBounds};
 use super::v2_noise::{NoiseStackV2, PosFactory};
@@ -273,9 +273,6 @@ pub fn decode_plan(bytes: &[u8]) -> Result<PlanV2, String> {
     let mut nodes = Vec::with_capacity(node_count);
     for _ in 0..node_count {
         let op = r.u8()?;
-        if op == OP_DOMAIN_WARP {
-            return Err("domain warp is not supported".to_string());
-        }
         let mut a = [0.0_f64; 8];
         for v in a.iter_mut() {
             *v = r.f64()?;
@@ -909,10 +906,17 @@ pub fn cell_size() -> usize {
     CELL_SIZE.load(std::sync::atomic::Ordering::Relaxed).max(1)
 }
 
-fn interpolate_cells(cells: &[f32], cells_y: usize, height: usize, out: &mut [f32], cell_size: usize) {
+fn interpolate_cells(
+    cells: &[f32],
+    cells_y: usize,
+    height: usize,
+    out: &mut [f32],
+    cell_size: usize,
+) {
     out.fill(0.0);
     let corners_xz = 16 / cell_size + 1;
-    let at = |gx: usize, gy: usize, gz: usize| -> f32 { cells[gy + (gz + gx * corners_xz) * cells_y] };
+    let at =
+        |gx: usize, gy: usize, gz: usize| -> f32 { cells[gy + (gz + gx * corners_xz) * cells_y] };
     for ix in 0..16usize {
         let gx = (ix / cell_size).min(corners_xz - 2);
         let fx = (ix % cell_size) as f32 / cell_size as f32;

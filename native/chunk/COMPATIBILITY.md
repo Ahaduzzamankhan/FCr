@@ -6,7 +6,7 @@
 |---|---|---|
 | **Vanilla Overworld / Nether / End** | Executed natively in Rust once phases 3–4 land | Verified against golden vanilla chunk snapshots per seed |
 | **Same seed determinism** | Bit-identical `Xoroshiro128++` & `LegacyRandomSource` | Verified via cross-language RNG and noise parity tests |
-| **Datapack `NoiseGeneratorSettings`** | Fully supported if composed of supported vanilla `DensityFunction` / `MaterialRule` nodes | AST validator compiles plan on world load; rejects unknown nodes cleanly |
+| **Datapack `NoiseGeneratorSettings`** | Supported for vanilla `DensityFunction` / `MaterialRule` nodes; full custom datapack worldgen (including `domain_warp`) is opt-in through the experimental `worldgen.customDatapack.enabled` setting (default off) | AST validator compiles plan on world load; rejects unknown nodes cleanly and falls back to vanilla |
 | **Custom modded `ChunkGenerator` / `BiomeSource`** | **Bypassed to vanilla/mod Java** | Check exact class identity (`NoiseBasedChunkGenerator.class`) before registering a plan |
 | **Modded `DensityFunction` / `WorldCarver` / `MaterialRule`** | **Bypassed to vanilla/mod Java** | Never approximate unsupported custom nodes with vanilla defaults |
 | **`Blender` (upgrading old worlds)** | **Bypassed to vanilla Java** | Checked per chunk (`!blender.isEmpty()`) |

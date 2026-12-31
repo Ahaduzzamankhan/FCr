@@ -68,6 +68,13 @@ public final class NativeBiomeResolver implements BiomeResolver {
             NoiseBiomeResolver noiseBiomeResolver,
             RandomState randomState,
             ChunkAccess chunk) {
+        try {
+            if (!dev.fcr.compatibility.fallback.FcrRuntime.config()
+                    .getBoolean("optimization.worldgen.terrain", true)) {
+                return null;
+            }
+        } catch (Throwable ignored) {
+        }
         WorldgenBindings bindings = NativeEngine.worldgen();
         if (bindings == null) {
             return null;

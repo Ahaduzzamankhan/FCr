@@ -18,7 +18,8 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
             "FacpDispatcherCapMixin", "FacpDispatcherStatsMixin",
             "ChunkGeneratorBiomesMixin", "NoiseBasedChunkGeneratorMixin", "NoiseBasedChunkGeneratorInvoker",
             "ChunkGeneratorBiomes263Mixin", "NoiseBasedChunkGenerator263Mixin", "NoiseBasedChunkGenerator263Invoker",
-            "NoiseBasedChunkGeneratorLegacyMixin", "ChunkGeneratorBiomesLegacyMixin", "RandomStateSeedCaptureMixin");
+            "NoiseBasedChunkGeneratorLegacyMixin", "NoiseBasedChunkGeneratorLegacy262Mixin",
+            "ChunkGeneratorBiomesLegacyMixin", "RandomStateSeedCaptureMixin");
 
     private static final Set<String> DEBUG_ENTRY_26_4 = Set.of(
             "FcrDebugEntriesMixin", "FcrDebugEntryListMixin");

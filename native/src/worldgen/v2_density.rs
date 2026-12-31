@@ -216,9 +216,9 @@ impl DensityProgramV2 {
         pool[root].clone()
     }
 
-    fn needed_nodes(&self, root: usize) -> Vec<bool> {
+    fn needed_nodes_from(&self, roots: &[usize]) -> Vec<bool> {
         let mut needed = vec![false; self.nodes.len()];
-        let mut stack: Vec<usize> = vec![root];
+        let mut stack: Vec<usize> = roots.to_vec();
         let mut spline_stack: Vec<usize> = Vec::new();
         while let Some(i) = stack.pop() {
             if i >= self.nodes.len() || needed[i] {
@@ -274,6 +274,12 @@ impl DensityProgramV2 {
                     push(node.a[0] as usize, &mut stack);
                     push(node.a[1] as usize, &mut stack);
                 }
+                OP_DOMAIN_WARP => {
+                    push(node.a[0] as usize, &mut stack);
+                    push(node.a[1] as usize, &mut stack);
+                    push(node.a[2] as usize, &mut stack);
+                    push(node.a[3] as usize, &mut stack);
+                }
                 OP_WEIRD_SCALED => push(node.a[0] as usize, &mut stack),
                 OP_SPLINE => spline_stack.push(node.a[0] as usize),
                 _ => {}
@@ -300,6 +306,17 @@ impl DensityProgramV2 {
         self.eval_volume_masked(vol, root, pool, None, None);
     }
 
+    pub fn eval_volume_roots(
+        &self,
+        vol: &DensityVolume,
+        roots: &[usize],
+        pool: &mut Vec<Vec<f32>>,
+    ) {
+        let needed = self.needed_nodes_from(roots);
+        let root = roots.first().copied().unwrap_or(0);
+        self.eval_volume_needed(vol, root, pool, None, None, &needed);
+    }
+
     pub fn eval_volume_masked(
         &self,
         vol: &DensityVolume,
@@ -308,13 +325,25 @@ impl DensityProgramV2 {
         skip_mask: Option<&[bool]>,
         override_values: Option<&[f32]>,
     ) {
+        let needed = self.needed_nodes_from(&[root]);
+        self.eval_volume_needed(vol, root, pool, skip_mask, override_values, &needed);
+    }
+
+    fn eval_volume_needed(
+        &self,
+        vol: &DensityVolume,
+        root: usize,
+        pool: &mut Vec<Vec<f32>>,
+        skip_mask: Option<&[bool]>,
+        override_values: Option<&[f32]>,
+        needed: &[bool],
+    ) {
         let len = vol.size();
         while pool.len() < self.nodes.len() {
             pool.push(Vec::new());
         }
-        let needed = self.needed_nodes(root);
-        for i in 0..=root {
-            if !needed[i] {
+        for i in 0..self.nodes.len() {
+            if !needed.get(i).copied().unwrap_or(false) {
                 continue;
             }
             pool[i].clear();
@@ -1076,6 +1105,84 @@ impl DensityProgramV2 {
                         }
                     }
                 }
+                OP_DOMAIN_WARP => {
+                    let input = node.a[0] as usize;
+                    let warp_x = node.a[1] as usize;
+                    let warp_y = node.a[2] as usize;
+                    let warp_z = node.a[3] as usize;
+                    let mut coords: Vec<(i32, i32, i32)> = Vec::with_capacity(len);
+                    let mut min_x = i32::MAX;
+                    let mut min_y = i32::MAX;
+                    let mut min_z = i32::MAX;
+                    let mut max_x = i32::MIN;
+                    let mut max_y = i32::MIN;
+                    let mut max_z = i32::MIN;
+                    let mut idx = 0usize;
+                    for ix in 0..vol.size_x {
+                        let bx = vol.block_x(ix);
+                        for iz in 0..vol.size_z {
+                            let bz = vol.block_z(iz);
+                            for iy in 0..vol.size_y {
+                                let by = vol.block_y(iy);
+                                let tx = bx.wrapping_add(pool[warp_x][idx] as i32);
+                                let ty = by.wrapping_add(pool[warp_y][idx] as i32);
+                                let tz = bz.wrapping_add(pool[warp_z][idx] as i32);
+                                coords.push((tx, ty, tz));
+                                min_x = min_x.min(tx);
+                                min_y = min_y.min(ty);
+                                min_z = min_z.min(tz);
+                                max_x = max_x.max(tx);
+                                max_y = max_y.max(ty);
+                                max_z = max_z.max(tz);
+                                idx += 1;
+                            }
+                        }
+                    }
+                    let sx = max_x as i64 - min_x as i64 + 1;
+                    let sy = max_y as i64 - min_y as i64 + 1;
+                    let sz = max_z as i64 - min_z as i64 + 1;
+                    let total = sx.checked_mul(sy).and_then(|v| v.checked_mul(sz));
+                    let naive = match total {
+                        Some(v) => v > i32::MAX as i64 || v > (len as i64) * 16,
+                        None => false,
+                    };
+                    if naive || total.map_or(true, |v| v <= 0 || v > 64_000_000) {
+                        idx = 0;
+                        for (tx, ty, tz) in &coords {
+                            if !skip_mask
+                                .is_some_and(|mask| mask.get(idx).copied().unwrap_or(false))
+                            {
+                                pool[i][idx] = self.eval_point(input, *tx, *ty, *tz);
+                            }
+                            idx += 1;
+                        }
+                    } else {
+                        let bbox = DensityVolume::with_step(
+                            sx as usize,
+                            sy as usize,
+                            sz as usize,
+                            min_x,
+                            min_y,
+                            min_z,
+                            1,
+                            1,
+                            1,
+                        );
+                        let vals = self.eval_sub(&bbox, input);
+                        for (idx, (tx, ty, tz)) in coords.iter().enumerate() {
+                            if !skip_mask
+                                .is_some_and(|mask| mask.get(idx).copied().unwrap_or(false))
+                            {
+                                let bi = bbox.index_unchecked(
+                                    (*tx - min_x) as usize,
+                                    (*ty - min_y) as usize,
+                                    (*tz - min_z) as usize,
+                                );
+                                pool[i][idx] = vals[bi];
+                            }
+                        }
+                    }
+                }
                 OP_BEARDIER => {
                     BEARDIER_GRID.with(|cell| {
                         let guard = cell.borrow();
@@ -1470,6 +1577,18 @@ impl DensityProgramV2 {
                         .get(x as f64 / mapped, y as f64 / mapped, z as f64 / mapped)
                         .abs() as f64) as f32
             }
+            OP_DOMAIN_WARP => {
+                let input = node.a[0] as usize;
+                let ox = self.eval_point(node.a[1] as usize, x, y, z) as i32;
+                let oy = self.eval_point(node.a[2] as usize, x, y, z) as i32;
+                let oz = self.eval_point(node.a[3] as usize, x, y, z) as i32;
+                self.eval_point(
+                    input,
+                    x.wrapping_add(ox),
+                    y.wrapping_add(oy),
+                    z.wrapping_add(oz),
+                )
+            }
             OP_BEARDIER => beardier_at(x, y, z),
             _ => f32::NAN,
         }
@@ -1698,4 +1817,89 @@ pub fn rng_next_i32_bounded(r: &mut Rng, b: i32) -> i32 {
 
 pub fn rng_new(kind: u8, lo: u64, hi: u64) -> Rng {
     Rng::from_parts(kind, lo, hi)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gradient_node() -> Node {
+        Node {
+            op: OP_GRADIENT_FN,
+            a: [0.0, 0.0, 0.0, 10.0, 0.0, 10.0, 0.0, 0.0],
+        }
+    }
+
+    fn constant_node(value: f64) -> Node {
+        Node {
+            op: OP_CONSTANT,
+            a: [value, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        }
+    }
+
+    #[test]
+    fn domain_warp_shifts_input_coordinates() {
+        let program = DensityProgramV2 {
+            noises: Vec::new(),
+            nodes: vec![
+                gradient_node(),
+                constant_node(3.0),
+                constant_node(0.0),
+                constant_node(0.0),
+                Node {
+                    op: OP_DOMAIN_WARP,
+                    a: [0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0],
+                },
+            ],
+            splines: Vec::new(),
+        };
+        let vol = DensityVolume::new(4, 1, 2, 0, 0, 0);
+        let values = program.eval_sub(&vol, 4);
+        for ix in 0..4 {
+            let expected = (ix as i32 + 3) as f32;
+            for iz in 0..2 {
+                assert_eq!(expected, values[vol.index_unchecked(ix, 0, iz)]);
+                assert_eq!(expected, program.eval_point(4, ix as i32, 0, iz as i32));
+            }
+        }
+    }
+
+    #[test]
+    fn eval_volume_roots_evaluates_disjoint_roots() {
+        let program = DensityProgramV2 {
+            noises: Vec::new(),
+            nodes: vec![constant_node(5.0), constant_node(9.0)],
+            splines: Vec::new(),
+        };
+        let vol = DensityVolume::new(2, 1, 2, 0, 0, 0);
+        let mut pool: Vec<Vec<f32>> = Vec::new();
+        program.eval_volume_roots(&vol, &[0, 1], &mut pool);
+        assert!(pool[0].iter().all(|v| *v == 5.0));
+        assert!(pool[1].iter().all(|v| *v == 9.0));
+    }
+
+    #[test]
+    fn domain_warp_large_offsets_use_scalar_sampling() {
+        let program = DensityProgramV2 {
+            noises: Vec::new(),
+            nodes: vec![
+                gradient_node(),
+                constant_node(40.0),
+                constant_node(0.0),
+                constant_node(0.0),
+                Node {
+                    op: OP_DOMAIN_WARP,
+                    a: [0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0],
+                },
+            ],
+            splines: Vec::new(),
+        };
+        let vol = DensityVolume::new(2, 1, 2, 0, 0, 0);
+        let values = program.eval_sub(&vol, 4);
+        for ix in 0..2 {
+            for iz in 0..2 {
+                assert_eq!(10.0_f32, values[vol.index_unchecked(ix, 0, iz)]);
+            }
+        }
+    }
 }

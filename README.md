@@ -42,9 +42,9 @@ It's built with laptops and lower-core CPUs in mind, where keeping chunk builds 
 | `buildTerrain` / `fillFromNoise` (Stage 5) | **Live in Rust (full pipeline)** | Density, aquifers, carving, surface rules/extensions, clay bands, ore veins, heightmaps; clean vanilla fallback on unsupported plans or non-empty `Blender` |
 | `createNoiseBiomes` (Stage 3) | **Live in Rust** | Falls back to vanilla on errors, non-multi-noise sources, non-empty blender or upgrade chunks |
 | Weird-scaled sampling, structure beardifier, legacy ore veins | **Live in Rust** | Rust ops 23/24 and surface op 17; beardier grid is computed in Java from the vanilla `Beardifier` and passed via `build_chunk_v3` (falls back to v2/zero when unavailable) |
-| `DomainWarpFunction` | **Vanilla fallback** | Unsupported node — the whole plan falls back for that chunk |
+| `DomainWarpFunction` | **Experimental (opt-in)** | Controlled by **Custom Datapack Worldgen (Experimental)** in FCR settings; off keeps vanilla fallback |
 
-Results are vanilla-identical for supported routers (same seed → same terrain); anything unrecognised (custom datapack nodes, retrogen/blending) stays on Minecraft's normal worldgen path.
+Results are vanilla-identical for supported routers (same seed → same terrain). Turn on **Custom Datapack Worldgen (Experimental)** to compile custom datapack worldgen, including `domain_warp` nodes, on the native path. Unsupported or modded custom nodes and retrogen/blending still stay on Minecraft's normal worldgen path.
 
 See [`native/chunk/IMPLEMENTATION.md`](native/chunk/IMPLEMENTATION.md) for the exact per-module status and roadmap.
 
@@ -52,7 +52,7 @@ See [`native/chunk/IMPLEMENTATION.md`](native/chunk/IMPLEMENTATION.md) for the e
 
 1. Install **Fabric Loader 0.20.1** and **Fabric API** for Minecraft **26.1, 26.1.2, 26.2, 26.3, 26.4 or 26.4.1**.
 2. Install **Sodium 0.8.0+** matching your Minecraft version.
-3. Put the matching FCR game jar (`fcr-0.1.4+<version>.jar`, for example `fcr-0.1.4+26.4.1.jar`) into your `mods` folder. Do **not** install the `-sources.jar` file.
+3. Put the matching FCR game jar (`fcr-0.1.5+<version>.jar`, for example `fcr-0.1.5+26.4.1.jar`) into your `mods` folder. Do **not** install the `-sources.jar` file.
 4. Launch the game. FCR turns itself on with sensible defaults.
 
 ## Compatibility
@@ -67,7 +67,7 @@ Most toggles apply **without a restart** (their handlers check live module state
 
 | Setting | Applies |
 |---|---|
-| Native Terrain Generation, CSP Density Pruning, FACP Scheduling, Performance Profile, Profiling, Block Entity Snapshot, Chunk Loading Mode (Classic/View-Ahead/Surrounded, +distance/budget), Aquifer Fluids, Isolated Generation | Immediately |
+| Native Terrain Generation, CSP Density Pruning, Custom Datapack Worldgen (Experimental), FACP Scheduling, Performance Profile, Profiling, Block Entity Snapshot, Chunk Loading Mode (Classic/View-Ahead/Surrounded, +distance/budget), Aquifer Fluids, Isolated Generation | Immediately |
 | Rust Occlusion BFS, Worker Pacing, Redstone Coalescing, Translucent Sorting | Restart |
 | Use Rust Native Engine, Native Worker Limit, Native Batch Size, Generation In-Flight Cap (next world load) | Restart |
 

@@ -29,10 +29,31 @@ public final class NativeBiomeSourceCompiler {
     private static final class PalettePlan {
         final long handle;
         final List<Holder<Biome>> palette;
+        private final WorldgenBindings bindings;
+        private int refs = 1;
+        private boolean destroyed;
 
-        PalettePlan(long handle, List<Holder<Biome>> palette) {
+        PalettePlan(WorldgenBindings bindings, long handle, List<Holder<Biome>> palette) {
+            this.bindings = bindings;
             this.handle = handle;
             this.palette = palette;
+        }
+
+        synchronized void retain() {
+            if (!this.destroyed) {
+                this.refs++;
+            }
+        }
+
+        synchronized void release() {
+            if (this.destroyed) {
+                return;
+            }
+            this.refs--;
+            if (this.refs <= 0) {
+                this.destroyed = true;
+                this.bindings.destroyBiomePlan(this.handle);
+            }
         }
 
         @Override
@@ -57,10 +78,7 @@ public final class NativeBiomeSourceCompiler {
         @Override
         protected boolean removeEldestEntry(Map.Entry<Key, PalettePlan> eldest) {
             if (this.size() > MAX_CACHED) {
-                WorldgenBindings b = NativeEngine.worldgen();
-                if (b != null) {
-                    b.destroyBiomePlan(eldest.getValue().handle);
-                }
+                eldest.getValue().release();
                 return true;
             }
             return false;
@@ -71,11 +89,18 @@ public final class NativeBiomeSourceCompiler {
         final NoiseGeneratorSettings settings;
         final long seed;
         final Climate.ParameterList<?> table;
+        final boolean customDatapack;
+        final int minY;
+        final int height;
 
-        Key(NoiseGeneratorSettings settings, long seed, Climate.ParameterList<?> table) {
+        Key(NoiseGeneratorSettings settings, long seed, Climate.ParameterList<?> table,
+                boolean customDatapack, int minY, int height) {
             this.settings = settings;
             this.seed = seed;
             this.table = table;
+            this.customDatapack = customDatapack;
+            this.minY = minY;
+            this.height = height;
         }
 
         @Override
@@ -86,7 +111,9 @@ public final class NativeBiomeSourceCompiler {
             if (!(o instanceof Key k)) {
                 return false;
             }
-            return this.settings == k.settings && this.seed == k.seed && this.table == k.table;
+            return this.settings == k.settings && this.seed == k.seed && this.table == k.table
+                    && this.customDatapack == k.customDatapack
+                    && this.minY == k.minY && this.height == k.height;
         }
 
         @Override
@@ -94,6 +121,9 @@ public final class NativeBiomeSourceCompiler {
             int h = System.identityHashCode(this.settings);
             h = 31 * h + Long.hashCode(this.seed);
             h = 31 * h + System.identityHashCode(this.table);
+            h = 31 * h + (this.customDatapack ? 1 : 0);
+            h = 31 * h + this.minY;
+            h = 31 * h + this.height;
             return h;
         }
     }
@@ -197,9 +227,17 @@ public final class NativeBiomeSourceCompiler {
             Climate.ParameterList<Holder<Biome>> table,
             int minY,
             int height) {
-        Key key = new Key(settings, state.seed(), table);
+        boolean customDatapack;
+        try {
+            customDatapack = dev.fcr.compatibility.fallback.FcrRuntime.config()
+                    .customDatapackWorldgenEnabled();
+        } catch (Throwable t) {
+            customDatapack = false;
+        }
+        Key key = new Key(settings, state.seed(), table, customDatapack, minY, height);
         PalettePlan cached = CACHE.get(key);
         if (cached != null) {
+            cached.retain();
             return cached;
         }
         List<Holder<Biome>> palette = new ArrayList<>();
@@ -211,8 +249,9 @@ public final class NativeBiomeSourceCompiler {
         if (handle == 0L) {
             return null;
         }
-        PalettePlan plan = new PalettePlan(handle, palette);
+        PalettePlan plan = new PalettePlan(bindings, handle, palette);
         CACHE.put(key, plan);
+        plan.retain();
         return plan;
     }
 
@@ -250,35 +289,39 @@ public final class NativeBiomeSourceCompiler {
             if (plan == null) {
                 return null;
             }
-            int minQx = QuartPos.fromBlock(chunk.getPos().getMinBlockX());
-            int minQz = QuartPos.fromBlock(chunk.getPos().getMinBlockZ());
-            int minQy = QuartPos.fromBlock(chunk.getMinY());
-            int qx = QuartPos.fromBlock(16);
-            int qy = QuartPos.fromBlock(chunk.getHeight());
-            int qz = QuartPos.fromBlock(16);
-            int total = qx * qy * qz;
-            int[] ids = new int[total];
-            int rc = bindings.resolveNoiseBiomesV2(plan.handle, minQx, minQy, minQz, qx, qy, qz, ids);
-            if (rc != WorldgenBindings.WG_OK) {
-                return null;
+            try {
+                int minQx = QuartPos.fromBlock(chunk.getPos().getMinBlockX());
+                int minQz = QuartPos.fromBlock(chunk.getPos().getMinBlockZ());
+                int minQy = QuartPos.fromBlock(chunk.getMinY());
+                int qx = QuartPos.fromBlock(16);
+                int qy = QuartPos.fromBlock(chunk.getHeight());
+                int qz = QuartPos.fromBlock(16);
+                int total = qx * qy * qz;
+                int[] ids = new int[total];
+                int rc = bindings.resolveNoiseBiomesV2(plan.handle, minQx, minQy, minQz, qx, qy, qz, ids);
+                if (rc != WorldgenBindings.WG_OK) {
+                    return null;
+                }
+                List<Holder<Biome>> palette = plan.palette;
+                int sizeZ = qz;
+                int sizeY = qy;
+                return (quartX, quartY, quartZ) -> {
+                    int dx = quartX - minQx;
+                    int dy = quartY - minQy;
+                    int dz = quartZ - minQz;
+                    if (dx < 0 || dy < 0 || dz < 0 || dx >= qx || dy >= qy || dz >= qz) {
+                        return palette.get(0);
+                    }
+                    int index = dy + (dz + dx * sizeZ) * sizeY;
+                    int id = ids[index];
+                    if (id < 0 || id >= palette.size()) {
+                        return palette.get(0);
+                    }
+                    return palette.get(id);
+                };
+            } finally {
+                plan.release();
             }
-            List<Holder<Biome>> palette = plan.palette;
-            int sizeZ = qz;
-            int sizeY = qy;
-            return (quartX, quartY, quartZ) -> {
-                int dx = quartX - minQx;
-                int dy = quartY - minQy;
-                int dz = quartZ - minQz;
-                if (dx < 0 || dy < 0 || dz < 0 || dx >= qx || dy >= qy || dz >= qz) {
-                    return palette.get(0);
-                }
-                int index = dy + (dz + dx * sizeZ) * sizeY;
-                int id = ids[index];
-                if (id < 0 || id >= palette.size()) {
-                    return palette.get(0);
-                }
-                return palette.get(id);
-            };
         } catch (Throwable ignored) {
             return null;
         }

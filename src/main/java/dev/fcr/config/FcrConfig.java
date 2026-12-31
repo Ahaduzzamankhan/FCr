@@ -30,6 +30,7 @@ public final class FcrConfig {
         add("optimization.worldgen.terrain", "true", "Native Rust terrain generation on all supported versions. Applies without a restart; vanilla generation runs when disabled or a plan is unsupported.");
         add("worldgen.csp.enabled", "false", "Interval-bounds density pruning (CSP) for native terrain generation. Experimental and currently slower than the default path on the overworld router; enable to experiment. Applies without a restart.");
         add("worldgen.cellSize", "4", "Density sampling cell size for native terrain generation. 4 matches vanilla exactly; 8 is faster but approximates cave/terrain shapes. Applies without a restart.");
+        add("worldgen.customDatapack.enabled", "false", "Experimental full native support for custom datapack worldgen, including domain-warp density nodes. Off by default; unsupported custom nodes still fall back to vanilla. Applies without a restart.");
         add("optimization.generation.viewAhead", "true", "Legacy view-ahead switch (superseded by optimization.generation.loadingMode).");
         add("optimization.generation.loadingMode", "viewAhead", "Chunk loading order: classic (old), viewAhead (directional pre-generation) or surrounded (uniform pre-generation around the player up to render distance). Applies without a restart.");
         add("optimization.generation.viewAheadDistance", "6", "Extra chunks ahead of render distance used by view-ahead loading (0..16).");
@@ -148,6 +149,10 @@ public final class FcrConfig {
 
     public boolean nativeEnabled() {
         return this.getBoolean("native.enabled", true);
+    }
+
+    public boolean customDatapackWorldgenEnabled() {
+        return this.getBoolean("worldgen.customDatapack.enabled", false);
     }
 
     public int nativeMaxThreads() {

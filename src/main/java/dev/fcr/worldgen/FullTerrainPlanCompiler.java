@@ -105,14 +105,16 @@ public final class FullTerrainPlanCompiler {
         final int height;
         final boolean legacy;
         final boolean aquifers;
+        final boolean customDatapack;
 
-        PlanKey(NoiseGeneratorSettings settings, long seed, int minY, int height, boolean legacy, boolean aquifers) {
+        PlanKey(NoiseGeneratorSettings settings, long seed, int minY, int height, boolean legacy, boolean aquifers, boolean customDatapack) {
             this.settings = settings;
             this.seed = seed;
             this.minY = minY;
             this.height = height;
             this.legacy = legacy;
             this.aquifers = aquifers;
+            this.customDatapack = customDatapack;
         }
 
         @Override
@@ -125,7 +127,8 @@ public final class FullTerrainPlanCompiler {
                     && this.minY == k.minY
                     && this.height == k.height
                     && this.legacy == k.legacy
-                    && this.aquifers == k.aquifers;
+                    && this.aquifers == k.aquifers
+                    && this.customDatapack == k.customDatapack;
         }
 
         @Override
@@ -136,6 +139,7 @@ public final class FullTerrainPlanCompiler {
             h = 31 * h + this.height;
             h = 31 * h + (this.legacy ? 1 : 0);
             h = 31 * h + (this.aquifers ? 1 : 0);
+            h = 31 * h + (this.customDatapack ? 1 : 0);
             return h;
         }
     }
@@ -149,12 +153,23 @@ public final class FullTerrainPlanCompiler {
         }
     }
 
+    private static boolean customDatapackEnabled() {
+        try {
+            return dev.fcr.compatibility.fallback.FcrRuntime.config()
+                    .customDatapackWorldgenEnabled();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     public static final class NativePlan implements AutoCloseable {
         private final WorldgenBindings bindings;
         final long handle;
         public final BlockState[] palette;
         final int minY;
         final int height;
+        private int refs = 1;
+        private boolean destroyed;
 
         NativePlan(WorldgenBindings bindings, long handle, BlockState[] palette, int minY, int height) {
             this.bindings = bindings;
@@ -164,9 +179,26 @@ public final class FullTerrainPlanCompiler {
             this.height = height;
         }
 
+        synchronized void retain() {
+            if (!this.destroyed) {
+                this.refs++;
+            }
+        }
+
+        synchronized void release() {
+            if (this.destroyed) {
+                return;
+            }
+            this.refs--;
+            if (this.refs <= 0) {
+                this.destroyed = true;
+                this.bindings.destroyTerrainPlan(this.handle);
+            }
+        }
+
         @Override
         public void close() {
-            this.bindings.destroyTerrainPlan(this.handle);
+            this.release();
         }
     }
 
@@ -793,8 +825,23 @@ public final class FullTerrainPlanCompiler {
                 }
             }
             if (simpleName.equals("DomainWarpFunction")) {
-                this.unsupported = true;
-                return -1;
+                if (!customDatapackEnabled()) {
+                    this.unsupported = true;
+                    return -1;
+                }
+                try {
+                    int input = this.emit((DensityFunction) invokeNoArg(fn, "input"));
+                    int offsetX = this.emit((DensityFunction) invokeNoArg(fn, "offsetX"));
+                    int offsetY = this.emit((DensityFunction) invokeNoArg(fn, "offsetY"));
+                    int offsetZ = this.emit((DensityFunction) invokeNoArg(fn, "offsetZ"));
+                    if (input < 0 || offsetX < 0 || offsetY < 0 || offsetZ < 0) {
+                        return -1;
+                    }
+                    return this.addNode(21, input, offsetX, offsetY, offsetZ);
+                } catch (Throwable ignored) {
+                    this.unsupported = true;
+                    return -1;
+                }
             }
             this.unsupported = true;
             return -1;
@@ -1450,10 +1497,11 @@ public final class FullTerrainPlanCompiler {
         if (bindings == null || !bindings.supportsFullTerrain() || settings == null || state == null) {
             return null;
         }
-        PlanKey key = new PlanKey(settings, state.seed(), minY, height, settings.useLegacyRandomSource(), aquifersEnabled());
+        PlanKey key = new PlanKey(settings, state.seed(), minY, height, settings.useLegacyRandomSource(), aquifersEnabled(), customDatapackEnabled());
         synchronized (CACHE_LOCK) {
             NativePlan cached = PLAN_CACHE.get(key);
             if (cached != null) {
+                cached.retain();
                 return cached;
             }
         }
@@ -1475,16 +1523,18 @@ public final class FullTerrainPlanCompiler {
         synchronized (CACHE_LOCK) {
             NativePlan existing = PLAN_CACHE.get(key);
             if (existing != null) {
-                plan.close();
+                plan.release();
+                existing.retain();
                 return existing;
             }
             PLAN_CACHE.put(key, plan);
+            plan.retain();
             if (PLAN_CACHE.size() > MAX_CACHED_PLANS) {
                 var it = PLAN_CACHE.values().iterator();
                 if (it.hasNext()) {
                     NativePlan evicted = it.next();
                     it.remove();
-                    evicted.close();
+                    evicted.release();
                 }
             }
         }

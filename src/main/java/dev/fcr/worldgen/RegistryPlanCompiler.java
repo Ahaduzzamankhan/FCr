@@ -597,8 +597,12 @@ public final class RegistryPlanCompiler {
             if (fullPlan == null) {
                 return null;
             }
-            if (!FullTerrainPlanCompiler.buildChunk(fullPlan, bindings, chunk, carvingMask)) {
-                return null;
+            try {
+                if (!FullTerrainPlanCompiler.buildChunk(fullPlan, bindings, chunk, carvingMask)) {
+                    return null;
+                }
+            } finally {
+                fullPlan.release();
             }
             return CompletableFuture.completedFuture(chunk);
         }

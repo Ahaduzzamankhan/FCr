@@ -67,6 +67,10 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                         "Density Cell Size",
                         "Density sampling cell size for native terrain generation. 4 matches vanilla exactly; 8 is much faster but approximates cave and terrain shapes. Applies without a restart.",
                         OptionImpact.HIGH, 4, 8, false, NativeEngine::setCellSize))
+                .addOption(this.booleanOption(builder, "worldgen.customDatapack.enabled",
+                        "Custom Datapack Worldgen (Experimental)",
+                        "Full native support for custom datapack worldgen, including domain-warp density nodes. Off by default; unsupported custom nodes still fall back to vanilla. Applies without a restart.",
+                        OptionImpact.MEDIUM, false, null))
                 .addOption(this.loadingModeOption(builder))
                 .addOption(this.booleanOption(builder, "optimization.generation.aquifers",
                         "Aquifer Fluids",

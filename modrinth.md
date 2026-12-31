@@ -29,7 +29,7 @@ Sodium still handles all the graphics and shaders. FCR takes care of the heavy l
 
 1. Install **Fabric Loader 0.20.1** and **Fabric API** for your Minecraft version.
 2. Install **Sodium** matching your Minecraft version.
-3. Put the matching **FCR game jar** (for example, `fcr-0.1.4+26.4.1.jar`) into your `mods` folder. Do **not** install the `-sources.jar` file.
+3. Put the matching **FCR game jar** (for example, `fcr-0.1.5+26.4.1.jar`) into your `mods` folder. Do **not** install the `-sources.jar` file.
 4. Launch and play — FCR is already on.
 
 ## Settings (optional)
@@ -44,7 +44,7 @@ FCR lives inside Sodium's own settings screen: **Video Settings → Sodium Optio
 - **Redstone Coalescing** — smooths out rebuild bursts from fast contraptions.
 - **Rust Occlusion BFS & Translucent Sorting** — extra speed for chunk visibility and water/glass rendering. Leave these on.
 - **Native Worker Limit & Batch Size** — manual tuning knobs if you like to tinker.
-- **World Generation** — *Native Terrain Generation* runs terrain/biome generation in Rust (on by default); *Chunk Loading Mode* lets you pick the classic order, View-Ahead pre-loading (chunks where you're heading), or Surrounded pre-loading (even all around you up to render distance); *CSP Density Pruning* is an experimental speed option, off by default.
+- **World Generation** — *Native Terrain Generation* runs terrain/biome generation in Rust (on by default); *Chunk Loading Mode* lets you pick the classic order, View-Ahead pre-loading (chunks where you're heading), or Surrounded pre-loading (even all around you up to render distance); *CSP Density Pruning* is an experimental speed option, off by default; *Custom Datapack Worldgen* is an experimental option, off by default, that runs custom datapack worldgen (including domain-warp nodes) in Rust.
 - **Isolated Generation** — chunk generation runs inside its own CPU budget so mobs and gameplay stay smooth while heavy loading happens.
 - **Diagnostics & Memory** — profiling counters and shared block-entity snapshots.
 
@@ -54,7 +54,7 @@ Press **F3** while playing to see live FCR/FACP counters, or chat commands are a
 
 ## Good to know
 
-- Downloaded a worldgen datapack? FCR automatically falls back to Minecraft's normal generator for anything custom it doesn't understand — the datapack still applies and your world stays intact.
+- Downloaded a worldgen datapack? Turn on *Custom Datapack Worldgen (Experimental)* in FCR settings to run it natively. With the option off, or for anything FCR does not understand, it falls back to Minecraft's normal generator — the datapack still applies and your world stays intact.
 - **C2ME is incompatible with FCR.** Fabric Loader will stop startup and report the conflict if both are installed. Choose FCR or C2ME; don't put both in your `mods` folder.
 - On multiplayer servers, chunk *generation* happens on the server — FCR still speeds up everything on your client while you play.
 

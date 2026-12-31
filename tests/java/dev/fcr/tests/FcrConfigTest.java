@@ -29,6 +29,7 @@ class FcrConfigTest {
         assertTrue(config.respectOtherRenderers());
         assertTrue(config.safeFallback());
         assertFalse(config.benchmarkMode());
+        assertFalse(config.customDatapackWorldgenEnabled());
         assertEquals(30, config.benchmarkDurationSeconds());
         assertEquals(10, config.benchmarkSampleFrames());
         assertTrue(config.moduleEnabled(OptimizationModule.SODIUM_DIRECTIONAL_VISGRAPH));

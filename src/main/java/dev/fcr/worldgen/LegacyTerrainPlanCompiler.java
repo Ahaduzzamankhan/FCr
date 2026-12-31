@@ -87,14 +87,16 @@ public final class LegacyTerrainPlanCompiler {
         final int height;
         final boolean legacy;
         final boolean aquifers;
+        final boolean customDatapack;
 
-        PlanKey(NoiseGeneratorSettings settings, long seed, int minY, int height, boolean legacy, boolean aquifers) {
+        PlanKey(NoiseGeneratorSettings settings, long seed, int minY, int height, boolean legacy, boolean aquifers, boolean customDatapack) {
             this.settings = settings;
             this.seed = seed;
             this.minY = minY;
             this.height = height;
             this.legacy = legacy;
             this.aquifers = aquifers;
+            this.customDatapack = customDatapack;
         }
 
         @Override
@@ -107,7 +109,8 @@ public final class LegacyTerrainPlanCompiler {
                     && this.minY == k.minY
                     && this.height == k.height
                     && this.legacy == k.legacy
-                    && this.aquifers == k.aquifers;
+                    && this.aquifers == k.aquifers
+                    && this.customDatapack == k.customDatapack;
         }
 
         @Override
@@ -118,6 +121,7 @@ public final class LegacyTerrainPlanCompiler {
             h = 31 * h + this.height;
             h = 31 * h + (this.legacy ? 1 : 0);
             h = 31 * h + (this.aquifers ? 1 : 0);
+            h = 31 * h + (this.customDatapack ? 1 : 0);
             return h;
         }
     }
@@ -128,6 +132,8 @@ public final class LegacyTerrainPlanCompiler {
         public final BlockState[] palette;
         final int minY;
         final int height;
+        private int refs = 1;
+        private boolean destroyed;
 
         NativePlan(WorldgenBindings bindings, long handle, BlockState[] palette, int minY, int height) {
             this.bindings = bindings;
@@ -137,9 +143,26 @@ public final class LegacyTerrainPlanCompiler {
             this.height = height;
         }
 
+        synchronized void retain() {
+            if (!this.destroyed) {
+                this.refs++;
+            }
+        }
+
+        synchronized void release() {
+            if (this.destroyed) {
+                return;
+            }
+            this.refs--;
+            if (this.refs <= 0) {
+                this.destroyed = true;
+                this.bindings.destroyTerrainPlan(this.handle);
+            }
+        }
+
         @Override
         public void close() {
-            this.bindings.destroyTerrainPlan(this.handle);
+            this.release();
         }
     }
 
@@ -522,7 +545,11 @@ public final class LegacyTerrainPlanCompiler {
                             case "HALF_NEGATIVE" -> 3;
                             case "QUARTER_NEGATIVE" -> 4;
                             case "SQUEEZE" -> 5;
-                            case "INVERT" -> 6;
+                            case "INVERT", "RECIPROCAL" -> 6;
+                            case "SQRT" -> 7;
+                            case "NEGATE" -> 8;
+                            case "LOG" -> 9;
+                            case "SIGN" -> 10;
                             default -> -1;
                         };
                         if (code < 0) {
@@ -560,6 +587,8 @@ public final class LegacyTerrainPlanCompiler {
                             case "MUL" -> 1;
                             case "MIN" -> 2;
                             case "MAX" -> 3;
+                            case "SUB" -> 4;
+                            case "DIV" -> 5;
                             default -> -1;
                         };
                         if (code < 0) {
@@ -696,6 +725,20 @@ public final class LegacyTerrainPlanCompiler {
                         String rarity = ((Enum<?>) invokeNoArg(fn, "rarityValueMapper")).name();
                         int kind = rarity.equals("TYPE2") ? 1 : 0;
                         return this.addNode(23, input, stack, kind);
+                    }
+                    case "DomainWarp", "DomainWarpFunction": {
+                        if (!customDatapackEnabled()) {
+                            this.unsupported = true;
+                            return -1;
+                        }
+                        int input = this.emit(invokeNoArg(fn, "input"));
+                        int ox = this.emit(invokeNoArg(fn, "offsetX"));
+                        int oy = this.emit(invokeNoArg(fn, "offsetY"));
+                        int oz = this.emit(invokeNoArg(fn, "offsetZ"));
+                        if (input < 0 || ox < 0 || oy < 0 || oz < 0) {
+                            return -1;
+                        }
+                        return this.addNode(21, input, ox, oy, oz);
                     }
                     default: {
                         this.unsupportedDetail = name;
@@ -1463,10 +1506,11 @@ public final class LegacyTerrainPlanCompiler {
         if (bindings == null || !bindings.supportsFullTerrain() || settings == null || state == null) {
             return null;
         }
-        PlanKey key = new PlanKey(settings, seedOf(state), minY, height, settings.useLegacyRandomSource(), aquifersEnabled());
+        PlanKey key = new PlanKey(settings, seedOf(state), minY, height, settings.useLegacyRandomSource(), aquifersEnabled(), customDatapackEnabled());
         synchronized (CACHE_LOCK) {
             NativePlan cached = PLAN_CACHE.get(key);
             if (cached != null) {
+                cached.retain();
                 return cached;
             }
         }
@@ -1488,16 +1532,18 @@ public final class LegacyTerrainPlanCompiler {
         synchronized (CACHE_LOCK) {
             NativePlan existing = PLAN_CACHE.get(key);
             if (existing != null) {
-                plan.close();
+                plan.release();
+                existing.retain();
                 return existing;
             }
             PLAN_CACHE.put(key, plan);
+            plan.retain();
             if (PLAN_CACHE.size() > MAX_CACHED_PLANS) {
                 var it = PLAN_CACHE.values().iterator();
                 if (it.hasNext()) {
                     NativePlan evicted = it.next();
                     it.remove();
-                    evicted.close();
+                    evicted.release();
                 }
             }
         }
@@ -1709,6 +1755,15 @@ public final class LegacyTerrainPlanCompiler {
         }
     }
 
+    private static boolean customDatapackEnabled() {
+        try {
+            return dev.fcr.compatibility.fallback.FcrRuntime.config()
+                    .customDatapackWorldgenEnabled();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static boolean worldgenTerrainEnabled() {
         try {
             return dev.fcr.compatibility.fallback.FcrRuntime.config()
@@ -1742,8 +1797,12 @@ public final class LegacyTerrainPlanCompiler {
         if (plan == null) {
             return null;
         }
-        if (!buildChunk(plan, bindings, chunk, structureManager)) {
-            return null;
+        try {
+            if (!buildChunk(plan, bindings, chunk, structureManager)) {
+                return null;
+            }
+        } finally {
+            plan.release();
         }
         NATIVE_TERRAIN.put(chunk, Boolean.TRUE);
         return CompletableFuture.completedFuture(chunk);
@@ -1752,10 +1811,31 @@ public final class LegacyTerrainPlanCompiler {
     private static final class BiomePalettePlan {
         final long handle;
         final List<Holder<Biome>> palette;
+        private final WorldgenBindings bindings;
+        private int refs = 1;
+        private boolean destroyed;
 
-        BiomePalettePlan(long handle, List<Holder<Biome>> palette) {
+        BiomePalettePlan(WorldgenBindings bindings, long handle, List<Holder<Biome>> palette) {
+            this.bindings = bindings;
             this.handle = handle;
             this.palette = palette;
+        }
+
+        synchronized void retain() {
+            if (!this.destroyed) {
+                this.refs++;
+            }
+        }
+
+        synchronized void release() {
+            if (this.destroyed) {
+                return;
+            }
+            this.refs--;
+            if (this.refs <= 0) {
+                this.destroyed = true;
+                this.bindings.destroyBiomePlan(this.handle);
+            }
         }
 
         @Override
@@ -1781,10 +1861,7 @@ public final class LegacyTerrainPlanCompiler {
                 @Override
                 protected boolean removeEldestEntry(Map.Entry<BiomeKey, BiomePalettePlan> eldest) {
                     if (this.size() > MAX_CACHED_BIOME_PLANS) {
-                        WorldgenBindings b = NativeEngine.worldgen();
-                        if (b != null) {
-                            b.destroyBiomePlan(eldest.getValue().handle);
-                        }
+                        eldest.getValue().release();
                         return true;
                     }
                     return false;
@@ -1795,11 +1872,18 @@ public final class LegacyTerrainPlanCompiler {
         final NoiseGeneratorSettings settings;
         final long seed;
         final Climate.ParameterList<?> table;
+        final boolean customDatapack;
+        final int minY;
+        final int height;
 
-        BiomeKey(NoiseGeneratorSettings settings, long seed, Climate.ParameterList<?> table) {
+        BiomeKey(NoiseGeneratorSettings settings, long seed, Climate.ParameterList<?> table,
+                boolean customDatapack, int minY, int height) {
             this.settings = settings;
             this.seed = seed;
             this.table = table;
+            this.customDatapack = customDatapack;
+            this.minY = minY;
+            this.height = height;
         }
 
         @Override
@@ -1810,7 +1894,9 @@ public final class LegacyTerrainPlanCompiler {
             if (!(o instanceof BiomeKey k)) {
                 return false;
             }
-            return this.settings == k.settings && this.seed == k.seed && this.table == k.table;
+            return this.settings == k.settings && this.seed == k.seed && this.table == k.table
+                    && this.customDatapack == k.customDatapack
+                    && this.minY == k.minY && this.height == k.height;
         }
 
         @Override
@@ -1818,6 +1904,9 @@ public final class LegacyTerrainPlanCompiler {
             int h = System.identityHashCode(this.settings);
             h = 31 * h + Long.hashCode(this.seed);
             h = 31 * h + System.identityHashCode(this.table);
+            h = 31 * h + (this.customDatapack ? 1 : 0);
+            h = 31 * h + this.minY;
+            h = 31 * h + this.height;
             return h;
         }
     }
@@ -1924,9 +2013,10 @@ public final class LegacyTerrainPlanCompiler {
             Climate.ParameterList<Holder<Biome>> table,
             int minY,
             int height) {
-        BiomeKey key = new BiomeKey(settings, seedOf(state), table);
+        BiomeKey key = new BiomeKey(settings, seedOf(state), table, customDatapackEnabled(), minY, height);
         BiomePalettePlan cached = BIOME_CACHE.get(key);
         if (cached != null) {
+            cached.retain();
             return cached;
         }
         List<Holder<Biome>> palette = new ArrayList<>();
@@ -1938,8 +2028,9 @@ public final class LegacyTerrainPlanCompiler {
         if (handle == 0L) {
             return null;
         }
-        BiomePalettePlan plan = new BiomePalettePlan(handle, palette);
+        BiomePalettePlan plan = new BiomePalettePlan(bindings, handle, palette);
         BIOME_CACHE.put(key, plan);
+        plan.retain();
         return plan;
     }
 
@@ -1973,35 +2064,39 @@ public final class LegacyTerrainPlanCompiler {
             if (plan == null) {
                 return null;
             }
-            int minQx = QuartPos.fromBlock(chunk.getPos().getMinBlockX());
-            int minQz = QuartPos.fromBlock(chunk.getPos().getMinBlockZ());
-            int minQy = QuartPos.fromBlock(chunk.getMinY());
-            int qx = QuartPos.fromBlock(16);
-            int qy = QuartPos.fromBlock(chunk.getHeight());
-            int qz = QuartPos.fromBlock(16);
-            int total = qx * qy * qz;
-            int[] ids = new int[total];
-            int rc = bindings.resolveNoiseBiomesV2(plan.handle, minQx, minQy, minQz, qx, qy, qz, ids);
-            if (rc != WorldgenBindings.WG_OK) {
-                return null;
+            try {
+                int minQx = QuartPos.fromBlock(chunk.getPos().getMinBlockX());
+                int minQz = QuartPos.fromBlock(chunk.getPos().getMinBlockZ());
+                int minQy = QuartPos.fromBlock(chunk.getMinY());
+                int qx = QuartPos.fromBlock(16);
+                int qy = QuartPos.fromBlock(chunk.getHeight());
+                int qz = QuartPos.fromBlock(16);
+                int total = qx * qy * qz;
+                int[] ids = new int[total];
+                int rc = bindings.resolveNoiseBiomesV2(plan.handle, minQx, minQy, minQz, qx, qy, qz, ids);
+                if (rc != WorldgenBindings.WG_OK) {
+                    return null;
+                }
+                List<Holder<Biome>> palette = plan.palette;
+                int sizeZ = qz;
+                int sizeY = qy;
+                return (quartX, quartY, quartZ) -> {
+                    int dx = quartX - minQx;
+                    int dy = quartY - minQy;
+                    int dz = quartZ - minQz;
+                    if (dx < 0 || dy < 0 || dz < 0 || dx >= qx || dy >= qy || dz >= qz) {
+                        return palette.get(0);
+                    }
+                    int index = dy + (dz + dx * sizeZ) * sizeY;
+                    int id = ids[index];
+                    if (id < 0 || id >= palette.size()) {
+                        return palette.get(0);
+                    }
+                    return palette.get(id);
+                };
+            } finally {
+                plan.release();
             }
-            List<Holder<Biome>> palette = plan.palette;
-            int sizeZ = qz;
-            int sizeY = qy;
-            return (quartX, quartY, quartZ) -> {
-                int dx = quartX - minQx;
-                int dy = quartY - minQy;
-                int dz = quartZ - minQz;
-                if (dx < 0 || dy < 0 || dz < 0 || dx >= qx || dy >= qy || dz >= qz) {
-                    return palette.get(0);
-                }
-                int index = dy + (dz + dx * sizeZ) * sizeY;
-                int id = ids[index];
-                if (id < 0 || id >= palette.size()) {
-                    return palette.get(0);
-                }
-                return palette.get(id);
-            };
         } catch (Throwable ignored) {
             return null;
         }

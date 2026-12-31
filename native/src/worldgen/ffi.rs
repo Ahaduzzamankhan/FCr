@@ -730,6 +730,14 @@ pub unsafe extern "C" fn fcr_worldgen_build_chunk_v3(
     )
 }
 
+struct BeardierGridGuard;
+
+impl Drop for BeardierGridGuard {
+    fn drop(&mut self) {
+        super::v2_density::clear_beardier_grid();
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn build_chunk_impl(
     handle: u64,
@@ -799,7 +807,9 @@ unsafe fn build_chunk_impl(
             }
         };
         let height = sections_count as usize * 16;
-        let beardier_set = if !beardier_words.is_null() && beardier_len > 0 {
+        super::v2_density::clear_beardier_grid();
+        let _beardier_guard = BeardierGridGuard;
+        if !beardier_words.is_null() && beardier_len > 0 {
             let grid = std::slice::from_raw_parts(beardier_words, beardier_len as usize).to_vec();
             super::v2_density::set_beardier_grid(
                 grid,
@@ -808,10 +818,7 @@ unsafe fn build_chunk_impl(
                 chunk_min_z,
                 height,
             );
-            true
-        } else {
-            false
-        };
+        }
         let rc = match plan.build_chunk(
             chunk_min_x,
             chunk_min_z,
@@ -825,9 +832,6 @@ unsafe fn build_chunk_impl(
             Ok(()) => WG_OK,
             Err(_) => WG_ERR_BAD_ARG,
         };
-        if beardier_set {
-            super::v2_density::clear_beardier_grid();
-        }
         rc
     }));
     match res {

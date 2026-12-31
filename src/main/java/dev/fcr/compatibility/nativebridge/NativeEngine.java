@@ -161,7 +161,7 @@ public final class NativeEngine {
                     activeSubsystems = activeSubsystems.substring(1);
                 }
                 detail = "loaded " + platformId + " (ABI " + abi + (activeSubsystems.isEmpty() ? "" : ", " + activeSubsystems) + ") from " + result.detail();
-                System.out.println("[FCR] Native engine initialized: v0.1.4 (ABI " + abi + ", " + platformId
+                System.out.println("[FCR] Native engine initialized: v0.1.5 (ABI " + abi + ", " + platformId
                         + ", workers=" + poolWorkers + ", profile=" + configuredProfile
                         + ", backend=" + graphicsBackendName()
                         + ", scratch=" + (bytesNow / 1024L) + "KiB, active=[" + activeSubsystems + "])");

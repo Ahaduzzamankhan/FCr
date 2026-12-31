@@ -1,5 +1,5 @@
 use super::density::DensityVolume;
-use super::v2_density::{decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_DOMAIN_WARP};
+use super::v2_density::{decode_noise_layer, DensityProgramV2, Node, SplineNode};
 use super::v2_noise::NoiseStackV2;
 use super::v2_surface::Reader;
 
@@ -278,9 +278,6 @@ fn read_nodes(r: &mut Reader) -> Result<Vec<Node>, String> {
     let mut nodes = Vec::with_capacity(count);
     for _ in 0..count {
         let op = r.u8()?;
-        if op == OP_DOMAIN_WARP {
-            return Err("domain warp unsupported".to_string());
-        }
         let mut a = [0.0_f64; 8];
         for v in a.iter_mut() {
             *v = r.f64()?;
@@ -408,7 +405,6 @@ impl BiomePlanV2 {
         if out.len() < len {
             return Err("output too small".to_string());
         }
-        let last = self.program.nodes.len().saturating_sub(1);
         thread_local! {
             static BIOME_POOL: std::cell::RefCell<Vec<Vec<f32>>> =
                 const { std::cell::RefCell::new(Vec::new()) };
@@ -422,7 +418,7 @@ impl BiomePlanV2 {
                 p.clear();
                 p.resize(len, 0.0);
             }
-            self.program.eval_volume(&vol, last, &mut pool);
+            self.program.eval_volume_roots(&vol, &self.roots, &mut pool);
             let s0 = &pool[self.roots[0]];
             let s1 = &pool[self.roots[1]];
             let s2 = &pool[self.roots[2]];
