@@ -67,7 +67,7 @@ Most toggles apply **without a restart** (their handlers check live module state
 
 | Setting | Applies |
 |---|---|
-| Native Terrain Generation, CSP Density Pruning, FACP Scheduling, Performance Profile, Profiling, Block Entity Snapshot, View-Ahead Loading (+distance/budget), Aquifer Fluids | Immediately |
+| Native Terrain Generation, CSP Density Pruning, FACP Scheduling, Performance Profile, Profiling, Block Entity Snapshot, Chunk Loading Mode (Classic/View-Ahead/Surrounded, +distance/budget), Aquifer Fluids | Immediately |
 | Rust Occlusion BFS, Worker Pacing, Redstone Coalescing, Translucent Sorting | Restart |
 | Use Rust Native Engine, Native Worker Limit, Native Batch Size, Generation In-Flight Cap (next world load) | Restart |
 

@@ -167,7 +167,8 @@ public final class FcrBridge {
                 return;
             }
             dev.fcr.config.FcrConfig cfg = FcrRuntime.config();
-            if (!cfg.getBoolean("optimization.generation.viewAhead", true)) {
+            dev.fcr.config.GenerationLoadingMode mode = cfg.loadingMode();
+            if (mode == dev.fcr.config.GenerationLoadingMode.CLASSIC) {
                 releaseViewAhead(client);
                 return;
             }
@@ -176,6 +177,9 @@ public final class FcrBridge {
                 return;
             }
             viewAheadNextScanNanos = now + 500_000_000L;
+            if (NativeEngine.loaded() && NativeEngine.pacer().ewmaFrameMs() > 26.0) {
+                return;
+            }
             facpReportPlayer(client.player);
             if (facpPositionMethod == null || facpVelocityMethod == null || facpXField == null || facpZField == null) {
                 return;
@@ -209,8 +213,9 @@ public final class FcrBridge {
             int renderDist = Math.max(2, client.options.renderDistance().get());
             int ahead = Math.max(0, Math.min(16, cfg.getInt("optimization.generation.viewAheadDistance", 6)));
             int budget = Math.max(1, Math.min(64, cfg.getInt("optimization.generation.viewAheadBudget", 8)));
-            double predX = px + lookX * (renderDist * 16.0 * 0.55) + vx * 40.0;
-            double predZ = pz + lookZ * (renderDist * 16.0 * 0.55) + vz * 40.0;
+            boolean surrounded = mode == dev.fcr.config.GenerationLoadingMode.SURROUNDED;
+            double predX = surrounded ? px : px + lookX * (renderDist * 16.0 * 0.55) + vx * 40.0;
+            double predZ = surrounded ? pz : pz + lookZ * (renderDist * 16.0 * 0.55) + vz * 40.0;
             int centerCx = (int) Math.floor(predX) >> 4;
             int centerCz = (int) Math.floor(predZ) >> 4;
             int radius = Math.min(64, renderDist + ahead);
@@ -234,10 +239,11 @@ public final class FcrBridge {
                     double dz = cz * 16.0 + 8.0 - pz;
                     double len = Math.hypot(dx, dz);
                     double dot = len < 0.01 ? 1.0 : (dx * lookX + dz * lookZ) / len;
-                    if (dot < -0.25) {
+                    if (!surrounded && dot < -0.25) {
                         continue;
                     }
-                    candidates.add(new Scored(key, dot, distSq));
+                    double score = surrounded ? -len : dot;
+                    candidates.add(new Scored(key, score, distSq));
                 }
             }
             candidates.sort(java.util.Comparator

@@ -29,7 +29,8 @@ public final class FcrConfig {
         add("optimization.facp.enabled", "true", "FACP: Rust generation-dispatch scheduling and adaptive in-flight caps for the integrated server. Stands down automatically when C2ME is installed.");
         add("optimization.worldgen.terrain", "true", "Native Rust terrain generation on all supported versions. Applies without a restart; vanilla generation runs when disabled or a plan is unsupported.");
         add("worldgen.csp.enabled", "false", "Interval-bounds density pruning (CSP) for native terrain generation. Experimental and currently slower than the default path on the overworld router; enable to experiment. Applies without a restart.");
-        add("optimization.generation.viewAhead", "true", "View-ahead chunk loading: pre-generate chunks in the direction you are looking/moving in singleplayer. Applies without a restart.");
+        add("optimization.generation.viewAhead", "true", "Legacy view-ahead switch (superseded by optimization.generation.loadingMode).");
+        add("optimization.generation.loadingMode", "viewAhead", "Chunk loading order: classic (old), viewAhead (directional pre-generation) or surrounded (uniform pre-generation around the player up to render distance). Applies without a restart.");
         add("optimization.generation.viewAheadDistance", "6", "Extra chunks ahead of render distance used by view-ahead loading (0..16).");
         add("optimization.generation.viewAheadBudget", "8", "Max chunks view-ahead loading starts per scan (every 0.5s).");
         add("optimization.generation.maxInFlight", "0", "Override the FACP in-flight generation cap (0 = auto from profile/cores). Applies on world load.");
@@ -130,6 +131,16 @@ public final class FcrConfig {
     public synchronized PerformanceProfile setProfile(PerformanceProfile profile) {
         PerformanceProfile chosen = profile == null ? PerformanceProfile.BALANCED : profile;
         this.properties.setProperty("profile", chosen.id());
+        return chosen;
+    }
+
+    public GenerationLoadingMode loadingMode() {
+        return GenerationLoadingMode.fromId(this.getRaw("optimization.generation.loadingMode"));
+    }
+
+    public synchronized GenerationLoadingMode setLoadingMode(GenerationLoadingMode mode) {
+        GenerationLoadingMode chosen = mode == null ? GenerationLoadingMode.VIEW_AHEAD : mode;
+        this.properties.setProperty("optimization.generation.loadingMode", chosen.id());
         return chosen;
     }
 

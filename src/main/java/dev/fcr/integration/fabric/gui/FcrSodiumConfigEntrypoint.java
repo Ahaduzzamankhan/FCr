@@ -3,6 +3,7 @@ package dev.fcr.integration.fabric.gui;
 import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.config.FcrConfig;
+import dev.fcr.config.GenerationLoadingMode;
 import dev.fcr.config.PerformanceProfile;
 import net.caffeinemc.mods.sodium.api.config.ConfigEntryPoint;
 import net.caffeinemc.mods.sodium.api.config.StorageEventHandler;
@@ -62,10 +63,7 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                         "CSP Density Pruning (Experimental)",
                         "Interval-bounds pruning of density evaluation. Currently slower than the default path on the overworld router; enable to experiment. Applies without a restart.",
                         OptionImpact.LOW, false, NativeEngine::setCspEnabled))
-                .addOption(this.booleanOption(builder, "optimization.generation.viewAhead",
-                        "View-Ahead Chunk Loading",
-                        "In singleplayer, pre-generates chunks in the direction you are looking and moving before they enter render distance. Disable to use the classic (old) loading order only. Applies without a restart.",
-                        OptionImpact.MEDIUM, false, null))
+                .addOption(this.loadingModeOption(builder))
                 .addOption(this.booleanOption(builder, "optimization.generation.aquifers",
                         "Aquifer Fluids",
                         "Use aquifer fluids in native terrain generation. Disabling uses plain sea/lava levels instead. Applies to newly generated chunks without a restart.",
@@ -158,6 +156,20 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
             option.setFlags(OptionFlag.REQUIRES_GAME_RESTART);
         }
         return option;
+    }
+
+    private EnumOptionBuilder<GenerationLoadingMode> loadingModeOption(ConfigBuilder builder) {
+        return builder.createEnumOption(optionId("optimization.generation.loadingMode"), GenerationLoadingMode.class)
+                .setName(Component.literal("Chunk Loading Mode"))
+                .setTooltip(Component.literal("Classic (old) uses Minecraft's loading order. View-Ahead pre-generates chunks where you look and move. Surrounded pre-generates uniformly all around you up to render distance. Applies without a restart."))
+                .setDefaultValue(GenerationLoadingMode.VIEW_AHEAD)
+                .setBinding(value -> {
+                    FcrRuntime.config().setLoadingMode(value);
+                    FcrRuntime.config().save();
+                }, () -> FcrRuntime.config().loadingMode())
+                .setElementNameProvider(mode -> Component.literal(mode.displayName()))
+                .setStorageHandler(SAVE)
+                .setImpact(OptionImpact.MEDIUM);
     }
 
     private EnumOptionBuilder<PerformanceProfile> profileOption(ConfigBuilder builder) {
