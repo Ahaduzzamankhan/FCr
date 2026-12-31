@@ -270,6 +270,9 @@ public final class FcrBridge {
                     double dx = cx * 16.0 + 8.0 - px;
                     double dz = cz * 16.0 + 8.0 - pz;
                     double len = Math.hypot(dx, dz);
+                    if (len < Math.max(0, renderDist - 1) * 16.0) {
+                        continue;
+                    }
                     double dot = len < 0.01 ? 1.0 : (dx * lookX + dz * lookZ) / len;
                     if (!surrounded && dot < -0.25) {
                         continue;
@@ -282,7 +285,7 @@ public final class FcrBridge {
                     .<Scored>comparingDouble(s -> -s.score())
                     .thenComparingDouble(Scored::distSq));
             java.util.Set<Long> desired = new java.util.HashSet<>(VIEW_AHEAD_FORCED);
-            int room = Math.max(0, 384 - desired.size());
+            int room = Math.max(0, 192 - desired.size());
             for (Scored scored : candidates) {
                 if (room-- <= 0) {
                     break;
