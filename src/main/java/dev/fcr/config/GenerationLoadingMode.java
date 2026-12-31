@@ -21,6 +21,14 @@ public enum GenerationLoadingMode {
         return this.displayName;
     }
 
+    public int code() {
+        return switch (this) {
+            case CLASSIC -> 0;
+            case VIEW_AHEAD -> 1;
+            case SURROUNDED -> 2;
+        };
+    }
+
     public static GenerationLoadingMode fromId(String raw) {
         if (raw != null) {
             for (GenerationLoadingMode mode : values()) {
