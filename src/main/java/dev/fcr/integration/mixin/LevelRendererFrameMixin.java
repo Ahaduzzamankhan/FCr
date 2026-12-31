@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class LevelRendererFrameMixin {
     //? if >=26.4 {
     @Inject(method = "render(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Z)V",
-            at = @At("RETURN"))
+            at = @At("RETURN"), require = 0)
     //?} else {
     //?}
     private void fcr$onFrameRendered(CallbackInfo ci) {

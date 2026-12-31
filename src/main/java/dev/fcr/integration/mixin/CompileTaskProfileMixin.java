@@ -15,12 +15,12 @@ public abstract class CompileTaskProfileMixin {
     @Unique
     private long fcr$compileStartNanos;
 
-    @Inject(method = "doTask", at = @At("HEAD"))
+    @Inject(method = "doTask", at = @At("HEAD"), require = 0)
     private void fcr$profileStart(SectionBufferBuilderPack buffers, CallbackInfoReturnable<Object> cir) {
         this.fcr$compileStartNanos = FcrRuntime.active(OptimizationModule.PROFILING) ? System.nanoTime() : 0L;
     }
 
-    @Inject(method = "doTask", at = @At("RETURN"))
+    @Inject(method = "doTask", at = @At("RETURN"), require = 0)
     private void fcr$profileEnd(SectionBufferBuilderPack buffers, CallbackInfoReturnable<Object> cir) {
         if (this.fcr$compileStartNanos != 0L) {
             FcrBridge.recordCompile(this.fcr$compileStartNanos);

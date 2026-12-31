@@ -68,6 +68,10 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                         "Aquifer Fluids",
                         "Use aquifer fluids in native terrain generation. Disabling uses plain sea/lava levels instead. Applies to newly generated chunks without a restart.",
                         OptionImpact.HIGH, false, null))
+                .addOption(this.booleanOption(builder, "optimization.generation.isolation",
+                        "Isolated Generation",
+                        "Caps in-flight chunk generation when frame time rises, so mob AI, ticking and gameplay stay smooth while chunks load heavily. Chunk loading slows down instead of the game lagging. Applies without a restart.",
+                        OptionImpact.MEDIUM, false, null))
                 .addOption(this.intOption(builder, "optimization.generation.viewAheadDistance",
                         "View-Ahead Distance",
                         "Extra chunks ahead of render distance covered by view-ahead loading. Applies without a restart.",
@@ -166,6 +170,7 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                 .setBinding(value -> {
                     FcrRuntime.config().setLoadingMode(value);
                     FcrRuntime.config().save();
+                    NativeEngine.setLoadingMode(value.code());
                 }, () -> FcrRuntime.config().loadingMode())
                 .setElementNameProvider(mode -> Component.literal(mode.displayName()))
                 .setStorageHandler(SAVE)

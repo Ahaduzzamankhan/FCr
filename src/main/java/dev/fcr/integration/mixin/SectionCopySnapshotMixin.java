@@ -12,7 +12,7 @@ import java.util.Map;
 
 @Mixin(targets = "net.minecraft.client.renderer.chunk.SectionCopy")
 public abstract class SectionCopySnapshotMixin {
-    @Redirect(method = "<init>", at = @At(value = "INVOKE",
+    @Redirect(method = "<init>", require = 0, at = @At(value = "INVOKE",
             target = "Lcom/google/common/collect/ImmutableMap;copyOf(Ljava/util/Map;)Lcom/google/common/collect/ImmutableMap;"))
     private ImmutableMap<BlockPos, BlockEntity> fcr$sharedSnapshot(Map<BlockPos, BlockEntity> source) {
         return FcrBridge.sharedBlockEntities(source);

@@ -43,6 +43,7 @@ pub struct FacpScheduler {
     has_stale: bool,
     frame_ewma_ms: f64,
     max_in_flight_cap: u32,
+    loading_mode: u32,
     stats: FacpStats,
 }
 
@@ -61,6 +62,7 @@ impl Default for FacpScheduler {
             has_stale: false,
             frame_ewma_ms: 8.0,
             max_in_flight_cap: DEFAULT_MAX_IN_FLIGHT,
+            loading_mode: 1,
             stats: FacpStats::default(),
         }
     }
@@ -81,6 +83,14 @@ impl FacpScheduler {
 
     pub fn configure(&mut self, max_in_flight_cap: u32) {
         self.max_in_flight_cap = max_in_flight_cap.max(1).min(1024);
+    }
+
+    pub fn set_loading_mode(&mut self, mode: u32) {
+        self.loading_mode = mode.min(2);
+    }
+
+    pub fn loading_mode(&self) -> u32 {
+        self.loading_mode
     }
 
     pub fn set_player(&mut self, x: f64, z: f64, vx: f64, vz: f64) {
@@ -146,6 +156,7 @@ impl FacpScheduler {
         vel_z: f64,
         inv_speed: f64,
         pressured: bool,
+        loading_mode: u32,
     ) -> f64 {
         let mut score = URGENCY[pending.stage] * 100.0 - (pending.ticket_level as f64) * 10.0;
         if has_player {
@@ -158,12 +169,12 @@ impl FacpScheduler {
             if dist_chunks < 6.0 && (pending.stage == 5 || pending.stage == 8) {
                 score += 50.0;
             }
-            if inv_speed > 0.0 && dist_blocks > 0.16 {
+            if loading_mode == 1 && inv_speed > 0.0 && dist_blocks > 0.16 {
                 let dot = (dx * vel_x + dz * vel_z) * (inv_speed / dist_blocks);
                 score += dot.clamp(-1.0, 1.0) * 30.0;
             }
         }
-        if pressured {
+        if pressured && loading_mode != 2 {
             score -= f64::from(COST_CLASS[pending.stage]) * 5.0;
         }
         score
@@ -253,6 +264,7 @@ impl FacpScheduler {
             0.0
         };
         let pressured = (self.frame_ewma_ms / TARGET_FRAME_MS) > 0.85;
+        let loading_mode = self.loading_mode;
 
         if limit == 1 {
             let mut best_key = 0u64;
@@ -260,7 +272,7 @@ impl FacpScheduler {
             let mut best_seq = u64::MAX;
             for (&k, p) in &self.entries {
                 let s = Self::score_fast(
-                    p, has_player, player_x, player_z, vel_x, vel_z, inv_speed, pressured,
+                    p, has_player, player_x, player_z, vel_x, vel_z, inv_speed, pressured, loading_mode,
                 );
                 if s > best_score || (s == best_score && p.seq < best_seq) {
                     best_key = k;
@@ -286,7 +298,7 @@ impl FacpScheduler {
         );
         for (&k, p) in &self.entries {
             let s = Self::score_fast(
-                p, has_player, player_x, player_z, vel_x, vel_z, inv_speed, pressured,
+                p, has_player, player_x, player_z, vel_x, vel_z, inv_speed, pressured, loading_mode,
             );
             self.scored_scratch.push((k, s, p.seq));
         }

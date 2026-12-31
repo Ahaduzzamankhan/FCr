@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(RenderRegionCache.class)
 public abstract class RenderRegionCacheEpochMixin {
-    @Inject(method = "<init>", at = @At("RETURN"))
+    @Inject(method = "<init>", at = @At("RETURN"), require = 0)
     private void fcr$beginRegionEpoch(CallbackInfo ci) {
         if (FcrRuntime.active(OptimizationModule.BLOCK_ENTITY_SNAPSHOT)) {
             FcrBridge.beginRegionEpoch();

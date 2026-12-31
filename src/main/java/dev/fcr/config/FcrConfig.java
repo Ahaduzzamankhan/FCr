@@ -35,6 +35,7 @@ public final class FcrConfig {
         add("optimization.generation.viewAheadBudget", "8", "Max chunks view-ahead loading starts per scan (every 0.5s).");
         add("optimization.generation.maxInFlight", "0", "Override the FACP in-flight generation cap (0 = auto from profile/cores). Applies on world load.");
         add("optimization.generation.aquifers", "true", "Aquifer fluids in native terrain generation. Disabling uses plain sea/lava levels instead. Applies to newly generated chunks without a restart.");
+        add("optimization.generation.isolation", "true", "Isolated generation: caps in-flight chunk generation when frame time rises so mob AI, ticking and gameplay stay smooth. Chunk loading slows down instead of the game lagging. Applies without a restart.");
         add("optimization.scheduler.spinBackoff", "true", "Park briefly in the terrain upload retry loop instead of burning CPU.");
         add("optimization.visibility.frustumReuse", "true", "Reuse the offset cull frustum instead of allocating one per frame.");
         add("optimization.visibility.visgraphFast", "true", "Resolve section face visibility with a primitive bitmask flood fill.");

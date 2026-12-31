@@ -45,6 +45,7 @@ FCR lives inside Sodium's own settings screen: **Video Settings → Sodium Optio
 - **Rust Occlusion BFS & Translucent Sorting** — extra speed for chunk visibility and water/glass rendering. Leave these on.
 - **Native Worker Limit & Batch Size** — manual tuning knobs if you like to tinker.
 - **World Generation** — *Native Terrain Generation* runs terrain/biome generation in Rust (on by default); *Chunk Loading Mode* lets you pick the classic order, View-Ahead pre-loading (chunks where you're heading), or Surrounded pre-loading (even all around you up to render distance); *CSP Density Pruning* is an experimental speed option, off by default.
+- **Isolated Generation** — chunk generation runs inside its own CPU budget so mobs and gameplay stay smooth while heavy loading happens.
 - **Diagnostics & Memory** — profiling counters and shared block-entity snapshots.
 
 Most settings apply straight away. The ones the game marks as needing a restart are the Sodium rendering hooks and the native engine size changing.

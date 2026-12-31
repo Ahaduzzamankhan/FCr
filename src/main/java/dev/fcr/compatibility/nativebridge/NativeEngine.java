@@ -37,6 +37,7 @@ public final class NativeEngine {
     public static final int GRAPHICS_BACKEND_UNKNOWN = 2;
     private static volatile int graphicsBackendKind = GRAPHICS_BACKEND_UNKNOWN;
     private static volatile boolean configuredCsp;
+    private static volatile int configuredLoadingMode = 1;
     private static int configuredThreads = 1;
     private static int configuredProfile;
     private static int configuredBatch = 16;
@@ -135,6 +136,10 @@ public final class NativeEngine {
                 }
                 try {
                     createdBindings.setCspEnabled(createdHandle, configuredCsp);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    createdBindings.setLoadingMode(createdHandle, configuredLoadingMode);
                 } catch (Throwable ignored) {
                 }
                 available = true;
@@ -464,6 +469,23 @@ public final class NativeEngine {
 
     public static boolean isCspEnabled() {
         return configuredCsp;
+    }
+
+    public static void setLoadingMode(int kind) {
+        synchronized (LOCK) {
+            configuredLoadingMode = Math.max(0, Math.min(2, kind));
+            if (available && bindings != null && engine.address() != 0L) {
+                try {
+                    bindings.setLoadingMode(engine, configuredLoadingMode);
+                } catch (Throwable error) {
+                    markFailedLocked("native setLoadingMode failed: " + error);
+                }
+            }
+        }
+    }
+
+    public static int loadingModeKind() {
+        return configuredLoadingMode;
     }
 
     public static void setProfile(int profileCode) {

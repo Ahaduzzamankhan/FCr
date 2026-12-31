@@ -95,6 +95,7 @@ public final class FcrRuntime {
             loggerNoThrow(logger, "[CFR] native engine init error, Java fallback stays active: " + error);
         }
         NativeEngine.setCspEnabled(loadedConfig.getBoolean("worldgen.csp.enabled", false));
+        NativeEngine.setLoadingMode(loadedConfig.loadingMode().code());
         boolean sodiumActive = detected != null && detected.hasMod("sodium");
         if (NativeEngine.loaded()) {
             loggerNoThrow(logger, "[CFR] Native library loaded successfully.");

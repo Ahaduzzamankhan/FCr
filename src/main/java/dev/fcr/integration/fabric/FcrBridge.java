@@ -2,6 +2,7 @@ package dev.fcr.integration.fabric;
 
 import com.google.common.collect.ImmutableMap;
 import dev.fcr.compatibility.fallback.FcrRuntime;
+import dev.fcr.integration.mixin.FacpDispatcherCapMixin;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.core.memory.FrameSnapshotCache;
 import dev.fcr.core.optimization.OptimizationModule;
@@ -155,6 +156,37 @@ public final class FcrBridge {
                     }
                 });
             }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static int isolationTickCounter;
+
+    private static void adjustGenerationIsolation() {
+        try {
+            if ((++isolationTickCounter % 20) != 0) {
+                return;
+            }
+            int vanillaCap = FacpDispatcherCapMixin.vanillaCap();
+            if (vanillaCap < 1) {
+                return;
+            }
+            if (!FcrRuntime.config().getBoolean("optimization.generation.isolation", true)) {
+                FacpDispatcherCapMixin.setIsolationCap(Integer.MAX_VALUE);
+                return;
+            }
+            double ratio = NativeEngine.pacer().ewmaFrameMs() / 16.666;
+            int cap;
+            if (ratio >= 1.15) {
+                cap = Math.max(1, vanillaCap / 4);
+            } else if (ratio >= 0.85) {
+                cap = Math.max(1, vanillaCap / 2);
+            } else if (ratio >= 0.65) {
+                cap = Math.max(1, (vanillaCap * 3) / 4);
+            } else {
+                cap = vanillaCap;
+            }
+            FacpDispatcherCapMixin.setIsolationCap(cap);
         } catch (Throwable ignored) {
         }
     }
@@ -317,6 +349,7 @@ public final class FcrBridge {
             }
         }
         updateViewAhead(client);
+        adjustGenerationIsolation();
         if (!FcrRuntime.active(OptimizationModule.PROFILING)) {
             return;
         }

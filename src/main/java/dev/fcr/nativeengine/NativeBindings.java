@@ -72,6 +72,8 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle graphicsBackend;
     private final MethodHandle setCspEnabled;
     private final MethodHandle cspEnabled;
+    private final MethodHandle setLoadingMode;
+    private final MethodHandle loadingMode;
     private final MethodHandle visibilityOne;
     private final MethodHandle visibilityBatch;
     private final MethodHandle visgraphBuckets;
@@ -137,6 +139,10 @@ public final class NativeBindings implements AutoCloseable {
         this.setCspEnabled = optionalHandle(linker, lookup, "fcr_engine_set_csp_enabled",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
         this.cspEnabled = optionalHandle(linker, lookup, "fcr_engine_csp_enabled",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+        this.setLoadingMode = optionalHandle(linker, lookup, "fcr_engine_set_loading_mode",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+        this.loadingMode = optionalHandle(linker, lookup, "fcr_engine_loading_mode",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.visibilityOne = linker.downcallHandle(symbol(lookup, "fcr_engine_visibility_one"),
                 FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
@@ -653,6 +659,32 @@ public final class NativeBindings implements AutoCloseable {
             return (int) this.cspEnabled.invokeExact(engine) != 0;
         } catch (Throwable t) {
             throw new NativeCallException("csp enabled call failed", t);
+        }
+    }
+
+    public boolean supportsLoadingMode() {
+        return this.setLoadingMode != null && this.loadingMode != null;
+    }
+
+    public void setLoadingMode(MemorySegment engine, int kind) {
+        if (this.setLoadingMode == null) {
+            return;
+        }
+        try {
+            this.setLoadingMode.invokeExact(engine, kind);
+        } catch (Throwable t) {
+            throw new NativeCallException("set loading mode call failed", t);
+        }
+    }
+
+    public int loadingMode(MemorySegment engine) {
+        if (this.loadingMode == null) {
+            return -1;
+        }
+        try {
+            return (int) this.loadingMode.invokeExact(engine);
+        } catch (Throwable t) {
+            throw new NativeCallException("loading mode call failed", t);
         }
     }
 

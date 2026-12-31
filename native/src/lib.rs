@@ -576,6 +576,26 @@ pub extern "C" fn fcr_engine_set_graphics_backend(engine: *mut Engine, kind: u32
 }
 
 #[no_mangle]
+pub extern "C" fn fcr_engine_set_loading_mode(engine: *mut Engine, kind: u32) {
+    if let Some(engine) = engine_from_ptr(engine) {
+        if let Ok(mut facp) = engine.facp.lock() {
+            facp.set_loading_mode(kind);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_engine_loading_mode(engine: *mut Engine) -> u32 {
+    match engine_from_ptr(engine) {
+        Some(engine) => match engine.facp.lock() {
+            Ok(facp) => facp.loading_mode(),
+            Err(_) => 1,
+        },
+        None => 1,
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn fcr_engine_set_csp_enabled(_engine: *mut Engine, enabled: i32) {
     worldgen::v2_plan::set_csp_global(enabled != 0);
 }
