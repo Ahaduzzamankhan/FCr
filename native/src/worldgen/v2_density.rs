@@ -112,17 +112,11 @@ pub struct DensityProgramV2 {
 
 #[derive(Clone, Copy)]
 struct AxisPlan {
-    mode: u8,
     exact: bool,
     sample_count: usize,
     sample_min_block: i32,
     sample_step: i32,
     min_cell: i32,
-    max_cell: i32,
-    min_block: i32,
-    size: usize,
-    step: i32,
-    cell_size: i32,
 }
 
 fn mode_samples(mode: u8) -> (i32, i32, bool) {
@@ -153,17 +147,11 @@ fn plan_axis(
     let cell_divides_output = step % cell_size == 0;
     if cell_divides_output && min_aligned && exact {
         return Some(AxisPlan {
-            mode: 0,
             exact: true,
             sample_count: size,
             sample_min_block: min_block,
             sample_step: step,
             min_cell: 0,
-            max_cell: size as i32 - 1,
-            min_block,
-            size,
-            step,
-            cell_size,
         });
     }
     if cell_size % step != 0 {
@@ -174,17 +162,11 @@ fn plan_axis(
     let min_sample_cell = min_cell - before;
     let max_sample_cell = max_cell + (after - if exact && max_aligned { 1 } else { 0 }).max(0);
     Some(AxisPlan {
-        mode,
         exact: false,
         sample_count: (max_sample_cell - min_sample_cell + 1) as usize,
         sample_min_block: min_sample_cell * cell_size,
         sample_step: cell_size,
         min_cell,
-        max_cell,
-        min_block,
-        size,
-        step,
-        cell_size,
     })
 }
 
@@ -252,8 +234,8 @@ impl DensityProgramV2 {
             match node.op {
                 OP_UNARY => push(node.a[1] as usize, &mut stack),
                 OP_BINARY => {
+                    push(node.a[1] as usize, &mut stack);
                     push(node.a[2] as usize, &mut stack);
-                    push(node.a[3] as usize, &mut stack);
                 }
                 OP_CLAMP => push(node.a[0] as usize, &mut stack),
                 OP_LERP => {
@@ -301,9 +283,7 @@ impl DensityProgramV2 {
                     continue;
                 }
                 if let SplineNode::Multipoint {
-                    coordinate,
-                    values,
-                    ..
+                    coordinate, values, ..
                 } = &self.splines[sp]
                 {
                     stack.push(*coordinate);
@@ -353,34 +333,41 @@ impl DensityProgramV2 {
                     let to_v = node.a[5] as f32;
                     let span = to - from;
                     let factor = (to_v - from_v) / span as f32;
-                    for idx in 0..len {
-                        let (ix, iy, iz) = unindex(vol, idx);
-                        let coord = match axis {
-                            0 => vol.block_x(ix),
-                            1 => vol.block_y(iy),
-                            _ => vol.block_z(iz),
-                        };
-                        let val = match tiling {
-                            0 => {
-                                let clamped = coord.clamp(from.min(to), from.max(to));
-                                from_v + (clamped - from) as f32 * factor
+                    let mut idx = 0usize;
+                    for ix in 0..vol.size_x {
+                        let cx = vol.block_x(ix);
+                        for iz in 0..vol.size_z {
+                            let cz = vol.block_z(iz);
+                            for iy in 0..vol.size_y {
+                                let coord = match axis {
+                                    0 => cx,
+                                    1 => vol.block_y(iy),
+                                    _ => cz,
+                                };
+                                let val = match tiling {
+                                    0 => {
+                                        let clamped = coord.clamp(from.min(to), from.max(to));
+                                        from_v + (clamped - from) as f32 * factor
+                                    }
+                                    1 => {
+                                        let rel = coord - from;
+                                        from_v + rel.rem_euclid(span) as f32 * factor
+                                    }
+                                    _ => {
+                                        let rel = coord - from;
+                                        let tile = rel.div_euclid(span);
+                                        let local = rel - tile * span;
+                                        if tile & 1 == 0 {
+                                            from_v + local as f32 * factor
+                                        } else {
+                                            from_v + (span - local) as f32 * factor
+                                        }
+                                    }
+                                };
+                                pool[i][idx] = val;
+                                idx += 1;
                             }
-                            1 => {
-                                let rel = coord - from;
-                                from_v + rel.rem_euclid(span) as f32 * factor
-                            }
-                            _ => {
-                                let rel = coord - from;
-                                let tile = rel.div_euclid(span);
-                                let local = rel - tile * span;
-                                if tile & 1 == 0 {
-                                    from_v + local as f32 * factor
-                                } else {
-                                    from_v + (span - local) as f32 * factor
-                                }
-                            }
-                        };
-                        pool[i][idx] = val;
+                        }
                     }
                 }
                 OP_UNARY => {
@@ -540,15 +527,33 @@ impl DensityProgramV2 {
                         for iz in 0..vol.size_z {
                             let bz = vol.block_z(iz) as f64;
                             let base = idx;
-                            let column_has_work = (0..vol.size_y).any(|iy| {
-                                !skip_mask.is_some_and(|mask| mask.get(base + iy).copied().unwrap_or(false))
-                            });
-                            let value = if column_has_work { noise.get(bz * xz, bx * xz, 0.0) * amp } else { 0.0 };
-                            for _ in 0..vol.size_y {
-                                if !skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
-                                    pool[i][idx] = value;
+                            let value = if skip_mask.is_none() {
+                                noise.get(bz * xz, bx * xz, 0.0) * amp
+                            } else {
+                                let column_has_work = (0..vol.size_y).any(|iy| {
+                                    !skip_mask.is_some_and(|mask| {
+                                        mask.get(base + iy).copied().unwrap_or(false)
+                                    })
+                                });
+                                if column_has_work {
+                                    noise.get(bz * xz, bx * xz, 0.0) * amp
+                                } else {
+                                    0.0
                                 }
-                                idx += 1;
+                            };
+                            if skip_mask.is_none() {
+                                let end = idx + vol.size_y;
+                                pool[i][idx..end].fill(value);
+                                idx = end;
+                            } else {
+                                for _ in 0..vol.size_y {
+                                    if !skip_mask
+                                        .is_some_and(|mask| mask.get(idx).copied().unwrap_or(false))
+                                    {
+                                        pool[i][idx] = value;
+                                    }
+                                    idx += 1;
+                                }
                             }
                         }
                     }
@@ -568,7 +573,9 @@ impl DensityProgramV2 {
                         for iz in 0..vol.size_z {
                             let bz = vol.block_z(iz) as f64;
                             for iy in 0..vol.size_y {
-                                if !skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
+                                if !skip_mask
+                                    .is_some_and(|mask| mask.get(idx).copied().unwrap_or(false))
+                                {
                                     let by = vol.block_y(iy) as f64;
                                     let nx = bx * xz + pool[sx][idx] as f64;
                                     let ny = by * y + pool[sy][idx] as f64;
@@ -717,7 +724,9 @@ impl DensityProgramV2 {
                             let v = end_island_value(&simplex, bx, bz);
                             for iy in 0..vol.size_y {
                                 let idx = vol.index_unchecked(ix, iy, iz);
-                                if !skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
+                                if !skip_mask
+                                    .is_some_and(|mask| mask.get(idx).copied().unwrap_or(false))
+                                {
                                     pool[i][idx] = v;
                                 }
                             }
@@ -1046,27 +1055,62 @@ impl DensityProgramV2 {
                     let stack = node.a[1] as usize;
                     let kind = node.a[2] as u8;
                     let noise = &self.noises[stack];
-                    for idx in 0..len {
-                        if skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
-                            continue;
-                        }
-                        let mapped = rarity_map(pool[input][idx] as f64, kind);
-                        let (ix, iy, iz) = unindex(vol, idx);
+                    let mut idx = 0usize;
+                    for ix in 0..vol.size_x {
                         let bx = vol.block_x(ix) as f64;
-                        let by = vol.block_y(iy) as f64;
-                        let bz = vol.block_z(iz) as f64;
-                        pool[i][idx] =
-                            (mapped * noise.get(bx / mapped, by / mapped, bz / mapped).abs() as f64) as f32;
+                        for iz in 0..vol.size_z {
+                            let bz = vol.block_z(iz) as f64;
+                            for iy in 0..vol.size_y {
+                                if !skip_mask
+                                    .is_some_and(|mask| mask.get(idx).copied().unwrap_or(false))
+                                {
+                                    let mapped = rarity_map(pool[input][idx] as f64, kind);
+                                    let by = vol.block_y(iy) as f64;
+                                    pool[i][idx] = (mapped
+                                        * noise.get(bx / mapped, by / mapped, bz / mapped).abs()
+                                            as f64)
+                                        as f32;
+                                }
+                                idx += 1;
+                            }
+                        }
                     }
                 }
                 OP_BEARDIER => {
-                    for idx in 0..len {
-                        if skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
-                            continue;
+                    BEARDIER_GRID.with(|cell| {
+                        let guard = cell.borrow();
+                        if let Some((data, grid_min_x, grid_min_y, grid_min_z, grid_height)) =
+                            guard.as_ref()
+                        {
+                            let mut idx = 0usize;
+                            for ix in 0..vol.size_x {
+                                let gx = vol.block_x(ix) - *grid_min_x;
+                                for iz in 0..vol.size_z {
+                                    let gz = vol.block_z(iz) - *grid_min_z;
+                                    let in_xz = gx >= 0 && gx < 16 && gz >= 0 && gz < 16;
+                                    for iy in 0..vol.size_y {
+                                        if !skip_mask.is_some_and(|mask| {
+                                            mask.get(idx).copied().unwrap_or(false)
+                                        }) {
+                                            let gy = vol.block_y(iy) - *grid_min_y;
+                                            if in_xz && gy >= 0 && (gy as usize) < *grid_height {
+                                                let src = gy as usize
+                                                    + (gz as usize + (gx as usize) * 16)
+                                                        * *grid_height;
+                                                pool[i][idx] =
+                                                    if src < data.len() { data[src] } else { 0.0 };
+                                            } else {
+                                                pool[i][idx] = 0.0;
+                                            }
+                                        }
+                                        idx += 1;
+                                    }
+                                }
+                            }
+                        } else {
+                            pool[i].fill(0.0);
                         }
-                        let (ix, iy, iz) = unindex(vol, idx);
-                        pool[i][idx] = beardier_at(vol.block_x(ix), vol.block_y(iy), vol.block_z(iz));
-                    }
+                    });
                 }
                 _ => {}
             }
@@ -1549,10 +1593,6 @@ fn cell_offset(mode: u8) -> i32 {
         3 | 4 => 1,
         _ => 0,
     }
-}
-
-fn at_offset(mode: u8) -> i32 {
-    cell_offset(mode)
 }
 
 #[inline]

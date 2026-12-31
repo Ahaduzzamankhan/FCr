@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use super::density::DensityVolume;
 use super::v2_density::{
     decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_DOMAIN_WARP, OP_FIND_TOP_SURFACE,
@@ -7,13 +5,99 @@ use super::v2_density::{
 use super::v2_interval::{DensityBounds, IntervalBounds};
 use super::v2_noise::{NoiseStackV2, PosFactory};
 use super::v2_surface::{
-    clamped_map, decode_surface, BiomeNoises, BiomeProps, ColumnNoiseCache, EvalCtx, Mth_map,
+    clamped_map, decode_surface, mth_map, BiomeNoises, BiomeProps, ColumnNoiseCache, EvalCtx,
     SurfaceEnv, SurfaceProgram, Zone,
 };
 
 pub const SOLID: u32 = u32::MAX;
 pub const AIR: u32 = 0;
 pub const WAY_BELOW_MIN_Y: i32 = -2032 << 4;
+
+struct ChunkScratch {
+    final_density: Vec<f32>,
+    levels: Vec<f32>,
+    column_max_ys: Vec<i32>,
+    column_blocks: Vec<u32>,
+    column_fluid_updates: Vec<bool>,
+    column_cache: ColumnNoiseCache,
+}
+
+impl ChunkScratch {
+    fn new() -> Self {
+        Self {
+            final_density: Vec::new(),
+            levels: Vec::new(),
+            column_max_ys: Vec::new(),
+            column_blocks: Vec::new(),
+            column_fluid_updates: Vec::new(),
+            column_cache: ColumnNoiseCache::empty(),
+        }
+    }
+}
+
+thread_local! {
+    static CHUNK_SCRATCH: std::cell::RefCell<ChunkScratch> =
+        std::cell::RefCell::new(ChunkScratch::new());
+}
+
+struct SurfaceCache {
+    base_qx: i32,
+    base_qz: i32,
+    width: i32,
+    height: i32,
+    values: Vec<i32>,
+}
+
+impl SurfaceCache {
+    fn empty() -> Self {
+        Self {
+            base_qx: 0,
+            base_qz: 0,
+            width: 0,
+            height: 0,
+            values: Vec::new(),
+        }
+    }
+
+    fn new(min_block_x: i32, min_block_z: i32, max_block_x: i32, max_block_z: i32) -> Self {
+        let base_qx = ((min_block_x - 128) >> 2) << 2;
+        let base_qz = ((min_block_z - 128) >> 2) << 2;
+        let max_qx = ((max_block_x + 128) >> 2) << 2;
+        let max_qz = ((max_block_z + 128) >> 2) << 2;
+        let width = ((max_qx - base_qx) >> 2) + 1;
+        let height = ((max_qz - base_qz) >> 2) + 1;
+        Self {
+            base_qx,
+            base_qz,
+            width,
+            height,
+            values: vec![i32::MIN; (width * height) as usize],
+        }
+    }
+
+    fn get(&self, qx: i32, qz: i32) -> Option<i32> {
+        let ix = (qx - self.base_qx) >> 2;
+        let iz = (qz - self.base_qz) >> 2;
+        if ix < 0 || iz < 0 || ix >= self.width || iz >= self.height {
+            return None;
+        }
+        let v = self.values[(iz * self.width + ix) as usize];
+        if v == i32::MIN {
+            None
+        } else {
+            Some(v)
+        }
+    }
+
+    fn set(&mut self, qx: i32, qz: i32, value: i32) {
+        let ix = (qx - self.base_qx) >> 2;
+        let iz = (qz - self.base_qz) >> 2;
+        if ix < 0 || iz < 0 || ix >= self.width || iz >= self.height {
+            return;
+        }
+        self.values[(iz * self.width + ix) as usize] = value;
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PaletteFlags {
@@ -285,11 +369,10 @@ struct AquiferV2<'a> {
     min_grid_y: i32,
     min_grid_z: i32,
     grid_size_x: i32,
-    grid_size_y: i32,
     grid_size_z: i32,
     locations: Vec<Option<[i32; 3]>>,
     statuses: Vec<Option<FluidStatus>>,
-    surface_cache: HashMap<(i32, i32), i32>,
+    surface_cache: SurfaceCache,
     skip_above_y: i32,
     factory: PosFactory,
     sea_level: i32,
@@ -335,7 +418,7 @@ impl<'a> AquiferV2<'a> {
         water_id: u32,
         lava_id: u32,
         fluids_enabled: bool,
-        surface_seed: Option<(HashMap<(i32, i32), i32>, i32)>,
+        surface_seed: Option<(SurfaceCache, i32)>,
     ) -> Self {
         let min_grid_x = (min_block_x - 5) >> 4;
         let max_grid_x = ((max_block_x - 5) >> 4) + 1;
@@ -354,11 +437,10 @@ impl<'a> AquiferV2<'a> {
             min_grid_y,
             min_grid_z,
             grid_size_x,
-            grid_size_y,
             grid_size_z,
             locations: vec![None; total],
             statuses: vec![None; total],
-            surface_cache: HashMap::new(),
+            surface_cache: SurfaceCache::empty(),
             skip_above_y: i32::MIN,
             factory,
             sea_level,
@@ -372,6 +454,8 @@ impl<'a> AquiferV2<'a> {
             aq.surface_cache = cache;
             seeded_max + 32
         } else {
+            aq.surface_cache =
+                SurfaceCache::new(min_block_x, min_block_z, max_block_x, max_block_z);
             aq.max_surface_level(
                 (min_grid_x << 4) + 0,
                 (min_grid_z << 4) + 0,
@@ -408,12 +492,12 @@ impl<'a> AquiferV2<'a> {
     fn surface_level(&mut self, block_x: i32, block_z: i32) -> i32 {
         let qx = (block_x >> 2) << 2;
         let qz = (block_z >> 2) << 2;
-        if let Some(v) = self.surface_cache.get(&(qx, qz)) {
-            return *v;
+        if let Some(v) = self.surface_cache.get(qx, qz) {
+            return v;
         }
         let val = self.program.eval_point(self.roots.surface_level, qx, 0, qz);
         let v = val.floor() as i32;
-        self.surface_cache.insert((qx, qz), v);
+        self.surface_cache.set(qx, qz, v);
         v
     }
 
@@ -448,7 +532,7 @@ impl<'a> AquiferV2<'a> {
                 idx += 1;
                 let qx = vol.block_x(x);
                 let qz = vol.block_z(z);
-                self.surface_cache.insert((qx, qz), level);
+                self.surface_cache.set(qx, qz, level);
                 if level > max_y {
                     max_y = level;
                 }
@@ -535,8 +619,8 @@ impl<'a> AquiferV2<'a> {
             };
             let flooded =
                 (self.program.eval_point(self.roots.floodedness, x, y, z) as f64).clamp(-1.0, 1.0);
-            let fully_th = Mth_map(factor, 1.0, 0.0, -0.3, 0.8);
-            let partially_th = Mth_map(factor, 1.0, 0.0, -0.8, 0.4);
+            let fully_th = mth_map(factor, 1.0, 0.0, -0.3, 0.8);
+            let partially_th = mth_map(factor, 1.0, 0.0, -0.8, 0.4);
             partially = flooded - partially_th;
             fully = flooded - fully_th;
         }
@@ -802,11 +886,9 @@ fn mark_post(post: &mut [u64], ix: usize, iy: usize, iz: usize) {
     post[idx >> 6] |= 1u64 << (idx & 63);
 }
 
-fn interpolate_cells(cells: &[f32], cells_y: usize, height: usize) -> Vec<f32> {
-    let mut out = vec![0.0f32; 16 * height * 16];
-    let at = |gx: usize, gy: usize, gz: usize| -> f32 {
-        cells[gy + (gz + gx * 5) * cells_y]
-    };
+fn interpolate_cells(cells: &[f32], cells_y: usize, height: usize, out: &mut [f32]) {
+    out.fill(0.0);
+    let at = |gx: usize, gy: usize, gz: usize| -> f32 { cells[gy + (gz + gx * 5) * cells_y] };
     for ix in 0..16usize {
         let gx = (ix / 4).min(3);
         let fx = (ix % 4) as f32 / 4.0;
@@ -837,7 +919,6 @@ fn interpolate_cells(cells: &[f32], cells_y: usize, height: usize) -> Vec<f32> {
             }
         }
     }
-    out
 }
 
 fn chunk_index(ix: usize, iy: usize, iz: usize) -> usize {
@@ -888,10 +969,10 @@ impl PlanV2 {
         out_post.fill(0);
         let timing = std::env::var_os("FCR_TIMING").is_some();
         let t_start = std::time::Instant::now();
-        let t_density: u128;
+        let mut t_density: u128 = 0;
         let _t_surflevel = 0u128;
-        let t_ore: u128;
-        let t_scan: u128;
+        let mut t_ore: u128 = 0;
+        let mut t_scan: u128 = 0;
 
         let _vol = DensityVolume::with_step(16, height, 16, min_x, min_y, min_z, 1, 1, 1);
         let cell_size = 4usize;
@@ -912,6 +993,7 @@ impl PlanV2 {
             static PRUNE_SCRATCH: std::cell::RefCell<(
                 Vec<bool>,
                 Vec<bool>,
+                Vec<bool>,
                 Vec<f32>,
                 Vec<Option<DensityBounds>>,
                 Vec<Option<DensityBounds>>,
@@ -922,19 +1004,37 @@ impl PlanV2 {
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
+                    Vec::new(),
                 ))
             };
             static EVAL_POOL: std::cell::RefCell<Vec<Vec<f32>>> =
                 const { std::cell::RefCell::new(Vec::new()) };
         }
-        let cell_density = PRUNE_SCRATCH.with(|ps| {
-            let (prune_mask, raw_solid, prune_values, node_cache, spline_cache) = &mut *ps.borrow_mut();
+        CHUNK_SCRATCH.with(|cell| -> Result<(), String> {
+        let mut scratch = cell.borrow_mut();
+        let ChunkScratch {
+            final_density,
+            levels,
+            column_max_ys,
+            column_blocks,
+            column_fluid_updates,
+            column_cache,
+        } = &mut *scratch;
+        final_density.clear();
+        final_density.resize(16 * height * 16, 0.0);
+        PRUNE_SCRATCH.with(|ps| {
+            let (prune_mask, raw_solid, raw_air, prune_values, node_cache, spline_cache) =
+                &mut *ps.borrow_mut();
             let mut any_pruned = false;
-            if self.program.is_pointwise(carry.final_root) {
+            static CSP_ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let csp_enabled = *CSP_ENABLED.get_or_init(|| std::env::var_os("FCR_CSP").is_some());
+            if csp_enabled && self.program.is_pointwise(carry.final_root) {
                 prune_mask.clear();
                 prune_mask.resize(cell_len, false);
                 raw_solid.clear();
                 raw_solid.resize(cell_len, false);
+                raw_air.clear();
+                raw_air.resize(cell_len, false);
                 prune_values.clear();
                 prune_values.resize(cell_len, 0.0);
                 let mut any_raw = false;
@@ -955,10 +1055,14 @@ impl PlanV2 {
                                 node_cache,
                                 spline_cache,
                             );
+                            let idx = vol_cell.index_unchecked(ix, iy, iz);
                             if bounds.min > 0.001 {
-                                let idx = vol_cell.index_unchecked(ix, iy, iz);
                                 raw_solid[idx] = true;
-                                prune_values[idx] = bounds.min as f32;
+                                prune_values[idx] = bounds.min.min(1.0e6) as f32;
+                                any_raw = true;
+                            } else if bounds.max < -0.001 {
+                                raw_air[idx] = true;
+                                prune_values[idx] = bounds.max.max(-1.0e6) as f32;
                                 any_raw = true;
                             }
                         }
@@ -973,23 +1077,30 @@ impl PlanV2 {
                             let z1 = (iz + 1).min(vol_cell.size_z - 1);
                             for iy in 0..vol_cell.size_y {
                                 let idx = vol_cell.index_unchecked(ix, iy, iz);
-                                if !raw_solid[idx] {
+                                let solid = raw_solid[idx];
+                                let air = raw_air[idx];
+                                if !solid && !air {
                                     continue;
                                 }
                                 let y0 = iy.saturating_sub(1);
                                 let y1 = (iy + 1).min(vol_cell.size_y - 1);
-                                let mut all_solid = true;
+                                let mut all_match = true;
                                 'nbr: for nx in x0..=x1 {
                                     for nz in z0..=z1 {
                                         for ny in y0..=y1 {
-                                            if !raw_solid[vol_cell.index_unchecked(nx, ny, nz)] {
-                                                all_solid = false;
+                                            let nidx = vol_cell.index_unchecked(nx, ny, nz);
+                                            if solid && !raw_solid[nidx] {
+                                                all_match = false;
+                                                break 'nbr;
+                                            }
+                                            if air && !raw_air[nidx] {
+                                                all_match = false;
                                                 break 'nbr;
                                             }
                                         }
                                     }
                                 }
-                                if all_solid {
+                                if all_match {
                                     prune_mask[idx] = true;
                                     any_pruned = true;
                                 }
@@ -1024,14 +1135,16 @@ impl PlanV2 {
                         None,
                     );
                 }
-                pool[carry.final_root].clone()
-            })
+                interpolate_cells(&pool[carry.final_root], cells_y + 1, height, final_density);
+            });
         });
-        let final_density = interpolate_cells(&cell_density, cells_y + 1, height);
+        let final_density = &final_density[..];
         t_density = t_start.elapsed().as_micros();
         let surface_level_root = carry.chunk_surface_root;
         let prelim_node = self.program.nodes[surface_level_root];
-        let surface_level_volume = if prelim_node.op == OP_FIND_TOP_SURFACE
+        levels.clear();
+        levels.resize(256, 0.0);
+        if prelim_node.op == OP_FIND_TOP_SURFACE
             && prelim_node.a[0] as usize == carry.final_root
         {
             let upper = prelim_node.a[1] as usize;
@@ -1039,7 +1152,6 @@ impl PlanV2 {
             let cell_h = prelim_node.a[3] as i32;
             let ub_vol = DensityVolume::with_step(16, 1, 16, min_x, 0, min_z, 1, 1, 1);
             let ub_vals = self.program.eval_sub(&ub_vol, upper);
-            let mut levels = vec![0.0f32; 256];
             for ix in 0..16usize {
                 for iz in 0..16usize {
                     let ub = ub_vals[ix * 16 + iz];
@@ -1061,13 +1173,11 @@ impl PlanV2 {
                     levels[ix * 16 + iz] = level;
                 }
             }
-            levels
         } else {
             let coarse = self.program.eval_sub(
                 &DensityVolume::with_step(5, 1, 5, min_x, 0, min_z, 4, 1, 4),
                 surface_level_root,
             );
-            let mut levels = vec![0.0f32; 256];
             for ix in 0..16usize {
                 let gx = ((ix + 2) / 4).min(4);
                 for iz in 0..16usize {
@@ -1075,10 +1185,10 @@ impl PlanV2 {
                     levels[ix * 16 + iz] = coarse[gz + gx * 5];
                 }
             }
-            levels
-        };
+        }
+        let surface_level_volume = &levels[..];
         let t_surflevel = t_start.elapsed().as_micros();
-        let mut ore_buffers: HashMap<u32, Vec<f32>> = HashMap::new();
+        let mut ore_buffers: Vec<Vec<f32>> = Vec::new();
         let mut ore_roots: Vec<u32> = Vec::new();
         for op in &self.surface.ops {
             let nodes: Vec<u32> = match op {
@@ -1104,17 +1214,23 @@ impl PlanV2 {
         }
         if !ore_roots.is_empty() {
             let max_root = *ore_roots.iter().max().unwrap() as usize;
-            let mut pool: Vec<Vec<f32>> = Vec::new();
-            self.program.eval_volume(&vol_cell, max_root, &mut pool);
-            for n in ore_roots {
-                let expanded = interpolate_cells(&pool[n as usize], cells_y + 1, height);
-                ore_buffers.insert(n, expanded);
-            }
+            ore_buffers = vec![Vec::new(); max_root + 1];
+            EVAL_POOL.with(|cell| {
+                let mut pool = cell.borrow_mut();
+                self.program.eval_volume(&vol_cell, max_root, &mut pool);
+                for &n in &ore_roots {
+                    let expanded = &mut ore_buffers[n as usize];
+                    expanded.clear();
+                    expanded.resize(16 * height * 16, 0.0);
+                    interpolate_cells(&pool[n as usize], cells_y + 1, height, expanded);
+                }
+            });
         }
         t_ore = t_start.elapsed().as_micros();
-        let biome_noises = BiomeNoises::new();
+        static BIOME_NOISES: std::sync::OnceLock<BiomeNoises> = std::sync::OnceLock::new();
+        let biome_noises = BIOME_NOISES.get_or_init(BiomeNoises::new);
         let surface_seed = {
-            let mut cache: HashMap<(i32, i32), i32> = HashMap::new();
+            let mut cache = SurfaceCache::new(min_x, min_z, min_x + 15, min_z + 15);
             let mut max_level = i32::MIN;
             for ix in 0..16usize {
                 for iz in 0..16usize {
@@ -1123,7 +1239,7 @@ impl PlanV2 {
                         max_level = level;
                     }
                     if ix % 4 == 0 && iz % 4 == 0 {
-                        cache.insert((min_x + ix as i32, min_z + iz as i32), level);
+                        cache.set(min_x + ix as i32, min_z + iz as i32, level);
                     }
                 }
             }
@@ -1145,14 +1261,15 @@ impl PlanV2 {
                 carry.water_id,
                 carry.lava_id,
                 carry.flags & 1 != 0,
-                Some(surface_seed.clone()),
+                Some(surface_seed),
             )
         });
 
         let density_at = |ix: usize, iy: usize, iz: usize| -> f64 {
             final_density[iy + (iz + ix * 16) * height] as f64
         };
-        let mut column_max_ys = vec![-1i32; 256];
+        column_max_ys.clear();
+        column_max_ys.resize(256, -1);
         for z in 0..16usize {
             for x in 0..16usize {
                 let mut max_y = -1i32;
@@ -1167,10 +1284,21 @@ impl PlanV2 {
         }
 
         t_scan = t_start.elapsed().as_micros();
-        let mut column_blocks: Vec<u32> = vec![AIR; height];
-        let mut column_fluid_updates: Vec<bool> = vec![false; height];
+        column_blocks.clear();
+        column_blocks.resize(height, AIR);
+        column_fluid_updates.clear();
+        column_fluid_updates.resize(height, false);
         let stack_count = self.program.noises.len();
         let carve_disabled = carve.is_none();
+        let env = SurfaceEnv {
+            stacks: &self.program.noises,
+            clay_offset_stack: carry.clay_offset,
+            clay_bands: &self.clay_bands,
+            volume_height: height,
+            ore_buffers: &ore_buffers,
+            ore_factory: carry.ore_factory,
+            biome_noises,
+        };
 
         for z in 0..16usize {
             for x in 0..16usize {
@@ -1256,7 +1384,7 @@ impl PlanV2 {
 
                 if initial_biome.hash == carry.eroded_hash && top_index_y >= 0 {
                     extend_eroded_badlands(
-                        &mut column_blocks,
+                        column_blocks.as_mut_slice(),
                         &mut top_index_y,
                         min_y,
                         height,
@@ -1287,8 +1415,7 @@ impl PlanV2 {
                     gradient_z: surface_gradient_z,
                 };
                 let _ = surface_z;
-                let mut cache = ColumnNoiseCache::new(stack_count, bx, bz);
-                let mut ore_cache: HashMap<u32, f32> = HashMap::new();
+                column_cache.reset(stack_count, bx, bz);
                 let col_carve = if carve_disabled { None } else { carve };
                 let mut solid_above = 0i32;
                 let mut fluid_height = i32::MIN;
@@ -1321,7 +1448,7 @@ impl PlanV2 {
                         continue;
                     }
                     if iy <= next_ceiling_y {
-                        next_ceiling_y = ceiling_below_index(&column_blocks, iy);
+                        next_ceiling_y = ceiling_below_index(column_blocks.as_slice(), iy);
                     }
                     solid_above += 1;
                     let solid_below = iy - next_ceiling_y + 1;
@@ -1347,18 +1474,7 @@ impl PlanV2 {
                         biome,
                         sea_level: carry.sea_level,
                     };
-                    let env = SurfaceEnv {
-                        stacks: &self.program.noises,
-                        clay_offset_stack: carry.clay_offset,
-                        clay_bands: &self.clay_bands,
-                        volume_height: height,
-                        ore_buffers: &ore_buffers,
-                        ore_factory: carry.ore_factory,
-                        biome_noises: &biome_noises,
-                    };
-                    let mut block =
-                        self.surface
-                            .evaluate(&mut ec, &env, &mut cache, &mut ore_cache);
+                    let mut block = self.surface.evaluate(&mut ec, &env, column_cache);
                     if carved
                         && (block.is_none()
                             || !self
@@ -1397,12 +1513,7 @@ impl PlanV2 {
                                 ec.stone_depth_above = 1;
                                 ec.stone_depth_below = solid_below;
                                 ec.water_height = fluid_height;
-                                block = self.surface.evaluate(
-                                    &mut ec,
-                                    &env,
-                                    &mut cache,
-                                    &mut ore_cache,
-                                );
+                                block = self.surface.evaluate(&mut ec, &env, column_cache);
                             }
                         }
                         carved_top_block = false;
@@ -1434,7 +1545,7 @@ impl PlanV2 {
                         initial_height,
                         &self.program.noises,
                         &carry,
-                        &biome_noises,
+                        biome_noises,
                         x,
                         z,
                     );
@@ -1456,11 +1567,8 @@ impl PlanV2 {
             );
         }
         Ok(())
+        })
     }
-}
-
-fn chunk_index_with(ix: usize, iy: usize, iz: usize, _height: usize) -> usize {
-    chunk_index(ix, iy, iz)
 }
 
 fn ceiling_below_index(blocks: &[u32], iy: i32) -> i32 {

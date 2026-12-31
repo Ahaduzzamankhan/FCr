@@ -6,6 +6,15 @@ const HALF_ROUND_OFF: f64 = f64::from_bits(16_777_216.0_f64.to_bits() - 1);
 const GRAD_X: [i32; 16] = [1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0, 1, 0, -1, 0];
 const GRAD_Y: [i32; 16] = [1, 1, -1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1];
 const GRAD_Z: [i32; 16] = [0, 0, 0, 0, 1, 1, -1, -1, 1, 1, -1, -1, 0, 1, 0, -1];
+const GRAD_XF: [f32; 16] = [
+    1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0,
+];
+const GRAD_YF: [f32; 16] = [
+    1.0, 1.0, -1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0,
+];
+const GRAD_ZF: [f32; 16] = [
+    0.0, 0.0, 0.0, 0.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 0.0, 1.0, 0.0, -1.0,
+];
 
 #[inline]
 pub fn wrap(x: f64) -> f64 {
@@ -261,8 +270,10 @@ impl PerlinV2 {
         y_scale: f64,
         amplitude: f32,
     ) {
-        self.add_to_volume_masked(out, size_x, size_y, size_z, min_x, min_y, min_z,
-            step_x, step_y, step_z, xz_scale, y_scale, amplitude, None);
+        self.add_to_volume_masked(
+            out, size_x, size_y, size_z, min_x, min_y, min_z, step_x, step_y, step_z, xz_scale,
+            y_scale, amplitude, None,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -283,6 +294,38 @@ impl PerlinV2 {
         amplitude: f32,
         skip_mask: Option<&[bool]>,
     ) {
+        if skip_mask.is_some() {
+            self.add_volume_impl::<true>(
+                out, size_x, size_y, size_z, min_x, min_y, min_z, step_x, step_y, step_z, xz_scale,
+                y_scale, amplitude, skip_mask,
+            );
+        } else {
+            self.add_volume_impl::<false>(
+                out, size_x, size_y, size_z, min_x, min_y, min_z, step_x, step_y, step_z, xz_scale,
+                y_scale, amplitude, None,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_volume_impl<const MASKED: bool>(
+        &self,
+        out: &mut [f32],
+        size_x: usize,
+        size_y: usize,
+        size_z: usize,
+        min_x: i32,
+        min_y: i32,
+        min_z: i32,
+        step_x: i32,
+        step_y: i32,
+        step_z: i32,
+        xz_scale: f64,
+        y_scale: f64,
+        amplitude: f32,
+        skip_mask: Option<&[bool]>,
+    ) {
+        let mask = skip_mask;
         let mut d000xz = 0.0_f32;
         let mut d100xz = 0.0_f32;
         let mut d010xz = 0.0_f32;
@@ -316,7 +359,7 @@ impl PerlinV2 {
                 let alpha_z = smoothstep(rz);
                 let mut last_floor_y = i32::MIN;
                 for iy in 0..size_y {
-                    if skip_mask.is_some_and(|mask| mask.get(index).copied().unwrap_or(false)) {
+                    if MASKED && mask.map_or(false, |m| m.get(index).copied().unwrap_or(false)) {
                         index += 1;
                         continue;
                     }
@@ -333,10 +376,7 @@ impl PerlinV2 {
                         let xy11 = self.permute(x1 + floor_y + 1);
                         let set = |hash: i32| -> (f32, f32) {
                             let gi = (hash & 0xF) as usize;
-                            let gx = GRAD_X[gi] as f32;
-                            let gy = GRAD_Y[gi] as f32;
-                            let gz = GRAD_Z[gi] as f32;
-                            (gx * rx + gz * rz, gy)
+                            (GRAD_XF[gi] * rx + GRAD_ZF[gi] * rz, GRAD_YF[gi])
                         };
                         let (v, yv) = set(self.permute(xy00 + floor_z));
                         d000xz = v;
@@ -431,8 +471,10 @@ impl NoiseStackV2 {
         y_scale: f64,
         amplitude: f32,
     ) {
-        self.add_to_volume_masked(out, size_x, size_y, size_z, min_x, min_y, min_z,
-            step_x, step_y, step_z, xz_scale, y_scale, amplitude, None);
+        self.add_to_volume_masked(
+            out, size_x, size_y, size_z, min_x, min_y, min_z, step_x, step_y, step_z, xz_scale,
+            y_scale, amplitude, None,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
