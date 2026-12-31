@@ -563,13 +563,22 @@ public final class RegistryPlanCompiler {
         return tryBuildTerrain(settingsHolder, chunk, randomState, blenderEmpty, null);
     }
 
+    private static boolean worldgenTerrainEnabled() {
+        try {
+            return dev.fcr.compatibility.fallback.FcrRuntime.config()
+                    .getBoolean("optimization.worldgen.terrain", true);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     public static CompletableFuture<ChunkAccess> tryBuildTerrain(
             Holder<NoiseGeneratorSettings> settingsHolder,
             ChunkAccess chunk,
             RandomState randomState,
             boolean blenderEmpty,
             net.minecraft.world.level.chunk.CarvingMask carvingMask) {
-        if (randomState == null || settingsHolder == null || chunk == null) {
+        if (!worldgenTerrainEnabled() || randomState == null || settingsHolder == null || chunk == null) {
             return null;
         }
         WorldgenBindings bindings = NativeEngine.worldgen();
@@ -611,7 +620,7 @@ public final class RegistryPlanCompiler {
             long worldSeed,
             boolean blenderEmpty,
             PositionalRandomFactory randomFactory) {
-        if (!blenderEmpty || settingsHolder == null || chunk == null) {
+        if (!worldgenTerrainEnabled() || !blenderEmpty || settingsHolder == null || chunk == null) {
             return null;
         }
         WorldgenBindings bindings = NativeEngine.worldgen();

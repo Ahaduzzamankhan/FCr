@@ -49,6 +49,14 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         if (FabricBootstrap.c2meLoaded() && FACP_GENERATION_HOOKS.contains(simple)) {
             return false;
         }
+        if (FACP_GENERATION_HOOKS.contains(simple)) {
+            return true;
+        }
+        if (simple.equals("SodiumChunkJobProfileMixin") || simple.equals("LevelRendererFrameMixin")
+                || simple.equals("CompileTaskProfileMixin") || simple.equals("CompileTaskProfileLegacyMixin")
+                || simple.equals("SectionCopySnapshotMixin") || simple.equals("RenderRegionCacheEpochMixin")) {
+            return true;
+        }
         if ((simple.equals("FcrDebugEntriesMixin") || simple.equals("FcrDebugEntryListMixin"))
                 && !isMinecraftAtLeast26_4()) {
             return false;

@@ -44,6 +44,10 @@ FCR lives inside Sodium's own settings screen: **Video Settings → Sodium Optio
 - **Redstone Coalescing** — smooths out rebuild bursts from fast contraptions.
 - **Rust Occlusion BFS & Translucent Sorting** — extra speed for chunk visibility and water/glass rendering. Leave these on.
 - **Native Worker Limit & Batch Size** — manual tuning knobs if you like to tinker.
+- **World Generation** — *Native Terrain Generation* runs terrain/biome generation in Rust (on by default); *CSP Density Pruning* is an experimental speed option, off by default.
+- **Diagnostics & Memory** — profiling counters and shared block-entity snapshots.
+
+Most settings apply straight away. The ones the game marks as needing a restart are the Sodium rendering hooks and the native engine size changing.
 
 Press **F3** while playing to see live FCR/FACP counters, or chat commands are available: `/fcr status`, `/fcr stats`, `/fcr bench start`, `/fcr bench stop`.
 

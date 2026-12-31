@@ -9,6 +9,12 @@ use super::v2_surface::{
     SurfaceEnv, SurfaceProgram, Zone,
 };
 
+pub static CSP_GLOBAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_csp_global(enabled: bool) {
+    CSP_GLOBAL.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub const SOLID: u32 = u32::MAX;
 pub const AIR: u32 = 0;
 pub const WAY_BELOW_MIN_Y: i32 = -2032 << 4;
@@ -1027,7 +1033,8 @@ impl PlanV2 {
                 &mut *ps.borrow_mut();
             let mut any_pruned = false;
             static CSP_ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            let csp_enabled = *CSP_ENABLED.get_or_init(|| std::env::var_os("FCR_CSP").is_some());
+            let csp_enabled = CSP_GLOBAL.load(std::sync::atomic::Ordering::Relaxed)
+                || *CSP_ENABLED.get_or_init(|| std::env::var_os("FCR_CSP").is_some());
             if csp_enabled && self.program.is_pointwise(carry.final_root) {
                 prune_mask.clear();
                 prune_mask.resize(cell_len, false);
@@ -1044,8 +1051,8 @@ impl PlanV2 {
                         let z = vol_cell.block_z(iz);
                         for iy in 0..vol_cell.size_y {
                             let y = vol_cell.block_y(iy);
-                            let lo_y = (y - cell_size as i32).max(min_y);
-                            let hi_y = (y + cell_size as i32).min(min_y + height as i32 - 1);
+                            let lo_y = y;
+                            let hi_y = y;
                             let bounds = self.program.bounds_y_cached(
                                 carry.final_root,
                                 x,

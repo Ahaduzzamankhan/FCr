@@ -1,6 +1,7 @@
 package dev.fcr.integration.fabric.gui;
 
 import dev.fcr.compatibility.fallback.FcrRuntime;
+import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.config.FcrConfig;
 import dev.fcr.config.PerformanceProfile;
 import net.caffeinemc.mods.sodium.api.config.ConfigEntryPoint;
@@ -51,12 +52,23 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                         "Enables FCR's translucent sort helpers and job counters beside Sodium's sorter.",
                         OptionImpact.MEDIUM));
 
+        OptionGroupBuilder worldgen = builder.createOptionGroup()
+                .setName(Component.literal("World Generation"))
+                .addOption(this.booleanOption(builder, "optimization.worldgen.terrain",
+                        "Native Terrain Generation",
+                        "Run terrain, biome, aquifer, surface-rule and ore-vein generation in the Rust engine on all supported versions. Vanilla generation runs when disabled or a plan is unsupported. Applies without a restart.",
+                        OptionImpact.MEDIUM, false, null))
+                .addOption(this.booleanOption(builder, "worldgen.csp.enabled",
+                        "CSP Density Pruning (Experimental)",
+                        "Interval-bounds pruning of density evaluation. Currently slower than the default path on the overworld router; enable to experiment. Applies without a restart.",
+                        OptionImpact.LOW, false, NativeEngine::setCspEnabled));
+
         OptionGroupBuilder facp = builder.createOptionGroup()
                 .setName(Component.literal("Chunk Generation (FACP)"))
                 .addOption(this.booleanOption(builder, "optimization.facp.enabled",
                         "FACP Generation Scheduling",
                         "Adaptive Rust-backed in-flight chunk-generation cap for singleplayer/integrated worlds. Vanilla generation algorithms and results are unchanged. Automatically stands down when C2ME is installed.",
-                        OptionImpact.MEDIUM));
+                        OptionImpact.MEDIUM, false, null));
 
         OptionGroupBuilder engine = builder.createOptionGroup()
                 .setName(Component.literal("Native Engine"))
@@ -74,11 +86,24 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                         "Sections per native batch. Larger batches wake workers less often.",
                         OptionImpact.LOW, 1, 64));
 
+        OptionGroupBuilder diagnostics = builder.createOptionGroup()
+                .setName(Component.literal("Diagnostics & Memory"))
+                .addOption(this.booleanOption(builder, "optimization.profiling",
+                        "Profiling Counters",
+                        "Collects frame, compile-time and FCR counters for /fcr stats and benchmark CSV files. Applies without a restart.",
+                        OptionImpact.LOW, false, null))
+                .addOption(this.booleanOption(builder, "optimization.memory.blockEntitySnapshot",
+                        "Shared Block Entity Snapshot",
+                        "Copies a chunk's block entity map once per region build instead of once per section. Applies without a restart.",
+                        OptionImpact.LOW, false, null));
+
         OptionPageBuilder page = builder.createOptionPage()
                 .setName(Component.literal("FCR"))
                 .addOptionGroup(chunk)
+                .addOptionGroup(worldgen)
                 .addOptionGroup(facp)
-                .addOptionGroup(engine);
+                .addOptionGroup(engine)
+                .addOptionGroup(diagnostics);
 
         mod.addPage(page);
     }
@@ -89,17 +114,30 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
 
     private BooleanOptionBuilder booleanOption(ConfigBuilder builder, String key, String name,
                                                String tooltip, OptionImpact impact) {
-        return builder.createBooleanOption(optionId(key))
+        return this.booleanOption(builder, key, name, tooltip, impact, true, null);
+    }
+
+    private BooleanOptionBuilder booleanOption(ConfigBuilder builder, String key, String name,
+                                               String tooltip, OptionImpact impact, boolean requiresRestart,
+                                               java.util.function.Consumer<Boolean> liveAction) {
+        BooleanOptionBuilder option = builder.createBooleanOption(optionId(key))
                 .setName(Component.literal(name))
                 .setTooltip(Component.literal(tooltip))
                 .setDefaultValue(FcrConfig.load(null).getBoolean(key, true))
                 .setBinding(value -> {
                     FcrRuntime.config().setBoolean(key, value);
                     FcrRuntime.config().save();
+                    FcrRuntime.refreshModules();
+                    if (liveAction != null) {
+                        liveAction.accept(value);
+                    }
                 }, () -> FcrRuntime.config().getBoolean(key, true))
                 .setStorageHandler(SAVE)
-                .setImpact(impact)
-                .setFlags(OptionFlag.REQUIRES_GAME_RESTART);
+                .setImpact(impact);
+        if (requiresRestart) {
+            option.setFlags(OptionFlag.REQUIRES_GAME_RESTART);
+        }
+        return option;
     }
 
     private EnumOptionBuilder<PerformanceProfile> profileOption(ConfigBuilder builder) {
@@ -110,11 +148,11 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                 .setBinding(value -> {
                     FcrRuntime.config().setProfile(value);
                     FcrRuntime.config().save();
+                    NativeEngine.setProfile(value.nativeCode());
                 }, () -> FcrRuntime.config().profile())
                 .setElementNameProvider(profile -> Component.literal(profile.displayName()))
                 .setStorageHandler(SAVE)
-                .setImpact(OptionImpact.MEDIUM)
-                .setFlags(OptionFlag.REQUIRES_GAME_RESTART);
+                .setImpact(OptionImpact.MEDIUM);
     }
 
     private net.caffeinemc.mods.sodium.api.config.structure.IntegerOptionBuilder intOption(

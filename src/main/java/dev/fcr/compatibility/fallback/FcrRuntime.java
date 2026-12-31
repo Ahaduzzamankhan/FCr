@@ -71,6 +71,17 @@ public final class FcrRuntime {
         }
     }
 
+    public static synchronized void refreshModules() {
+        FcrConfig current = config;
+        RendererCapabilities caps = capabilities;
+        if (current == null || caps == null) {
+            return;
+        }
+        registry = ModuleRegistry.compute(current::moduleEnabled, caps,
+                current.respectOtherRenderers(), current.safeFallback(), message -> {
+                });
+    }
+
     private static void startNative(Path directory, FcrConfig loadedConfig, RendererCapabilities detected,
                                     Consumer<String> logger) {
         loggerNoThrow(logger, "[CFR] Starting native engine initialization...");
@@ -83,6 +94,7 @@ public final class FcrRuntime {
         } catch (Throwable error) {
             loggerNoThrow(logger, "[CFR] native engine init error, Java fallback stays active: " + error);
         }
+        NativeEngine.setCspEnabled(loadedConfig.getBoolean("worldgen.csp.enabled", false));
         boolean sodiumActive = detected != null && detected.hasMod("sodium");
         if (NativeEngine.loaded()) {
             loggerNoThrow(logger, "[CFR] Native library loaded successfully.");

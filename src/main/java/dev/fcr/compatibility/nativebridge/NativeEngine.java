@@ -36,6 +36,7 @@ public final class NativeEngine {
     public static final int GRAPHICS_BACKEND_VULKAN = 1;
     public static final int GRAPHICS_BACKEND_UNKNOWN = 2;
     private static volatile int graphicsBackendKind = GRAPHICS_BACKEND_UNKNOWN;
+    private static volatile boolean configuredCsp;
     private static int configuredThreads = 1;
     private static int configuredProfile;
     private static int configuredBatch = 16;
@@ -130,6 +131,10 @@ public final class NativeEngine {
                 graphicsBackendKind = detectGraphicsBackendKind();
                 try {
                     createdBindings.setGraphicsBackend(createdHandle, graphicsBackendKind);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    createdBindings.setCspEnabled(createdHandle, configuredCsp);
                 } catch (Throwable ignored) {
                 }
                 available = true;
@@ -442,6 +447,23 @@ public final class NativeEngine {
         synchronized (LOCK) {
             return configuredBatch;
         }
+    }
+
+    public static void setCspEnabled(boolean enabled) {
+        synchronized (LOCK) {
+            configuredCsp = enabled;
+            if (available && bindings != null && engine.address() != 0L) {
+                try {
+                    bindings.setCspEnabled(engine, enabled);
+                } catch (Throwable error) {
+                    markFailedLocked("native setCspEnabled failed: " + error);
+                }
+            }
+        }
+    }
+
+    public static boolean isCspEnabled() {
+        return configuredCsp;
     }
 
     public static void setProfile(int profileCode) {

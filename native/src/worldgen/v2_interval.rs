@@ -229,7 +229,12 @@ impl DensityProgramV2 {
     fn noise_bound(&self, stack: usize) -> f64 {
         self.noises
             .get(stack)
-            .map(|s| s.layers.iter().map(|l| l.amp.abs() as f64 * 4.0).sum())
+            .map(|s| {
+                s.layers
+                    .iter()
+                    .map(|l| l.amp.abs() as f64 * if l.noise.fudge.is_some() { 4.0 } else { 2.0 })
+                    .sum()
+            })
             .unwrap_or(f64::INFINITY)
     }
 

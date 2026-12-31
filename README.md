@@ -51,7 +51,7 @@ See [`native/chunk/IMPLEMENTATION.md`](native/chunk/IMPLEMENTATION.md) for the e
 ## Installation
 
 1. Install **Fabric Loader 0.20.1** and **Fabric API** for Minecraft **26.1, 26.1.2, 26.2, 26.3, 26.4 or 26.4.1**.
-2. Install **Sodium 0.9.4+** matching your Minecraft version.
+2. Install **Sodium 0.8.0+** matching your Minecraft version.
 3. Put the matching FCR game jar (`fcr-0.1.4+<version>.jar`, for example `fcr-0.1.4+26.4.1.jar`) into your `mods` folder. Do **not** install the `-sources.jar` file.
 4. Launch the game. FCR turns itself on with sensible defaults.
 
@@ -62,6 +62,14 @@ See [`native/chunk/IMPLEMENTATION.md`](native/chunk/IMPLEMENTATION.md) for the e
 ## Settings & debug
 
 Open **Video Settings → Sodium Options → FCR**. The settings page uses Sodium's own layout and search bar, with toggles for Rust Occlusion BFS, Worker Pacing, performance profile, native worker limit, and batch size.
+
+Most toggles apply **without a restart** (their handlers check live module state, and the registry is refreshed on save). The exceptions — marked in-game — are the Sodium render hooks and native engine sizing, whose mixins/engine are created once at startup:
+
+| Setting | Applies |
+|---|---|
+| Native Terrain Generation, CSP Density Pruning, FACP Scheduling, Performance Profile, Profiling, Block Entity Snapshot | Immediately |
+| Rust Occlusion BFS, Worker Pacing, Redstone Coalescing, Translucent Sorting | Restart |
+| Use Rust Native Engine, Native Worker Limit, Native Batch Size | Restart |
 
 Press **F3** in-game to see live FCR stats (batch per frame, prep time, folded redstone marks, active workers), or use the chat commands:
 
@@ -77,7 +85,7 @@ Press **F3** in-game to see live FCR stats (batch per frame, prep time, folded r
 - **Maximum Speed** — lets allowed threads push chunk prep as fast as possible.
 - **Maximum Efficiency** — limits chunk building to 1 worker thread to keep CPU usage and battery draw low (new chunks will appear slower).
 
-> Note: On all supported Minecraft versions, FCR runs native `createNoiseBiomes`, `createBiomes` and full chunk generation, with clean vanilla fallback for custom or unsupported worldgen. Sodium directional visibility acceleration requires Sodium 0.9.x (26.1.2+).
+> Note: On all supported Minecraft versions, FCR runs native `createNoiseBiomes`, `createBiomes` and full chunk generation, with clean vanilla fallback for custom or unsupported worldgen. Sodium integration hooks activate only when the installed Sodium 0.8.0+ build has the required classes and methods.
 
 ## Building from source
 

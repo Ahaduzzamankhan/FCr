@@ -1619,17 +1619,27 @@ public final class LegacyTerrainPlanCompiler {
             }
             LevelChunkSection section = sectionsArr[sectionIndex];
             int base = s * 4096;
-            for (int ly = 0; ly < 16; ly++) {
-                int yBase = base + (ly << 8);
-                for (int lz = 0; lz < 16; lz++) {
-                    int zBase = yBase + (lz << 4);
-                    for (int lx = 0; lx < 16; lx++) {
-                        Holder<Biome> holder = section.getBiomes().get(lx >> 2, ly >> 2, lz >> 2);
+            for (int qy = 0; qy < 4; qy++) {
+                for (int qz = 0; qz < 4; qz++) {
+                    for (int qx = 0; qx < 4; qx++) {
+                        Holder<Biome> holder = section.getBiomes().get(qx, qy, qz);
                         int id = scratch.addBiome(holder);
                         if (scratch.biomeMods[id] < 0) {
                             return false;
                         }
-                        scratch.biomeIds[zBase + lx] = (short) id;
+                        short sid = (short) id;
+                        int qxBase = qx << 2;
+                        int qzBase = qz << 2;
+                        for (int ly = qy << 2; ly < (qy << 2) + 4; ly++) {
+                            int yBase = base + (ly << 8);
+                            for (int lz = qzBase; lz < qzBase + 4; lz++) {
+                                int zBase = yBase + (lz << 4) + qxBase;
+                                scratch.biomeIds[zBase] = sid;
+                                scratch.biomeIds[zBase + 1] = sid;
+                                scratch.biomeIds[zBase + 2] = sid;
+                                scratch.biomeIds[zBase + 3] = sid;
+                            }
+                        }
                     }
                 }
             }
@@ -1686,13 +1696,23 @@ public final class LegacyTerrainPlanCompiler {
         return tryBuildTerrain(settingsHolder, chunk, randomState, blenderEmpty, null);
     }
 
+    private static boolean worldgenTerrainEnabled() {
+        try {
+            return dev.fcr.compatibility.fallback.FcrRuntime.config()
+                    .getBoolean("optimization.worldgen.terrain", true);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     public static CompletableFuture<ChunkAccess> tryBuildTerrain(
             Holder<NoiseGeneratorSettings> settingsHolder,
             ChunkAccess chunk,
             RandomState randomState,
             boolean blenderEmpty,
             StructureManager structureManager) {
-        if (randomState == null || settingsHolder == null || chunk == null || !blenderEmpty) {
+        if (!worldgenTerrainEnabled()
+                || randomState == null || settingsHolder == null || chunk == null || !blenderEmpty) {
             return null;
         }
         WorldgenBindings bindings = NativeEngine.worldgen();
@@ -1714,10 +1734,6 @@ public final class LegacyTerrainPlanCompiler {
         }
         NATIVE_TERRAIN.put(chunk, Boolean.TRUE);
         return CompletableFuture.completedFuture(chunk);
-    }
-
-    public interface BiomeLookup {
-        Holder<Biome> getNoiseBiome(int quartX, int quartY, int quartZ);
     }
 
     private static final class BiomePalettePlan {
@@ -1914,10 +1930,13 @@ public final class LegacyTerrainPlanCompiler {
         return plan;
     }
 
-    public static BiomeLookup tryCreateBiomeResolver(
+    public static FcrNoiseBiomeLookup tryCreateBiomeResolver(
             ChunkGenerator generator,
             RandomState state,
             ChunkAccess chunk) {
+        if (!worldgenTerrainEnabled()) {
+            return null;
+        }
         WorldgenBindings bindings = NativeEngine.worldgen();
         if (bindings == null || !bindings.supportsBiomePlan()) {
             return null;

@@ -382,9 +382,7 @@ impl Pool {
                 if st.remaining == 0 {
                     break;
                 }
-                st = cv
-                    .wait(st)
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                st = cv.wait(st).unwrap_or_else(|poisoned| poisoned.into_inner());
                 if st.remaining == 0 {
                     break;
                 }
@@ -437,9 +435,7 @@ fn worker_loop(
                 seen_epoch = st.epoch;
                 break;
             }
-            st = cv
-                .wait(st)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            st = cv.wait(st).unwrap_or_else(|poisoned| poisoned.into_inner());
         }
     }
 }
@@ -570,10 +566,26 @@ pub extern "C" fn fcr_engine_set_profile(engine: *mut Engine, profile: u32) {
 pub extern "C" fn fcr_engine_set_graphics_backend(engine: *mut Engine, kind: u32) {
     if let Some(engine) = engine_from_ptr(engine) {
         let backend = gpu::GraphicsBackend::from_code(kind);
-        engine.graphics_backend.store(backend.code(), Ordering::Relaxed);
+        engine
+            .graphics_backend
+            .store(backend.code(), Ordering::Relaxed);
         if let Ok(mut scheduler) = engine.scheduler.lock() {
             scheduler.set_graphics_backend(kind);
         }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_engine_set_csp_enabled(_engine: *mut Engine, enabled: i32) {
+    worldgen::v2_plan::set_csp_global(enabled != 0);
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_engine_csp_enabled(_engine: *mut Engine) -> i32 {
+    if worldgen::v2_plan::CSP_GLOBAL.load(std::sync::atomic::Ordering::Relaxed) {
+        1
+    } else {
+        0
     }
 }
 
@@ -1045,13 +1057,12 @@ mod tests {
                 let x = cell & 15;
                 let z = (cell >> 4) & 15;
                 let y = (cell >> 8) & 15;
-                let push =
-                    |n: usize, visited: &mut [bool; CELLS], queue: &mut VecDeque<usize>| {
-                        if !opaque[n] && !visited[n] {
-                            visited[n] = true;
-                            queue.push_back(n);
-                        }
-                    };
+                let push = |n: usize, visited: &mut [bool; CELLS], queue: &mut VecDeque<usize>| {
+                    if !opaque[n] && !visited[n] {
+                        visited[n] = true;
+                        queue.push_back(n);
+                    }
+                };
                 if y > 0 {
                     push(cell - Y_STEP, &mut visited, &mut queue);
                 }

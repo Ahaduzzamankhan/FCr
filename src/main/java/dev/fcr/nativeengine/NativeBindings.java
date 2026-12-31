@@ -70,6 +70,8 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle setProfile;
     private final MethodHandle setGraphicsBackend;
     private final MethodHandle graphicsBackend;
+    private final MethodHandle setCspEnabled;
+    private final MethodHandle cspEnabled;
     private final MethodHandle visibilityOne;
     private final MethodHandle visibilityBatch;
     private final MethodHandle visgraphBuckets;
@@ -131,6 +133,10 @@ public final class NativeBindings implements AutoCloseable {
         this.setGraphicsBackend = optionalHandle(linker, lookup, "fcr_engine_set_graphics_backend",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
         this.graphicsBackend = optionalHandle(linker, lookup, "fcr_engine_graphics_backend",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+        this.setCspEnabled = optionalHandle(linker, lookup, "fcr_engine_set_csp_enabled",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+        this.cspEnabled = optionalHandle(linker, lookup, "fcr_engine_csp_enabled",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.visibilityOne = linker.downcallHandle(symbol(lookup, "fcr_engine_visibility_one"),
                 FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
@@ -621,6 +627,32 @@ public final class NativeBindings implements AutoCloseable {
             return (int) this.graphicsBackend.invokeExact(engine);
         } catch (Throwable t) {
             throw new NativeCallException("graphics backend call failed", t);
+        }
+    }
+
+    public boolean supportsCspToggle() {
+        return this.setCspEnabled != null && this.cspEnabled != null;
+    }
+
+    public void setCspEnabled(MemorySegment engine, boolean enabled) {
+        if (this.setCspEnabled == null) {
+            return;
+        }
+        try {
+            this.setCspEnabled.invokeExact(engine, enabled ? 1 : 0);
+        } catch (Throwable t) {
+            throw new NativeCallException("set csp enabled call failed", t);
+        }
+    }
+
+    public boolean cspEnabled(MemorySegment engine) {
+        if (this.cspEnabled == null) {
+            return false;
+        }
+        try {
+            return (int) this.cspEnabled.invokeExact(engine) != 0;
+        } catch (Throwable t) {
+            throw new NativeCallException("csp enabled call failed", t);
         }
     }
 

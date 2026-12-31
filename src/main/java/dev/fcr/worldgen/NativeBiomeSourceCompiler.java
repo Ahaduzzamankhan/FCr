@@ -26,10 +26,6 @@ public final class NativeBiomeSourceCompiler {
     private NativeBiomeSourceCompiler() {
     }
 
-    public interface BiomeLookup {
-        Holder<Biome> getNoiseBiome(int quartX, int quartY, int quartZ);
-    }
-
     private static final class PalettePlan {
         final long handle;
         final List<Holder<Biome>> palette;
@@ -220,10 +216,17 @@ public final class NativeBiomeSourceCompiler {
         return plan;
     }
 
-    public static BiomeLookup tryCreateResolver(
+    public static FcrNoiseBiomeLookup tryCreateResolver(
             ChunkGenerator generator,
             RandomState state,
             ChunkAccess chunk) {
+        try {
+            if (!dev.fcr.compatibility.fallback.FcrRuntime.config()
+                    .getBoolean("optimization.worldgen.terrain", true)) {
+                return null;
+            }
+        } catch (Throwable ignored) {
+        }
         WorldgenBindings bindings = NativeEngine.worldgen();
         if (bindings == null || !bindings.supportsBiomePlan()) {
             return null;
