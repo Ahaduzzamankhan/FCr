@@ -30,7 +30,10 @@ mod tests {
     #[test]
     fn vulkan_budget_keeps_frame_throughput_and_caps_submits() {
         assert_eq!(upload_budget_bytes(1, usize::MAX), MAX_UPLOAD_BYTES);
-        assert_eq!(upload_budget_bytes(0, usize::MAX), (MAX_UPLOAD_BYTES * 3) / 4);
+        assert_eq!(
+            upload_budget_bytes(0, usize::MAX),
+            (MAX_UPLOAD_BYTES * 3) / 4
+        );
         assert_eq!(upload_budget_bytes(2, usize::MAX), MAX_UPLOAD_BYTES / 4);
         assert_eq!(upload_budget_bytes(1, 1), MIN_UPLOAD_BYTES);
         assert_eq!(max_submit_bytes(), MAX_PER_SUBMIT_BYTES);

@@ -222,7 +222,11 @@ impl FacpScheduler {
         out_stages: &mut [i32],
     ) -> u32 {
         let allowed = (max_count.min(self.allowed_in_flight())) as usize;
-        if allowed == 0 || out_positions.is_empty() || out_stages.is_empty() || self.entries.is_empty() {
+        if allowed == 0
+            || out_positions.is_empty()
+            || out_stages.is_empty()
+            || self.entries.is_empty()
+        {
             return 0;
         }
         let limit = allowed.min(out_positions.len()).min(out_stages.len());
@@ -255,7 +259,9 @@ impl FacpScheduler {
             let mut best_score = f64::NEG_INFINITY;
             let mut best_seq = u64::MAX;
             for (&k, p) in &self.entries {
-                let s = Self::score_fast(p, has_player, player_x, player_z, vel_x, vel_z, inv_speed, pressured);
+                let s = Self::score_fast(
+                    p, has_player, player_x, player_z, vel_x, vel_z, inv_speed, pressured,
+                );
                 if s > best_score || (s == best_score && p.seq < best_seq) {
                     best_key = k;
                     best_score = s;
@@ -273,9 +279,15 @@ impl FacpScheduler {
         }
 
         self.scored_scratch.clear();
-        self.scored_scratch.reserve(self.entries.len().saturating_sub(self.scored_scratch.capacity()));
+        self.scored_scratch.reserve(
+            self.entries
+                .len()
+                .saturating_sub(self.scored_scratch.capacity()),
+        );
         for (&k, p) in &self.entries {
-            let s = Self::score_fast(p, has_player, player_x, player_z, vel_x, vel_z, inv_speed, pressured);
+            let s = Self::score_fast(
+                p, has_player, player_x, player_z, vel_x, vel_z, inv_speed, pressured,
+            );
             self.scored_scratch.push((k, s, p.seq));
         }
         let cmp = |a: &(u64, f64, u64), b: &(u64, f64, u64)| {

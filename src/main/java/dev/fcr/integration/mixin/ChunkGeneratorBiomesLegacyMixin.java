@@ -1,8 +1,11 @@
 package dev.fcr.integration.mixin;
 
 //? if <26.3 {
+import dev.fcr.worldgen.FcrNoiseBiomeLookup;
 import dev.fcr.worldgen.LegacyTerrainPlanCompiler;
+import net.minecraft.util.Util;
 import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
@@ -30,15 +33,17 @@ public abstract class ChunkGeneratorBiomesLegacyMixin {
         if (!blender.isEmpty()) {
             return;
         }
-        LegacyTerrainPlanCompiler.BiomeLookup lookup = LegacyTerrainPlanCompiler.tryCreateBiomeResolver(
+        FcrNoiseBiomeLookup lookup = LegacyTerrainPlanCompiler.tryCreateBiomeResolver(
                 (ChunkGenerator) (Object) this, randomState, chunk);
         if (lookup == null) {
             return;
         }
-        chunk.fillBiomesFromNoise(
-                (quartX, quartY, quartZ, sampler) -> lookup.getNoiseBiome(quartX, quartY, quartZ),
-                randomState.sampler());
-        cir.setReturnValue(CompletableFuture.completedFuture(chunk));
+        BiomeResolver resolver = (quartX, quartY, quartZ, sampler) ->
+                lookup.getNoiseBiome(quartX, quartY, quartZ);
+        cir.setReturnValue(CompletableFuture.supplyAsync(() -> {
+            chunk.fillBiomesFromNoise(resolver, randomState.sampler());
+            return chunk;
+        }, Util.backgroundExecutor().forName("fcrCreateBiomes")));
     }
 }
 //?}

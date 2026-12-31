@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use super::rng::LegacyRandomSource;
 use super::v2_noise::{NoiseStackV2, PosFactory, Rng, SimplexNoise};
 
@@ -183,7 +181,7 @@ pub struct SurfaceEnv<'a> {
     pub clay_offset_stack: usize,
     pub clay_bands: &'a [u32],
     pub volume_height: usize,
-    pub ore_buffers: &'a HashMap<u32, Vec<f32>>,
+    pub ore_buffers: &'a [Vec<f32>],
     pub ore_factory: PosFactory,
     pub biome_noises: &'a BiomeNoises,
 }
@@ -196,13 +194,21 @@ pub struct ColumnNoiseCache {
 }
 
 impl ColumnNoiseCache {
-    pub fn new(stack_count: usize, block_x: i32, block_z: i32) -> Self {
+    pub fn empty() -> Self {
         Self {
-            noise2d: vec![None; stack_count],
+            noise2d: Vec::new(),
             clay_offset: None,
-            block_x,
-            block_z,
+            block_x: 0,
+            block_z: 0,
         }
+    }
+
+    pub fn reset(&mut self, stack_count: usize, block_x: i32, block_z: i32) {
+        self.noise2d.clear();
+        self.noise2d.resize(stack_count, None);
+        self.clay_offset = None;
+        self.block_x = block_x;
+        self.block_z = block_z;
     }
 
     fn noise2d(&mut self, env: &SurfaceEnv, stack: usize) -> f64 {
@@ -226,15 +232,48 @@ impl ColumnNoiseCache {
     }
 }
 
+struct CondStack {
+    bits: u64,
+    len: u32,
+}
+
+impl CondStack {
+    #[inline]
+    fn new() -> Self {
+        Self { bits: 0, len: 0 }
+    }
+
+    #[inline]
+    fn push(&mut self, value: bool) {
+        if self.len < 64 {
+            let mask = 1u64 << self.len;
+            if value {
+                self.bits |= mask;
+            } else {
+                self.bits &= !mask;
+            }
+            self.len += 1;
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self) -> bool {
+        if self.len == 0 {
+            return false;
+        }
+        self.len -= 1;
+        (self.bits >> self.len) & 1 != 0
+    }
+}
+
 impl SurfaceProgram {
     pub fn evaluate(
         &self,
         ec: &mut EvalCtx,
         env: &SurfaceEnv,
         cache: &mut ColumnNoiseCache,
-        _ore_cache: &mut HashMap<u32, f32>,
     ) -> Option<u32> {
-        let mut stack: Vec<bool> = Vec::with_capacity(16);
+        let mut stack = CondStack::new();
         let mut pc = 0usize;
         while pc < self.ops.len() {
             match &self.ops[pc] {
@@ -244,7 +283,7 @@ impl SurfaceProgram {
                     pc = *t;
                 }
                 SurfOp::JumpIfFalse(t) => {
-                    let v = stack.pop().unwrap_or(false);
+                    let v = stack.pop();
                     if v {
                         pc += 1;
                     } else {
@@ -325,7 +364,7 @@ impl SurfaceProgram {
                         false
                     } else {
                         let prob =
-                            Mth_map(ec.block_y as f64, *true_y as f64, *false_y as f64, 1.0, 0.0);
+                            mth_map(ec.block_y as f64, *true_y as f64, *false_y as f64, 1.0, 0.0);
                         let mut rng = factory.at(ec.zone.block_x, ec.block_y, ec.zone.block_z);
                         (rng.next_f32() as f64) < prob
                     };
@@ -342,7 +381,7 @@ impl SurfaceProgram {
                     stack.push(v);
                 }
                 SurfOp::Not => {
-                    let v = stack.pop().unwrap_or(false);
+                    let v = stack.pop();
                     stack.push(!v);
                 }
                 SurfOp::Bandlands => {
@@ -362,13 +401,28 @@ impl SurfaceProgram {
                     raw_chance,
                 } => {
                     let idx = ec.iy + (ec.iz + ec.ix * 16) * env.volume_height;
-                    let density_val = env.ore_buffers.get(density).map(|b| b[idx]).unwrap_or(0.0);
+                    let density_val = env
+                        .ore_buffers
+                        .get(*density as usize)
+                        .and_then(|b| b.get(idx))
+                        .copied()
+                        .unwrap_or(0.0);
                     if density_val <= 0.0 {
                         pc = *target;
                         continue;
                     }
-                    let rich_val = env.ore_buffers.get(richness).map(|b| b[idx]).unwrap_or(0.0);
-                    let gap_val = env.ore_buffers.get(gap).map(|b| b[idx]).unwrap_or(0.0);
+                    let rich_val = env
+                        .ore_buffers
+                        .get(*richness as usize)
+                        .and_then(|b| b.get(idx))
+                        .copied()
+                        .unwrap_or(0.0);
+                    let gap_val = env
+                        .ore_buffers
+                        .get(*gap as usize)
+                        .and_then(|b| b.get(idx))
+                        .copied()
+                        .unwrap_or(0.0);
                     let mut rng = env
                         .ore_factory
                         .at(ec.zone.block_x, ec.block_y, ec.zone.block_z);
@@ -400,9 +454,20 @@ impl SurfaceProgram {
                     iron_max_y,
                 } => {
                     let idx = ec.iy + (ec.iz + ec.ix * 16) * env.volume_height;
-                    let toggle_val = env.ore_buffers.get(toggle).map(|b| b[idx]).unwrap_or(0.0);
+                    let toggle_val = env
+                        .ore_buffers
+                        .get(*toggle as usize)
+                        .and_then(|b| b.get(idx))
+                        .copied()
+                        .unwrap_or(0.0);
                     let (ore, raw, filler, min_y, max_y) = if toggle_val > 0.0 {
-                        (*copper_ore, *copper_raw, *copper_filler, *copper_min_y, *copper_max_y)
+                        (
+                            *copper_ore,
+                            *copper_raw,
+                            *copper_filler,
+                            *copper_min_y,
+                            *copper_max_y,
+                        )
                     } else {
                         (*iron_ore, *iron_raw, *iron_filler, *iron_min_y, *iron_max_y)
                     };
@@ -425,13 +490,23 @@ impl SurfaceProgram {
                         pc = *target;
                         continue;
                     }
-                    let ridged_val = env.ore_buffers.get(ridged).map(|b| b[idx]).unwrap_or(0.0);
+                    let ridged_val = env
+                        .ore_buffers
+                        .get(*ridged as usize)
+                        .and_then(|b| b.get(idx))
+                        .copied()
+                        .unwrap_or(0.0);
                     if ridged_val >= 0.0 {
                         pc = *target;
                         continue;
                     }
                     let richness = clamped_map(abs_toggle, 0.4, 0.6, 0.1, 0.3);
-                    let gap_val = env.ore_buffers.get(gap).map(|b| b[idx]).unwrap_or(0.0);
+                    let gap_val = env
+                        .ore_buffers
+                        .get(*gap as usize)
+                        .and_then(|b| b.get(idx))
+                        .copied()
+                        .unwrap_or(0.0);
                     if (rng.next_f32() as f64) < richness && gap_val > -0.30000001192092896 {
                         return Some(if rng.next_f32() < 0.02 { raw } else { ore });
                     }
@@ -445,7 +520,7 @@ impl SurfaceProgram {
 }
 
 #[inline]
-pub fn Mth_map(value: f64, from_min: f64, from_max: f64, to_min: f64, to_max: f64) -> f64 {
+pub fn mth_map(value: f64, from_min: f64, from_max: f64, to_min: f64, to_max: f64) -> f64 {
     let t = (value - from_min) / (from_max - from_min);
     to_min + t * (to_max - to_min)
 }

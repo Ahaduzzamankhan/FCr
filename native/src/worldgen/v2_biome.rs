@@ -106,7 +106,12 @@ impl RNode {
         self.params().distance(target)
     }
 
-    fn search<'a>(&'a self, target: &[i64; 7], candidate: Option<&'a Leaf>, min_distance: &mut i64) -> Option<&'a Leaf> {
+    fn search<'a>(
+        &'a self,
+        target: &[i64; 7],
+        candidate: Option<&'a Leaf>,
+        min_distance: &mut i64,
+    ) -> Option<&'a Leaf> {
         match self {
             RNode::Leaf(l) => Some(l),
             RNode::Sub { children, .. } => {
@@ -440,7 +445,11 @@ impl BiomePlanV2 {
                     continue;
                 }
                 let mut min_distance = i64::MAX;
-                let value = self.tree.search(&target, None, &mut min_distance).unwrap().value as i32;
+                let value = self
+                    .tree
+                    .search(&target, None, &mut min_distance)
+                    .unwrap()
+                    .value as i32;
                 last_target = target;
                 last_value = value;
                 has_last = true;

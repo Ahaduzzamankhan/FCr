@@ -801,7 +801,13 @@ unsafe fn build_chunk_impl(
         let height = sections_count as usize * 16;
         let beardier_set = if !beardier_words.is_null() && beardier_len > 0 {
             let grid = std::slice::from_raw_parts(beardier_words, beardier_len as usize).to_vec();
-            super::v2_density::set_beardier_grid(grid, chunk_min_x, chunk_min_y, chunk_min_z, height);
+            super::v2_density::set_beardier_grid(
+                grid,
+                chunk_min_x,
+                chunk_min_y,
+                chunk_min_z,
+                height,
+            );
             true
         } else {
             false

@@ -65,7 +65,10 @@ mod tests {
             upload_budget_bytes(0, usize::MAX),
             (crate::opengl::MAX_UPLOAD_BYTES * 3) / 4
         );
-        assert_eq!(upload_budget_bytes(2, usize::MAX), crate::opengl::MAX_UPLOAD_BYTES / 4);
+        assert_eq!(
+            upload_budget_bytes(2, usize::MAX),
+            crate::opengl::MAX_UPLOAD_BYTES / 4
+        );
         assert_eq!(upload_budget_bytes(1, 1), crate::opengl::MIN_UPLOAD_BYTES);
     }
 

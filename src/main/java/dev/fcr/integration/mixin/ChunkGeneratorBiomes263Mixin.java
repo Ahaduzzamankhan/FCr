@@ -1,6 +1,7 @@
 package dev.fcr.integration.mixin;
 
 //? if 26.3 {
+import dev.fcr.worldgen.FcrNoiseBiomeLookup;
 import dev.fcr.worldgen.NativeBiomeSourceCompiler;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.StructureManager;
@@ -32,7 +33,7 @@ public abstract class ChunkGeneratorBiomes263Mixin {
             return;
         }
         ChunkGenerator generator = (ChunkGenerator) (Object) this;
-        NativeBiomeSourceCompiler.BiomeLookup lookup;
+        FcrNoiseBiomeLookup lookup;
         try {
             lookup = NativeBiomeSourceCompiler.tryCreateResolver(generator, randomState, chunk);
         } catch (Throwable ignored) {

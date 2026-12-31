@@ -1,6 +1,7 @@
 package dev.fcr.integration.mixin;
 
 //? if >=26.4 {
+import dev.fcr.worldgen.FcrNoiseBiomeLookup;
 import dev.fcr.worldgen.NativeBiomeResolver;
 import dev.fcr.worldgen.NativeBiomeSourceCompiler;
 import net.minecraft.world.level.biome.NoiseBiomeResolver;
@@ -32,7 +33,7 @@ public abstract class ChunkGeneratorBiomesMixin {
         if (protoChunk.isUpgrading() && protoChunk.getNoiseBiomeChunk() != null) {
             return;
         }
-        NativeBiomeSourceCompiler.BiomeLookup lookup = NativeBiomeSourceCompiler.tryCreateResolver(
+        FcrNoiseBiomeLookup lookup = NativeBiomeSourceCompiler.tryCreateResolver(
                 (ChunkGenerator) (Object) this, randomState, protoChunk);
         if (lookup == null) {
             return;

@@ -193,7 +193,10 @@ impl HeightmapSet {
         for (s, sec) in sections.iter().enumerate() {
             let mut non_air = false;
             for &id in sec.iter() {
-                let is_air = flags_table.get(id as usize).map(|f| f.is_air).unwrap_or(id == 0);
+                let is_air = flags_table
+                    .get(id as usize)
+                    .map(|f| f.is_air)
+                    .unwrap_or(id == 0);
                 if !is_air {
                     non_air = true;
                     break;

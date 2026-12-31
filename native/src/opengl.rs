@@ -24,7 +24,10 @@ mod tests {
 
     #[test]
     fn opengl_budget_matches_profile_ceilings() {
-        assert_eq!(upload_budget_bytes(0, usize::MAX), (MAX_UPLOAD_BYTES * 3) / 4);
+        assert_eq!(
+            upload_budget_bytes(0, usize::MAX),
+            (MAX_UPLOAD_BYTES * 3) / 4
+        );
         assert_eq!(upload_budget_bytes(1, usize::MAX), MAX_UPLOAD_BYTES);
         assert_eq!(upload_budget_bytes(2, usize::MAX), MAX_UPLOAD_BYTES / 4);
         assert_eq!(upload_budget_bytes(1, 1), MIN_UPLOAD_BYTES);
