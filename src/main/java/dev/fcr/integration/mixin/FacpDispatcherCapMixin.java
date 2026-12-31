@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.concurrent.Executor;
 
-@Mixin(value = ThrottlingChunkTaskDispatcher.class, remap = false)
+@Mixin(ThrottlingChunkTaskDispatcher.class)
 public abstract class FacpDispatcherCapMixin {
     @Unique
     private static final ThreadLocal<long[]> FCR_FACP_POS = ThreadLocal.withInitial(() -> new long[16]);
@@ -32,7 +32,8 @@ public abstract class FacpDispatcherCapMixin {
                 return;
             }
             int cores = Runtime.getRuntime().availableProcessors();
-            int cap = NativeEngine.facpRecommendCap(cores,
+            int capOverride = FcrRuntime.config().getInt("optimization.generation.maxInFlight", 0);
+            int cap = capOverride >= 1 ? capOverride : NativeEngine.facpRecommendCap(cores,
                     FcrRuntime.config().profile().nativeCode(),
                     NativeEngine.pacer().ewmaFrameMs());
             if (cap >= 1) {

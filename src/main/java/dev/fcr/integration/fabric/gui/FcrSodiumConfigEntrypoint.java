@@ -61,7 +61,27 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                 .addOption(this.booleanOption(builder, "worldgen.csp.enabled",
                         "CSP Density Pruning (Experimental)",
                         "Interval-bounds pruning of density evaluation. Currently slower than the default path on the overworld router; enable to experiment. Applies without a restart.",
-                        OptionImpact.LOW, false, NativeEngine::setCspEnabled));
+                        OptionImpact.LOW, false, NativeEngine::setCspEnabled))
+                .addOption(this.booleanOption(builder, "optimization.generation.viewAhead",
+                        "View-Ahead Chunk Loading",
+                        "In singleplayer, pre-generates chunks in the direction you are looking and moving before they enter render distance. Disable to use the classic (old) loading order only. Applies without a restart.",
+                        OptionImpact.MEDIUM, false, null))
+                .addOption(this.booleanOption(builder, "optimization.generation.aquifers",
+                        "Aquifer Fluids",
+                        "Use aquifer fluids in native terrain generation. Disabling uses plain sea/lava levels instead. Applies to newly generated chunks without a restart.",
+                        OptionImpact.HIGH, false, null))
+                .addOption(this.intOption(builder, "optimization.generation.viewAheadDistance",
+                        "View-Ahead Distance",
+                        "Extra chunks ahead of render distance covered by view-ahead loading. Applies without a restart.",
+                        OptionImpact.LOW, 0, 16, false))
+                .addOption(this.intOption(builder, "optimization.generation.viewAheadBudget",
+                        "View-Ahead Budget",
+                        "Maximum chunks view-ahead loading starts every half second. Raise it for faster chunk loading at higher CPU cost; lower it to protect FPS.",
+                        OptionImpact.LOW, 1, 64, false))
+                .addOption(this.intOption(builder, "optimization.generation.maxInFlight",
+                        "Generation In-Flight Cap",
+                        "Maximum in-flight chunk generations in the Rust scheduler. 0 = auto from profile and CPU count. Takes effect on world load.",
+                        OptionImpact.MEDIUM, 0, 64, true));
 
         OptionGroupBuilder facp = builder.createOptionGroup()
                 .setName(Component.literal("Chunk Generation (FACP)"))
@@ -158,20 +178,29 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
     private net.caffeinemc.mods.sodium.api.config.structure.IntegerOptionBuilder intOption(
             ConfigBuilder builder, String key, String name, String tooltip,
             OptionImpact impact, int min, int max) {
+        return this.intOption(builder, key, name, tooltip, impact, min, max, true);
+    }
+
+    private net.caffeinemc.mods.sodium.api.config.structure.IntegerOptionBuilder intOption(
+            ConfigBuilder builder, String key, String name, String tooltip,
+            OptionImpact impact, int min, int max, boolean requiresRestart) {
         FcrConfig defaults = FcrConfig.load(null);
-        return builder.createIntegerOption(optionId(key))
+        var option = builder.createIntegerOption(optionId(key))
                 .setName(Component.literal(name))
                 .setTooltip(Component.literal(tooltip))
                 .setRange(min, max, 1)
                 .setValueFormatter(value -> Component.literal(
-                        "native.maxThreads".equals(key) && value == 0 ? "Auto" : Integer.toString(value)))
+                        ("native.maxThreads".equals(key) || "optimization.generation.maxInFlight".equals(key)) && value == 0 ? "Auto" : Integer.toString(value)))
                 .setDefaultValue(defaults.getInt(key, min))
                 .setBinding(value -> {
                     FcrRuntime.config().setInt(key, FcrRuntime.config().clamp(value, min, max));
                     FcrRuntime.config().save();
                 }, () -> FcrRuntime.config().clamp(FcrRuntime.config().getInt(key, min), min, max))
                 .setStorageHandler(SAVE)
-                .setImpact(impact)
-                .setFlags(OptionFlag.REQUIRES_GAME_RESTART);
+                .setImpact(impact);
+        if (requiresRestart) {
+            option.setFlags(OptionFlag.REQUIRES_GAME_RESTART);
+        }
+        return option;
     }
 }

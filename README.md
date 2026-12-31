@@ -67,9 +67,9 @@ Most toggles apply **without a restart** (their handlers check live module state
 
 | Setting | Applies |
 |---|---|
-| Native Terrain Generation, CSP Density Pruning, FACP Scheduling, Performance Profile, Profiling, Block Entity Snapshot | Immediately |
+| Native Terrain Generation, CSP Density Pruning, FACP Scheduling, Performance Profile, Profiling, Block Entity Snapshot, View-Ahead Loading (+distance/budget), Aquifer Fluids | Immediately |
 | Rust Occlusion BFS, Worker Pacing, Redstone Coalescing, Translucent Sorting | Restart |
-| Use Rust Native Engine, Native Worker Limit, Native Batch Size | Restart |
+| Use Rust Native Engine, Native Worker Limit, Native Batch Size, Generation In-Flight Cap (next world load) | Restart |
 
 Press **F3** in-game to see live FCR stats (batch per frame, prep time, folded redstone marks, active workers), or use the chat commands:
 

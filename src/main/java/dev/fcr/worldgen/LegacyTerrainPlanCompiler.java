@@ -86,13 +86,15 @@ public final class LegacyTerrainPlanCompiler {
         final int minY;
         final int height;
         final boolean legacy;
+        final boolean aquifers;
 
-        PlanKey(NoiseGeneratorSettings settings, long seed, int minY, int height, boolean legacy) {
+        PlanKey(NoiseGeneratorSettings settings, long seed, int minY, int height, boolean legacy, boolean aquifers) {
             this.settings = settings;
             this.seed = seed;
             this.minY = minY;
             this.height = height;
             this.legacy = legacy;
+            this.aquifers = aquifers;
         }
 
         @Override
@@ -104,7 +106,8 @@ public final class LegacyTerrainPlanCompiler {
                     && this.seed == k.seed
                     && this.minY == k.minY
                     && this.height == k.height
-                    && this.legacy == k.legacy;
+                    && this.legacy == k.legacy
+                    && this.aquifers == k.aquifers;
         }
 
         @Override
@@ -114,6 +117,7 @@ public final class LegacyTerrainPlanCompiler {
             h = 31 * h + this.minY;
             h = 31 * h + this.height;
             h = 31 * h + (this.legacy ? 1 : 0);
+            h = 31 * h + (this.aquifers ? 1 : 0);
             return h;
         }
     }
@@ -1258,7 +1262,7 @@ public final class LegacyTerrainPlanCompiler {
         int finalRoot = emitter.emit(router.finalDensity());
         int prelimRoot = emitter.emit(router.preliminarySurfaceLevel());
         int[] aquiferRoots = null;
-        if (settings.aquifersEnabled()) {
+        if (settings.aquifersEnabled() && aquifersEnabled()) {
             aquiferRoots = new int[6];
             aquiferRoots[0] = emitter.emit(router.barrierNoise());
             aquiferRoots[1] = emitter.emit(router.fluidLevelFloodednessNoise());
@@ -1459,7 +1463,7 @@ public final class LegacyTerrainPlanCompiler {
         if (bindings == null || !bindings.supportsFullTerrain() || settings == null || state == null) {
             return null;
         }
-        PlanKey key = new PlanKey(settings, seedOf(state), minY, height, settings.useLegacyRandomSource());
+        PlanKey key = new PlanKey(settings, seedOf(state), minY, height, settings.useLegacyRandomSource(), aquifersEnabled());
         synchronized (CACHE_LOCK) {
             NativePlan cached = PLAN_CACHE.get(key);
             if (cached != null) {
@@ -1694,6 +1698,15 @@ public final class LegacyTerrainPlanCompiler {
             RandomState randomState,
             boolean blenderEmpty) {
         return tryBuildTerrain(settingsHolder, chunk, randomState, blenderEmpty, null);
+    }
+
+    private static boolean aquifersEnabled() {
+        try {
+            return dev.fcr.compatibility.fallback.FcrRuntime.config()
+                    .getBoolean("optimization.generation.aquifers", true);
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     private static boolean worldgenTerrainEnabled() {

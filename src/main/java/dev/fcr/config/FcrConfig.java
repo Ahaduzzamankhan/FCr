@@ -29,6 +29,11 @@ public final class FcrConfig {
         add("optimization.facp.enabled", "true", "FACP: Rust generation-dispatch scheduling and adaptive in-flight caps for the integrated server. Stands down automatically when C2ME is installed.");
         add("optimization.worldgen.terrain", "true", "Native Rust terrain generation on all supported versions. Applies without a restart; vanilla generation runs when disabled or a plan is unsupported.");
         add("worldgen.csp.enabled", "false", "Interval-bounds density pruning (CSP) for native terrain generation. Experimental and currently slower than the default path on the overworld router; enable to experiment. Applies without a restart.");
+        add("optimization.generation.viewAhead", "true", "View-ahead chunk loading: pre-generate chunks in the direction you are looking/moving in singleplayer. Applies without a restart.");
+        add("optimization.generation.viewAheadDistance", "6", "Extra chunks ahead of render distance used by view-ahead loading (0..16).");
+        add("optimization.generation.viewAheadBudget", "8", "Max chunks view-ahead loading starts per scan (every 0.5s).");
+        add("optimization.generation.maxInFlight", "0", "Override the FACP in-flight generation cap (0 = auto from profile/cores). Applies on world load.");
+        add("optimization.generation.aquifers", "true", "Aquifer fluids in native terrain generation. Disabling uses plain sea/lava levels instead. Applies to newly generated chunks without a restart.");
         add("optimization.scheduler.spinBackoff", "true", "Park briefly in the terrain upload retry loop instead of burning CPU.");
         add("optimization.visibility.frustumReuse", "true", "Reuse the offset cull frustum instead of allocating one per frame.");
         add("optimization.visibility.visgraphFast", "true", "Resolve section face visibility with a primitive bitmask flood fill.");

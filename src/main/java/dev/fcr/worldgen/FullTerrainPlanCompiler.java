@@ -104,13 +104,15 @@ public final class FullTerrainPlanCompiler {
         final int minY;
         final int height;
         final boolean legacy;
+        final boolean aquifers;
 
-        PlanKey(NoiseGeneratorSettings settings, long seed, int minY, int height, boolean legacy) {
+        PlanKey(NoiseGeneratorSettings settings, long seed, int minY, int height, boolean legacy, boolean aquifers) {
             this.settings = settings;
             this.seed = seed;
             this.minY = minY;
             this.height = height;
             this.legacy = legacy;
+            this.aquifers = aquifers;
         }
 
         @Override
@@ -122,7 +124,8 @@ public final class FullTerrainPlanCompiler {
                     && this.seed == k.seed
                     && this.minY == k.minY
                     && this.height == k.height
-                    && this.legacy == k.legacy;
+                    && this.legacy == k.legacy
+                    && this.aquifers == k.aquifers;
         }
 
         @Override
@@ -132,7 +135,17 @@ public final class FullTerrainPlanCompiler {
             h = 31 * h + this.minY;
             h = 31 * h + this.height;
             h = 31 * h + (this.legacy ? 1 : 0);
+            h = 31 * h + (this.aquifers ? 1 : 0);
             return h;
+        }
+    }
+
+    private static boolean aquifersEnabled() {
+        try {
+            return dev.fcr.compatibility.fallback.FcrRuntime.config()
+                    .getBoolean("optimization.generation.aquifers", true);
+        } catch (Throwable t) {
+            return true;
         }
     }
 
@@ -1246,7 +1259,7 @@ public final class FullTerrainPlanCompiler {
         NoiseRouter router = settings.noiseRouter();
         int finalRoot = emitter.emit(router.finalDensity());
         int chunkSurfaceRoot = emitter.emit(router.chunkSurfaceLevel());
-        Optional<Aquifer.Config> aquifersOpt = settings.aquifers();
+        Optional<Aquifer.Config> aquifersOpt = aquifersEnabled() ? settings.aquifers() : Optional.empty();
         int[] aquiferRoots = null;
         int prelimRoot = 0;
         if (aquifersOpt.isPresent()) {
@@ -1437,7 +1450,7 @@ public final class FullTerrainPlanCompiler {
         if (bindings == null || !bindings.supportsFullTerrain() || settings == null || state == null) {
             return null;
         }
-        PlanKey key = new PlanKey(settings, state.seed(), minY, height, settings.useLegacyRandomSource());
+        PlanKey key = new PlanKey(settings, state.seed(), minY, height, settings.useLegacyRandomSource(), aquifersEnabled());
         synchronized (CACHE_LOCK) {
             NativePlan cached = PLAN_CACHE.get(key);
             if (cached != null) {
