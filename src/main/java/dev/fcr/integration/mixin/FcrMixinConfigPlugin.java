@@ -53,7 +53,7 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
         if (FACP_GENERATION_HOOKS.contains(simple)) {
             return true;
         }
-        if (simple.equals("SodiumChunkJobProfileMixin") || simple.equals("LevelRendererFrameMixin")
+        if (simple.equals("LevelRendererFrameMixin")
                 || simple.equals("CompileTaskProfileMixin") || simple.equals("CompileTaskProfileLegacyMixin")
                 || simple.equals("SectionCopySnapshotMixin") || simple.equals("RenderRegionCacheEpochMixin")) {
             return true;
@@ -106,9 +106,15 @@ public final class FcrMixinConfigPlugin implements IMixinConfigPlugin {
                 || !hasSodiumScheduleTask3())) {
             return false;
         }
-        if (simple.equals("SodiumChunkJobProfileMixin")
-                && !sodiumClassExists("net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkJobTyped")) {
+        if ((simple.equals("SodiumBitArrayAccessor") || simple.equals("VisibilitySetAccessor"))
+                && (!isMinecraftAtLeast26_1_2()
+                || !sodiumClassExists("net.caffeinemc.mods.sodium.client.render.chunk.occlusion.DirectionalVisGraph")
+                || !sodiumClassExists("net.caffeinemc.mods.sodium.client.util.collections.BitArray"))) {
             return false;
+        }
+        if (simple.equals("SodiumChunkJobProfileMixin")) {
+            return sodiumClassExists("net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkJobTyped")
+                    && sodiumClassExists("net.caffeinemc.mods.sodium.client.render.chunk.compile.ChunkBuildContext");
         }
         if (MixinBindings.isAlwaysApplied(simple)) {
             return true;
