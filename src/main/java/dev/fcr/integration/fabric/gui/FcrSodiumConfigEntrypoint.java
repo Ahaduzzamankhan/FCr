@@ -63,6 +63,10 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                         "CSP Density Pruning (Experimental)",
                         "Interval-bounds pruning of density evaluation. Currently slower than the default path on the overworld router; enable to experiment. Applies without a restart.",
                         OptionImpact.LOW, false, NativeEngine::setCspEnabled))
+                .addOption(this.intOption(builder, "worldgen.cellSize",
+                        "Density Cell Size",
+                        "Density sampling cell size for native terrain generation. 4 matches vanilla exactly; 8 is much faster but approximates cave and terrain shapes. Applies without a restart.",
+                        OptionImpact.HIGH, 4, 8, false, NativeEngine::setCellSize))
                 .addOption(this.loadingModeOption(builder))
                 .addOption(this.booleanOption(builder, "optimization.generation.aquifers",
                         "Aquifer Fluids",
@@ -201,6 +205,13 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
     private net.caffeinemc.mods.sodium.api.config.structure.IntegerOptionBuilder intOption(
             ConfigBuilder builder, String key, String name, String tooltip,
             OptionImpact impact, int min, int max, boolean requiresRestart) {
+        return this.intOption(builder, key, name, tooltip, impact, min, max, requiresRestart, null);
+    }
+
+    private net.caffeinemc.mods.sodium.api.config.structure.IntegerOptionBuilder intOption(
+            ConfigBuilder builder, String key, String name, String tooltip,
+            OptionImpact impact, int min, int max, boolean requiresRestart,
+            java.util.function.Consumer<Integer> liveAction) {
         FcrConfig defaults = FcrConfig.load(null);
         var option = builder.createIntegerOption(optionId(key))
                 .setName(Component.literal(name))
@@ -212,6 +223,9 @@ public final class FcrSodiumConfigEntrypoint implements ConfigEntryPoint {
                 .setBinding(value -> {
                     FcrRuntime.config().setInt(key, FcrRuntime.config().clamp(value, min, max));
                     FcrRuntime.config().save();
+                    if (liveAction != null) {
+                        liveAction.accept(value);
+                    }
                 }, () -> FcrRuntime.config().clamp(FcrRuntime.config().getInt(key, min), min, max))
                 .setStorageHandler(SAVE)
                 .setImpact(impact);

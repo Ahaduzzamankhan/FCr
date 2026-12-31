@@ -96,6 +96,7 @@ public final class FcrRuntime {
         }
         NativeEngine.setCspEnabled(loadedConfig.getBoolean("worldgen.csp.enabled", false));
         NativeEngine.setLoadingMode(loadedConfig.loadingMode().code());
+        NativeEngine.setCellSize(loadedConfig.getInt("worldgen.cellSize", 4));
         boolean sodiumActive = detected != null && detected.hasMod("sodium");
         if (NativeEngine.loaded()) {
             loggerNoThrow(logger, "[CFR] Native library loaded successfully.");

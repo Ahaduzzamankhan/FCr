@@ -38,6 +38,7 @@ public final class NativeEngine {
     private static volatile int graphicsBackendKind = GRAPHICS_BACKEND_UNKNOWN;
     private static volatile boolean configuredCsp;
     private static volatile int configuredLoadingMode = 1;
+    private static volatile int configuredCellSize = 4;
     private static int configuredThreads = 1;
     private static int configuredProfile;
     private static int configuredBatch = 16;
@@ -140,6 +141,10 @@ public final class NativeEngine {
                 }
                 try {
                     createdBindings.setLoadingMode(createdHandle, configuredLoadingMode);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    createdBindings.setCellSize(createdHandle, configuredCellSize);
                 } catch (Throwable ignored) {
                 }
                 available = true;
@@ -486,6 +491,23 @@ public final class NativeEngine {
 
     public static int loadingModeKind() {
         return configuredLoadingMode;
+    }
+
+    public static void setCellSize(int value) {
+        synchronized (LOCK) {
+            configuredCellSize = Math.max(1, Math.min(16, value));
+            if (available && bindings != null && engine.address() != 0L) {
+                try {
+                    bindings.setCellSize(engine, configuredCellSize);
+                } catch (Throwable error) {
+                    markFailedLocked("native setCellSize failed: " + error);
+                }
+            }
+        }
+    }
+
+    public static int cellSize() {
+        return configuredCellSize;
     }
 
     public static void setProfile(int profileCode) {

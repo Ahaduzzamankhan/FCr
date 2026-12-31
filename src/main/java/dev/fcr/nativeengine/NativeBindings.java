@@ -74,6 +74,8 @@ public final class NativeBindings implements AutoCloseable {
     private final MethodHandle cspEnabled;
     private final MethodHandle setLoadingMode;
     private final MethodHandle loadingMode;
+    private final MethodHandle setCellSize;
+    private final MethodHandle cellSize;
     private final MethodHandle visibilityOne;
     private final MethodHandle visibilityBatch;
     private final MethodHandle visgraphBuckets;
@@ -143,6 +145,10 @@ public final class NativeBindings implements AutoCloseable {
         this.setLoadingMode = optionalHandle(linker, lookup, "fcr_engine_set_loading_mode",
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
         this.loadingMode = optionalHandle(linker, lookup, "fcr_engine_loading_mode",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+        this.setCellSize = optionalHandle(linker, lookup, "fcr_engine_set_cell_size",
+                FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+        this.cellSize = optionalHandle(linker, lookup, "fcr_engine_cell_size",
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.visibilityOne = linker.downcallHandle(symbol(lookup, "fcr_engine_visibility_one"),
                 FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
@@ -685,6 +691,32 @@ public final class NativeBindings implements AutoCloseable {
             return (int) this.loadingMode.invokeExact(engine);
         } catch (Throwable t) {
             throw new NativeCallException("loading mode call failed", t);
+        }
+    }
+
+    public boolean supportsCellSize() {
+        return this.setCellSize != null && this.cellSize != null;
+    }
+
+    public void setCellSize(MemorySegment engine, int value) {
+        if (this.setCellSize == null) {
+            return;
+        }
+        try {
+            this.setCellSize.invokeExact(engine, value);
+        } catch (Throwable t) {
+            throw new NativeCallException("set cell size call failed", t);
+        }
+    }
+
+    public int cellSize(MemorySegment engine) {
+        if (this.cellSize == null) {
+            return -1;
+        }
+        try {
+            return (int) this.cellSize.invokeExact(engine);
+        } catch (Throwable t) {
+            throw new NativeCallException("cell size call failed", t);
         }
     }
 

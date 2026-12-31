@@ -576,6 +576,16 @@ pub extern "C" fn fcr_engine_set_graphics_backend(engine: *mut Engine, kind: u32
 }
 
 #[no_mangle]
+pub extern "C" fn fcr_engine_set_cell_size(_engine: *mut Engine, value: i32) {
+    worldgen::v2_plan::set_cell_size(value.max(0) as usize);
+}
+
+#[no_mangle]
+pub extern "C" fn fcr_engine_cell_size(_engine: *mut Engine) -> i32 {
+    worldgen::v2_plan::cell_size() as i32
+}
+
+#[no_mangle]
 pub extern "C" fn fcr_engine_set_loading_mode(engine: *mut Engine, kind: u32) {
     if let Some(engine) = engine_from_ptr(engine) {
         if let Ok(mut facp) = engine.facp.lock() {

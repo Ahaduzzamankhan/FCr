@@ -892,18 +892,34 @@ fn mark_post(post: &mut [u64], ix: usize, iy: usize, iz: usize) {
     post[idx >> 6] |= 1u64 << (idx & 63);
 }
 
-fn interpolate_cells(cells: &[f32], cells_y: usize, height: usize, out: &mut [f32]) {
+pub static CELL_SIZE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(4);
+
+pub fn set_cell_size(value: usize) {
+    let snapped = [1usize, 2, 4, 8, 16]
+        .into_iter()
+        .filter(|d| *d <= value.max(1))
+        .last()
+        .unwrap_or(4);
+    CELL_SIZE.store(snapped, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn cell_size() -> usize {
+    CELL_SIZE.load(std::sync::atomic::Ordering::Relaxed).max(1)
+}
+
+fn interpolate_cells(cells: &[f32], cells_y: usize, height: usize, out: &mut [f32], cell_size: usize) {
     out.fill(0.0);
-    let at = |gx: usize, gy: usize, gz: usize| -> f32 { cells[gy + (gz + gx * 5) * cells_y] };
+    let corners_xz = 16 / cell_size + 1;
+    let at = |gx: usize, gy: usize, gz: usize| -> f32 { cells[gy + (gz + gx * corners_xz) * cells_y] };
     for ix in 0..16usize {
-        let gx = (ix / 4).min(3);
-        let fx = (ix % 4) as f32 / 4.0;
+        let gx = (ix / cell_size).min(corners_xz - 2);
+        let fx = (ix % cell_size) as f32 / cell_size as f32;
         for iz in 0..16usize {
-            let gz = (iz / 4).min(3);
-            let fz = (iz % 4) as f32 / 4.0;
+            let gz = (iz / cell_size).min(corners_xz - 2);
+            let fz = (iz % cell_size) as f32 / cell_size as f32;
             for iy in 0..height {
-                let gy = (iy / 4).min(cells_y.saturating_sub(1));
-                let fy = (iy % 4) as f32 / 4.0;
+                let gy = (iy / cell_size).min(cells_y.saturating_sub(1));
+                let fy = (iy % cell_size) as f32 / cell_size as f32;
                 let c000 = at(gx, gy, gz) as f64;
                 let c100 = at(gx + 1, gy, gz) as f64;
                 let c010 = at(gx, gy + 1, gz) as f64;
@@ -981,7 +997,7 @@ impl PlanV2 {
         let mut t_scan: u128 = 0;
 
         let _vol = DensityVolume::with_step(16, height, 16, min_x, min_y, min_z, 1, 1, 1);
-        let cell_size = 4usize;
+        let cell_size = cell_size();
         let cells_y = height / cell_size;
         let vol_cell = DensityVolume::with_step(
             16 / cell_size + 1,
@@ -1142,7 +1158,7 @@ impl PlanV2 {
                         None,
                     );
                 }
-                interpolate_cells(&pool[carry.final_root], cells_y + 1, height, final_density);
+                interpolate_cells(&pool[carry.final_root], cells_y + 1, height, final_density, cell_size);
             });
         });
         let final_density = &final_density[..];
@@ -1229,7 +1245,7 @@ impl PlanV2 {
                     let expanded = &mut ore_buffers[n as usize];
                     expanded.clear();
                     expanded.resize(16 * height * 16, 0.0);
-                    interpolate_cells(&pool[n as usize], cells_y + 1, height, expanded);
+                    interpolate_cells(&pool[n as usize], cells_y + 1, height, expanded, cell_size);
                 }
             });
         }
