@@ -265,7 +265,9 @@ pub fn decode_plan(bytes: &[u8]) -> Result<PlanV2, String> {
             .ok_or_else(|| "bad noise layer".to_string())?;
             layers.push(layer);
         }
-        noises.push(NoiseStackV2 { layers });
+        let mut stack = NoiseStackV2 { layers };
+        stack.prune_insignificant();
+        noises.push(stack);
     }
     let node_count = r.u32()? as usize;
     let mut nodes = Vec::with_capacity(node_count);
@@ -1066,7 +1068,7 @@ impl PlanV2 {
             static CSP_ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             let csp_enabled = CSP_GLOBAL.load(std::sync::atomic::Ordering::Relaxed)
                 || *CSP_ENABLED.get_or_init(|| std::env::var_os("FCR_CSP").is_some());
-            if !anisotropic && csp_enabled && self.program.is_pointwise(carry.final_root) {
+            if csp_enabled && self.program.is_pointwise(carry.final_root) {
                 prune_mask.clear();
                 prune_mask.resize(cell_len, false);
                 raw_solid.clear();
@@ -1216,16 +1218,6 @@ impl PlanV2 {
                         }
                     }
                     levels[ix * 16 + iz] = level;
-                }
-            }
-        } else if anisotropic {
-            let exact = self.program.eval_sub(
-                &DensityVolume::with_step(16, 1, 16, min_x, 0, min_z, 1, 1, 1),
-                surface_level_root,
-            );
-            for ix in 0..16usize {
-                for iz in 0..16usize {
-                    levels[ix * 16 + iz] = exact[iz + ix * 16];
                 }
             }
         } else {

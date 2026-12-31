@@ -266,7 +266,9 @@ fn read_stacks(r: &mut Reader) -> Result<Vec<NoiseStackV2>, String> {
             .ok_or_else(|| "bad noise layer".to_string())?;
             layers.push(layer);
         }
-        noises.push(NoiseStackV2 { layers });
+        let mut stack = NoiseStackV2 { layers };
+        stack.prune_insignificant();
+        noises.push(stack);
     }
     Ok(noises)
 }
