@@ -4,6 +4,7 @@ import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.integration.fabric.FabricBootstrap;
+import dev.fcr.worldgen.FacpSubmitBuffer;
 import net.minecraft.server.level.ChunkTaskDispatcher;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;

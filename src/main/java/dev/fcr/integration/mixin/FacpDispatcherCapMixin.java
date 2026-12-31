@@ -2,6 +2,7 @@ package dev.fcr.integration.mixin;
 
 import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.worldgen.FacpIsolationState;
+import dev.fcr.worldgen.FacpPendingTracker;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.integration.fabric.FabricBootstrap;

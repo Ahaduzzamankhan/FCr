@@ -1,12 +1,12 @@
-package dev.fcr.integration.mixin;
+package dev.fcr.worldgen;
 
 import dev.fcr.compatibility.nativebridge.NativeEngine;
 
-final class FacpPendingTracker {
+public final class FacpPendingTracker {
     private FacpPendingTracker() {
     }
 
-    static boolean hasPending() {
+    public static boolean hasPending() {
         return NativeEngine.facpQueued() > 0;
     }
 }

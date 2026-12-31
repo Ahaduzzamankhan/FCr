@@ -4,7 +4,7 @@ import com.google.common.collect.ImmutableMap;
 import dev.fcr.compatibility.fallback.FcrRuntime;
 import dev.fcr.worldgen.FacpIsolationState;
 import dev.fcr.compatibility.nativebridge.NativeEngine;
-import dev.fcr.integration.mixin.FacpSubmitBuffer;
+import dev.fcr.worldgen.FacpSubmitBuffer;
 import dev.fcr.core.memory.FrameSnapshotCache;
 import dev.fcr.core.optimization.OptimizationModule;
 import dev.fcr.core.profiling.BenchmarkRecorder;

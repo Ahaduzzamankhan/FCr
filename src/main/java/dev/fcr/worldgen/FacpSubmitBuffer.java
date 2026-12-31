@@ -1,4 +1,4 @@
-package dev.fcr.integration.mixin;
+package dev.fcr.worldgen;
 
 import dev.fcr.compatibility.nativebridge.NativeEngine;
 
