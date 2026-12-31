@@ -44,7 +44,22 @@ It's built with laptops and lower-core CPUs in mind, where keeping chunk builds 
 | Weird-scaled sampling, structure beardifier, legacy ore veins | **Live in Rust** | Rust ops 23/24 and surface op 17; beardier grid is computed in Java from the vanilla `Beardifier` and passed via `build_chunk_v3` (falls back to v2/zero when unavailable) |
 | `DomainWarpFunction` | **Experimental (opt-in)** | Controlled by **Custom Datapack Worldgen (Experimental)** in FCR settings; off keeps vanilla fallback |
 
-Results are vanilla-identical for supported routers (same seed → same terrain). Turn on **Custom Datapack Worldgen (Experimental)** to compile custom datapack worldgen, including `domain_warp` nodes, on the native path. Unsupported or modded custom nodes and retrogen/blending still stay on Minecraft's normal worldgen path.
+Results closely match vanilla for supported routers (same seed produces the same overall terrain layout), though minor visual/block differences still exist in steep cliffs, vegetation/trees, and ore/feature placement during active alpha testing. Turn on **Custom Datapack Worldgen (Experimental)** to compile custom datapack worldgen, including `domain_warp` nodes, on the native path. Unsupported or modded custom nodes and retrogen/blending still stay on Minecraft's normal worldgen path.
+
+### Measured visual parity (alpha test)
+
+Color-coded pixel-diff test comparing FCR (density cell mode `8`, clouds off) against vanilla on the same seed and coordinates (`1512×795`):
+
+| Color | Meaning | Non-sky share |
+|---|---|---:|
+| Green | Nearly identical | **28.2%** |
+| Yellow | Close match | **37.0%** |
+| Red | Mismatched | **34.8%** |
+| Blue | Sky & clouds | Excluded |
+
+Combined **green + yellow = 65.2%** matching or close across non-sky pixels. In the earlier binary threshold diff (`1512×795`), the full frame measured **81.81% matching** (**72.97%** below the horizon, `y=261..795`).
+
+> Remaining red zones are concentrated on steep cliff bands (right), ridge/tree silhouettes (left), and minor ore/feature placement (e.g., coal ore). Because these are screen-space pixel diffs (not block-by-block chunk diffs), lighting, grass/flowers, foliage, and a small estimated camera offset between captures (~0.5–0.8 blocks forward, ~0.5 blocks down, <0.1 blocks laterally, ~1–1.5° yaw left, ~1.3° pitch up) inflate the yellow/red percentages.
 
 See [`native/chunk/IMPLEMENTATION.md`](native/chunk/IMPLEMENTATION.md) for the exact per-module status and roadmap.
 

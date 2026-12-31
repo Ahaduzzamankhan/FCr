@@ -17,7 +17,7 @@ Sodium still handles all the graphics and shaders. FCR takes care of the heavy l
 - **Smoother exploring** — less stuttering and fewer frame drops while the world streams in around you.
 - **Laptop-friendly** — FCR is tuned to not hog every CPU core. It leaves breathing room for rendering and Minecraft itself, so games feel responsive instead of choked — and battery lasts longer.
 - **Redstone-heavy contraptions stay smooth** — rapid block updates from clocks, observers, and pistons get folded into single rebuilds instead of lag spikes.
-- **Same world, same seed** — FCR generates the exact same terrain vanilla would: same mountains, caves, biomes, and ore veins. Your seed still produces your world. If FCR ever meets worldgen it doesn't recognise (for example from a datapack), it simply steps aside and lets vanilla handle it — no crashes, no broken chunks.
+- **Same world layout, alpha parity in progress** — FCR generates the same overall mountains, valleys, caves, and biomes from your seed. In current alpha color-coded pixel-diff testing (density cell mode `8`, clouds off, excluding sky), non-sky pixels measure **28.2% nearly identical (green)**, **37.0% close (yellow)**, and **34.8% mismatched (red)** — **65.2% matching or close overall** (with an estimated camera offset between captures of ~0.5–0.8 blocks forward, ~0.5 blocks down, ~1–1.5° yaw left, and ~1.3° pitch up, which inflates cliff/edge diffs), with remaining visual differences mostly on steep cliff bands, trees/foliage, and minor ore/feature placement. If FCR ever meets worldgen it doesn't recognise (for example from a datapack), it simply steps aside and lets vanilla handle it — no crashes, no broken chunks.
 
 ## Works with your setup
 
