@@ -1557,6 +1557,8 @@ public final class FullTerrainPlanCompiler {
         scratch.resetBiomeProps();
         LevelChunkSection[] sectionsArr = chunk.getSections();
         int sectionBase = chunk.getMinSectionY();
+        Holder<Biome> lastHolder = null;
+        short lastSid = 0;
         for (int s = 0; s < sections; s++) {
             int sectionIndex = (minY >> 4) + s - sectionBase;
             if (sectionIndex < 0 || sectionIndex >= sectionsArr.length) {
@@ -1570,11 +1572,19 @@ public final class FullTerrainPlanCompiler {
                     int zBase = yBase + (lz << 4);
                     for (int lx = 0; lx < 16; lx++) {
                         Holder<Biome> holder = section.getBiomes().get(lx, ly, lz);
-                        int id = scratch.addBiome(holder);
-                        if (scratch.biomeMods[id] < 0) {
-                            return false;
+                        short sid;
+                        if (holder == lastHolder) {
+                            sid = lastSid;
+                        } else {
+                            int id = scratch.addBiome(holder);
+                            if (scratch.biomeMods[id] < 0) {
+                                return false;
+                            }
+                            sid = (short) id;
+                            lastHolder = holder;
+                            lastSid = sid;
                         }
-                        scratch.biomeIds[zBase + lx] = (short) id;
+                        scratch.biomeIds[zBase + lx] = sid;
                     }
                 }
             }

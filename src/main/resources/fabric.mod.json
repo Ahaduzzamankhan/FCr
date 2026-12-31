@@ -3,7 +3,7 @@
   "id": "fcr",
   "version": "${version}",
   "name": "FCR - Fast Chunk Renderer",
-  "description": "Rust-powered chunk-preparation mod for compatible Sodium versions on Minecraft 26.1, 26.1.2, 26.2, 26.3, 26.4 and 26.4.1. Sodium remains the sole renderer; FCR accelerates chunk generation and visibility, and observes redstone bursts and translucent sorting, with a Java fallback and settings inside Sodium's options screen.",
+  "description": "Rust-powered chunk-preparation mod for compatible Sodium versions on Minecraft 26.1, 26.1.1, 26.1.2, 26.2, 26.3, 26.4 and 26.4.1. Sodium remains the sole renderer; FCR accelerates chunk generation and visibility, and observes redstone bursts and translucent sorting, with a Java fallback and settings inside Sodium's options screen.",
   "authors": [
     "Ahaduzzaman Khan",
     "FluxeniteMC"
@@ -31,7 +31,7 @@
   ],
   "depends": {
     "fabricloader": ">=0.20.1",
-    "minecraft": ">=26.1",
+    "minecraft": "${minecraft_range}",
     "java": ">=25",
     "fabric-api": "*",
     "sodium": ">=0.8.0"

@@ -3,7 +3,14 @@ plugins {
     id 'java'
 }
 
-version = "${project.mod_version}+${sc.current.version}"
+def jarVersionLabel = sc.current.version == '26.1.2' ? '26.1.x'
+        : sc.current.version == '26.4.1' ? '26.4.x'
+        : sc.current.version
+def minecraftRange = ['26.1', '26.1.1', '26.1.2'].contains(sc.current.version) ? '>=26.1 <26.2'
+        : sc.current.version == '26.2' ? '>=26.2 <26.3'
+        : sc.current.version == '26.3' ? '>=26.3 <26.4'
+        : '>=26.4 <26.5'
+version = "${project.mod_version}+${jarVersionLabel}"
 group = project.maven_group
 
 base {
@@ -52,8 +59,9 @@ loom {
 processResources {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     inputs.property 'version', project.version
+    inputs.property 'minecraft_range', minecraftRange
     filesMatching('fabric.mod.json') {
-        expand 'version': project.version
+        expand 'version': project.version, 'minecraft_range': minecraftRange
     }
 
 }
@@ -86,7 +94,7 @@ sourceSets {
                 exclude 'dev/fcr/integration/mixin/NoiseBasedChunkGenerator263Invoker.java'
             }
         }
-        if (!['26.1', '26.1.2', '26.2'].contains(stonecutter.current.version)) {
+        if (!['26.1', '26.1.1', '26.1.2', '26.2'].contains(stonecutter.current.version)) {
             java {
                 exclude 'dev/fcr/integration/mixin/NoiseBasedChunkGeneratorLegacyMixin.java'
                 exclude 'dev/fcr/integration/mixin/ChunkGeneratorBiomesLegacyMixin.java'

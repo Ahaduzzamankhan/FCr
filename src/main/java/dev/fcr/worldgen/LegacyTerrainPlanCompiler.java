@@ -410,7 +410,7 @@ public final class LegacyTerrainPlanCompiler {
             try {
                 double valueFactor = (Double) getField(noise, "valueFactor");
                 List<NoiseLayerInfo> out = new ArrayList<>();
-                appendPerlinLayers(out, getField(noise, "first"), 1.0181268882175227, valueFactor);
+                appendPerlinLayers(out, getField(noise, "first"), 1.0, valueFactor);
                 appendPerlinLayers(out, getField(noise, "second"), 1.0181268882175227, valueFactor);
                 if (out.isEmpty()) {
                     this.unsupported = true;
@@ -1662,6 +1662,8 @@ public final class LegacyTerrainPlanCompiler {
         scratch.resetBiomeProps();
         LevelChunkSection[] sectionsArr = chunk.getSections();
         int sectionBase = chunk.getMinSectionY();
+        Holder<Biome> lastHolder = null;
+        short lastSid = 0;
         for (int s = 0; s < sections; s++) {
             int sectionIndex = (minY >> 4) + s - sectionBase;
             if (sectionIndex < 0 || sectionIndex >= sectionsArr.length) {
@@ -1673,11 +1675,18 @@ public final class LegacyTerrainPlanCompiler {
                 for (int qz = 0; qz < 4; qz++) {
                     for (int qx = 0; qx < 4; qx++) {
                         Holder<Biome> holder = section.getBiomes().get(qx, qy, qz);
-                        int id = scratch.addBiome(holder);
-                        if (scratch.biomeMods[id] < 0) {
-                            return false;
+                        short sid;
+                        if (holder == lastHolder) {
+                            sid = lastSid;
+                        } else {
+                            int id = scratch.addBiome(holder);
+                            if (scratch.biomeMods[id] < 0) {
+                                return false;
+                            }
+                            sid = (short) id;
+                            lastHolder = holder;
+                            lastSid = sid;
                         }
-                        short sid = (short) id;
                         int qxBase = qx << 2;
                         int qzBase = qz << 2;
                         for (int ly = qy << 2; ly < (qy << 2) + 4; ly++) {

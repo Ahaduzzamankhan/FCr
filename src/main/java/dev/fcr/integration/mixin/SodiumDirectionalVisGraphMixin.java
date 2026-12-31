@@ -41,13 +41,13 @@ public abstract class SodiumDirectionalVisGraphMixin {
                 NativeEngine.pacer().recordSkippedOpaque();
                 VisibilitySet none = new VisibilitySet();
                 none.setAll(false);
-                cir.setReturnValue(new VisibilitySet[] { none });
+                cir.setReturnValue(new VisibilitySet[] { none, none, none, none });
                 return;
             }
             if (this.filled < 256) {
                 VisibilitySet all = new VisibilitySet();
                 all.setAll(true);
-                cir.setReturnValue(new VisibilitySet[] { all });
+                cir.setReturnValue(new VisibilitySet[] { all, all, all, all });
                 return;
             }
             long[] buckets = NativeEngine.resolveVisGraphBuckets(words);
