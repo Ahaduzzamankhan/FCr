@@ -457,3 +457,51 @@ impl BiomePlanV2 {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worldgen::v2_density::OP_CONSTANT;
+
+    fn constant_node(value: f64) -> Node {
+        Node {
+            op: OP_CONSTANT,
+            a: [value, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        }
+    }
+
+    #[test]
+    fn resolve_evaluates_all_climate_roots() {
+        let mut temp = [ParamRange { min: -10000, max: 10000 }; 7];
+        temp[0] = ParamRange { min: 10000, max: 10000 };
+        temp[6] = ParamRange { min: 0, max: 0 };
+        let mut other_temp = temp;
+        other_temp[0] = ParamRange { min: 0, max: 0 };
+        let entries = vec![Params7 { p: temp }, Params7 { p: other_temp }];
+        let values = vec![101, 202];
+        let leaves = entries
+            .iter()
+            .zip(values.iter())
+            .map(|(entry, value)| {
+                RNode::Leaf(Leaf {
+                    params: *entry,
+                    value: *value,
+                })
+            })
+            .collect();
+        let plan = BiomePlanV2 {
+            roots: [0, 1, 1, 1, 1, 1],
+            program: DensityProgramV2 {
+                noises: Vec::new(),
+                nodes: vec![constant_node(1.0), constant_node(0.0)],
+                splines: Vec::new(),
+            },
+            entries,
+            values,
+            tree: build_tree(leaves),
+        };
+        let mut out = [0i32; 1];
+        plan.resolve(0, 0, 0, 1, 1, 1, &mut out).unwrap();
+        assert_eq!([101], out);
+    }
+}
