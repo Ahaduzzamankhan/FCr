@@ -32,7 +32,7 @@ public final class FcrConfig {
         add("worldgen.cellSize", "4", "Density sampling cell size for native terrain generation. 4 uses 4x4x4 cells; 8 uses 4 horizontal and 8 vertical cells (8 horizontal and 4 vertical in the End), matching vanilla's cell layout for faster generation with accurate terrain. Applies without a restart.");
         add("worldgen.customDatapack.enabled", "false", "Experimental full native support for custom datapack worldgen, including domain-warp density nodes. Off by default; unsupported custom nodes still fall back to vanilla. Applies without a restart.");
         add("optimization.generation.viewAhead", "true", "Legacy view-ahead switch (superseded by optimization.generation.loadingMode).");
-        add("optimization.generation.loadingMode", "viewAhead", "Chunk loading order: classic (old), viewAhead (directional pre-generation outside the game render distance) or surrounded (uniform pre-generation outside the game render distance). Applies without a restart.");
+        add("optimization.generation.loadingMode", "classic", "Chunk loading order: classic (old), viewAhead (directional pre-generation outside the game render distance) or surrounded (uniform pre-generation outside the game render distance). Applies without a restart.");
         add("optimization.generation.viewAheadDistance", "6", "Extra chunks outside the game render distance used by view-ahead loading (0..16).");
         add("optimization.generation.viewAheadBudget", "8", "Max chunks view-ahead loading starts per scan (every 0.5s).");
         add("optimization.generation.maxInFlight", "0", "Override the FACP in-flight generation cap (0 = auto from profile/cores). Applies on world load.");
@@ -142,7 +142,7 @@ public final class FcrConfig {
     }
 
     public synchronized GenerationLoadingMode setLoadingMode(GenerationLoadingMode mode) {
-        GenerationLoadingMode chosen = mode == null ? GenerationLoadingMode.VIEW_AHEAD : mode;
+        GenerationLoadingMode chosen = mode == null ? GenerationLoadingMode.CLASSIC : mode;
         this.properties.setProperty("optimization.generation.loadingMode", chosen.id());
         return chosen;
     }

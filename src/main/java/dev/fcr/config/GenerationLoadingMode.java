@@ -37,6 +37,6 @@ public enum GenerationLoadingMode {
                 }
             }
         }
-        return VIEW_AHEAD;
+        return CLASSIC;
     }
 }

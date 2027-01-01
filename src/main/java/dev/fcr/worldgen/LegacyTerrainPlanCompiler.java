@@ -697,8 +697,9 @@ public final class LegacyTerrainPlanCompiler {
                         double yFactor = (Double) getField(fn, "yFactor");
                         double xz = 684.412 * xzScale;
                         double y = 684.412 * yScale;
+                        double smear = (Double) getField(fn, "smearScaleMultiplier");
                         return this.addNode(18, minStack, maxStack, mainStack,
-                                xz, y, xz / xzFactor, y / yFactor);
+                                xz, y, xz / xzFactor, y / yFactor, y * smear);
                     }
                     case "BlendDensity": {
                         return this.emit(invokeNoArg(fn, "input"));

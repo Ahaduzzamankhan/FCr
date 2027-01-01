@@ -216,6 +216,51 @@ impl DensityProgramV2 {
         pool[root].clone()
     }
 
+    pub fn blended_value(&self, node: &Node, x: f64, y: f64, z: f64) -> f32 {
+        let min_s = node.a[0] as usize;
+        let max_s = node.a[1] as usize;
+        let main_s = node.a[2] as usize;
+        let xz = node.a[3];
+        let y_mul = node.a[4];
+        let xz_main = node.a[5];
+        let y_main = node.a[6];
+        let smear_y = node.a[7];
+        let x_mul = x * xz;
+        let y_mul_c = y * y_mul;
+        let z_mul = z * xz;
+        let x_div = x * xz_main;
+        let y_div = y * y_main;
+        let z_div = z * xz_main;
+        let y_off_main = if y_mul != 0.0 {
+            smear_y * (y_main / y_mul)
+        } else {
+            0.0
+        };
+        let main_sum =
+            self.noises[main_s].blended_octave_sum(x_div, y_div, z_div, y_off_main, y_div, 8);
+        let choice = (main_sum / 10.0 + 1.0) / 2.0;
+        let min_sum = if choice >= 1.0 {
+            0.0
+        } else {
+            self.noises[min_s].blended_octave_sum(x_mul, y_mul_c, z_mul, smear_y, y_mul_c, 16)
+        };
+        let max_sum = if choice <= 0.0 {
+            0.0
+        } else {
+            self.noises[max_s].blended_octave_sum(x_mul, y_mul_c, z_mul, smear_y, y_mul_c, 16)
+        };
+        let lo = min_sum / 512.0;
+        let hi = max_sum / 512.0;
+        let v = if choice < 0.0 {
+            lo
+        } else if choice > 1.0 {
+            hi
+        } else {
+            lo + choice * (hi - lo)
+        };
+        (v / 128.0) as f32
+    }
+
     fn needed_nodes_from(&self, roots: &[usize]) -> Vec<bool> {
         let mut needed = vec![false; self.nodes.len()];
         let mut stack: Vec<usize> = roots.to_vec();
@@ -769,78 +814,21 @@ impl DensityProgramV2 {
                     }
                 }
                 OP_BLENDED_NOISE => {
-                    let min_s = node.a[0] as usize;
-                    let max_s = node.a[1] as usize;
-                    let main_s = node.a[2] as usize;
-                    let xz = node.a[3];
-                    let y = node.a[4];
-                    let xz_main = node.a[5];
-                    let y_main = node.a[6];
-                    let mut bmin = vec![0.0_f32; len];
-                    let mut bmax = vec![0.0_f32; len];
-                    let mut bmain = vec![0.0_f32; len];
-                    self.noises[min_s].add_to_volume_masked(
-                        &mut bmin,
-                        vol.size_x,
-                        vol.size_y,
-                        vol.size_z,
-                        vol.min_block_x,
-                        vol.min_block_y,
-                        vol.min_block_z,
-                        vol.step_x,
-                        vol.step_y,
-                        vol.step_z,
-                        xz,
-                        y,
-                        1.0,
-                        skip_mask,
-                    );
-                    self.noises[max_s].add_to_volume_masked(
-                        &mut bmax,
-                        vol.size_x,
-                        vol.size_y,
-                        vol.size_z,
-                        vol.min_block_x,
-                        vol.min_block_y,
-                        vol.min_block_z,
-                        vol.step_x,
-                        vol.step_y,
-                        vol.step_z,
-                        xz,
-                        y,
-                        1.0,
-                        skip_mask,
-                    );
-                    self.noises[main_s].add_to_volume_masked(
-                        &mut bmain,
-                        vol.size_x,
-                        vol.size_y,
-                        vol.size_z,
-                        vol.min_block_x,
-                        vol.min_block_y,
-                        vol.min_block_z,
-                        vol.step_x,
-                        vol.step_y,
-                        vol.step_z,
-                        xz_main,
-                        y_main,
-                        1.0,
-                        skip_mask,
-                    );
-                    for idx in 0..len {
-                        if skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
-                            continue;
+                    let mut idx = 0usize;
+                    for ix in 0..vol.size_x {
+                        let bx = vol.block_x(ix) as f64;
+                        for iz in 0..vol.size_z {
+                            let bz = vol.block_z(iz) as f64;
+                            for iy in 0..vol.size_y {
+                                if !skip_mask
+                                    .is_some_and(|mask| mask.get(idx).copied().unwrap_or(false))
+                                {
+                                    let by = vol.block_y(iy) as f64;
+                                    pool[i][idx] = self.blended_value(&node, bx, by, bz);
+                                }
+                                idx += 1;
+                            }
                         }
-                        let choice = (bmain[idx] + 0.5).clamp(0.0, 1.0);
-                        let lo = bmin[idx];
-                        let hi = bmax[idx];
-                        pool[i][idx] = if choice == 0.0 {
-                            lo
-                        } else if choice == 1.0 {
-                            hi
-                        } else {
-                            lo + choice * (hi - lo)
-                        };
                     }
                 }
                 OP_UPSCALE => {
@@ -1460,30 +1448,7 @@ impl DensityProgramV2 {
                 let sp = node.a[0] as usize;
                 self.sample_spline_point(sp, x, y, z)
             }
-            OP_BLENDED_NOISE => {
-                let min_s = node.a[0] as usize;
-                let max_s = node.a[1] as usize;
-                let main_s = node.a[2] as usize;
-                let xz = node.a[3];
-                let ys = node.a[4];
-                let xz_main = node.a[5];
-                let y_main = node.a[6];
-                let lo = self.noises[min_s].get(x as f64 * xz, y as f64 * ys, z as f64 * xz);
-                let hi = self.noises[max_s].get(x as f64 * xz, y as f64 * ys, z as f64 * xz);
-                let main = self.noises[main_s].get(
-                    x as f64 * xz_main,
-                    y as f64 * y_main,
-                    z as f64 * xz_main,
-                );
-                let choice = (main + 0.5).clamp(0.0, 1.0);
-                if choice == 0.0 {
-                    lo
-                } else if choice == 1.0 {
-                    hi
-                } else {
-                    lo + choice * (hi - lo)
-                }
-            }
+            OP_BLENDED_NOISE => self.blended_value(&node, x as f64, y as f64, z as f64),
             OP_UPSCALE => {
                 let input = node.a[0] as usize;
                 let mx = node.a[1] as u8;

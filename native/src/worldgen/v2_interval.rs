@@ -494,14 +494,10 @@ impl DensityProgramV2 {
                 max: 1.0,
             },
             17 => self.spline_bounds(n.a[0] as usize, x, min_y, max_y, z, cache, spline_cache),
-            18 => {
-                let a = self.noise_bound(n.a[0] as usize);
-                let b = self.noise_bound(n.a[1] as usize);
-                DensityBounds {
-                    min: -a.max(b),
-                    max: a.max(b),
-                }
-            }
+            18 => DensityBounds {
+                min: -1.5,
+                max: 1.5,
+            },
             19 => {
                 let c = (n.a[4] as i32).max(1);
                 self.node_bounds(

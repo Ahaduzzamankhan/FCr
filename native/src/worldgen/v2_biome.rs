@@ -1,5 +1,5 @@
 use super::density::DensityVolume;
-use super::v2_density::{decode_noise_layer, DensityProgramV2, Node, SplineNode};
+use super::v2_density::{decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_BLENDED_NOISE};
 use super::v2_noise::NoiseStackV2;
 use super::v2_surface::Reader;
 
@@ -266,9 +266,7 @@ fn read_stacks(r: &mut Reader) -> Result<Vec<NoiseStackV2>, String> {
             .ok_or_else(|| "bad noise layer".to_string())?;
             layers.push(layer);
         }
-        let mut stack = NoiseStackV2 { layers };
-        stack.prune_insignificant();
-        noises.push(stack);
+        noises.push(NoiseStackV2 { layers });
     }
     Ok(noises)
 }
@@ -334,8 +332,26 @@ pub fn decode_biome_plan(bytes: &[u8]) -> Result<BiomePlanV2, String> {
     for root in roots.iter_mut() {
         *root = r.u32()? as usize;
     }
-    let noises = read_stacks(&mut r)?;
+    let mut noises = read_stacks(&mut r)?;
     let nodes = read_nodes(&mut r)?;
+    {
+        let mut blended_stacks: Vec<bool> = vec![false; noises.len()];
+        for n in &nodes {
+            if n.op == OP_BLENDED_NOISE {
+                for k in 0..3 {
+                    let idx = n.a[k] as usize;
+                    if idx < blended_stacks.len() {
+                        blended_stacks[idx] = true;
+                    }
+                }
+            }
+        }
+        for (idx, stack) in noises.iter_mut().enumerate() {
+            if !blended_stacks[idx] {
+                stack.prune_insignificant();
+            }
+        }
+    }
     let splines = read_splines(&mut r)?;
     let entry_count = r.u32()? as usize;
     let mut entries = Vec::with_capacity(entry_count);

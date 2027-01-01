@@ -1,6 +1,7 @@
 use super::density::DensityVolume;
 use super::v2_density::{
-    decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_END_ISLAND, OP_FIND_TOP_SURFACE,
+    decode_noise_layer, DensityProgramV2, Node, SplineNode, OP_BLENDED_NOISE, OP_END_ISLAND,
+    OP_FIND_TOP_SURFACE,
 };
 use super::v2_interval::{DensityBounds, IntervalBounds};
 use super::v2_noise::{NoiseStackV2, PosFactory};
@@ -267,9 +268,7 @@ pub fn decode_plan(bytes: &[u8]) -> Result<PlanV2, String> {
             .ok_or_else(|| "bad noise layer".to_string())?;
             layers.push(layer);
         }
-        let mut stack = NoiseStackV2 { layers };
-        stack.prune_insignificant();
-        noises.push(stack);
+        noises.push(NoiseStackV2 { layers });
     }
     let node_count = r.u32()? as usize;
     let mut nodes = Vec::with_capacity(node_count);
@@ -280,6 +279,24 @@ pub fn decode_plan(bytes: &[u8]) -> Result<PlanV2, String> {
             *v = r.f64()?;
         }
         nodes.push(Node { op, a });
+    }
+    {
+        let mut blended_stacks: Vec<bool> = vec![false; noises.len()];
+        for n in &nodes {
+            if n.op == OP_BLENDED_NOISE {
+                for k in 0..3 {
+                    let idx = n.a[k] as usize;
+                    if idx < blended_stacks.len() {
+                        blended_stacks[idx] = true;
+                    }
+                }
+            }
+        }
+        for (idx, stack) in noises.iter_mut().enumerate() {
+            if !blended_stacks[idx] {
+                stack.prune_insignificant();
+            }
+        }
     }
     let spline_count = r.u32()? as usize;
     let mut splines = Vec::with_capacity(spline_count);

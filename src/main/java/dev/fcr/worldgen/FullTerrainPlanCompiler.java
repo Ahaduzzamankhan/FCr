@@ -770,7 +770,8 @@ public final class FullTerrainPlanCompiler {
                 double y = 684.412 * bn.yScale();
                 double xzMain = xz / bn.xzFactor();
                 double yMain = y / bn.yFactor();
-                return this.addNode(18, minStack, maxStack, mainStack, xz, y, xzMain, yMain);
+                return this.addNode(18, minStack, maxStack, mainStack, xz, y, xzMain, yMain,
+                        y * bn.smearScaleMultiplier());
             }
             if (fn instanceof SplineFunction sf) {
                 int root = this.emitSpline(sf.spline());

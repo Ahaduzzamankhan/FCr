@@ -212,6 +212,63 @@ impl PerlinV2 {
         }
     }
 
+    pub fn get_with_y(
+        &self,
+        x_in: f64,
+        y_in: f64,
+        z_in: f64,
+        y_offset: f64,
+        y_scale: f64,
+    ) -> f32 {
+        let x = wrap(x_in) + self.ox;
+        let y = wrap(y_in) + self.oy;
+        let z = wrap(z_in) + self.oz;
+        let fx = x.floor() as i32;
+        let fy = y.floor() as i32;
+        let fz = z.floor() as i32;
+        let rx = (x - fx as f64) as f32;
+        let rz = (z - fz as f64) as f32;
+        let h = y - fy as f64;
+        let m = if y_offset == 0.0 {
+            0.0
+        } else {
+            let o = if y_scale >= 0.0 && y_offset < h {
+                y_offset
+            } else {
+                h
+            };
+            (o / y_offset + 1.0e-7).floor() * y_offset
+        };
+        let ry = (h - m) as f32;
+        let x0 = self.permute(fx);
+        let x1 = self.permute(fx + 1);
+        let xy00 = self.permute(x0 + fy);
+        let xy01 = self.permute(x0 + fy + 1);
+        let xy10 = self.permute(x1 + fy);
+        let xy11 = self.permute(x1 + fy + 1);
+        let d000 = self.grad_dot(self.permute(xy00 + fz), rx, ry, rz);
+        let d100 = self.grad_dot(self.permute(xy10 + fz), rx - 1.0, ry, rz);
+        let d010 = self.grad_dot(self.permute(xy01 + fz), rx, ry - 1.0, rz);
+        let d110 = self.grad_dot(self.permute(xy11 + fz), rx - 1.0, ry - 1.0, rz);
+        let d001 = self.grad_dot(self.permute(xy00 + fz + 1), rx, ry, rz - 1.0);
+        let d101 = self.grad_dot(self.permute(xy10 + fz + 1), rx - 1.0, ry, rz - 1.0);
+        let d011 = self.grad_dot(self.permute(xy01 + fz + 1), rx, ry - 1.0, rz - 1.0);
+        let d111 = self.grad_dot(self.permute(xy11 + fz + 1), rx - 1.0, ry - 1.0, rz - 1.0);
+        lerp3(
+            smoothstep(rx),
+            smoothstep(h as f32),
+            smoothstep(rz),
+            d000,
+            d100,
+            d010,
+            d110,
+            d001,
+            d101,
+            d011,
+            d111,
+        )
+    }
+
     pub fn get(&self, x_in: f64, y_in: f64, z_in: f64) -> f32 {
         let x = wrap(x_in) + self.ox;
         let y = wrap(y_in) + self.oy;
@@ -473,6 +530,28 @@ impl NoiseStackV2 {
             v += l.amp * l.noise.get(x * l.freq, y * l.freq, z * l.freq);
         }
         v
+    }
+
+    pub fn blended_octave_sum(
+        &self,
+        xc: f64,
+        yc: f64,
+        zc: f64,
+        y_offset_base: f64,
+        y_scale_coord: f64,
+        max_octaves: usize,
+    ) -> f64 {
+        let mut sum = 0.0_f64;
+        let mut f = 1.0_f64;
+        for layer in self.layers.iter().take(max_octaves) {
+            sum += layer
+                .noise
+                .get_with_y(xc * f, yc * f, zc * f, y_offset_base * f, y_scale_coord * f)
+                as f64
+                / f;
+            f /= 2.0;
+        }
+        sum
     }
 
     pub fn get_2d(&self, x: f64, z: f64) -> f32 {

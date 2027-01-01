@@ -185,9 +185,23 @@ public final class FcrBridge {
     }
 
     private static int isolationTickCounter;
+    private static long isolationJoinAtNanos;
 
-    private static void adjustGenerationIsolation() {
+    private static void adjustGenerationIsolation(Minecraft client) {
         try {
+            if (client == null || client.level == null || client.player == null) {
+                isolationJoinAtNanos = 0L;
+                FacpIsolationState.setIsolationCap(Integer.MAX_VALUE);
+                return;
+            }
+            long now = System.nanoTime();
+            if (isolationJoinAtNanos == 0L) {
+                isolationJoinAtNanos = now;
+            }
+            if (now - isolationJoinAtNanos < 15_000_000_000L) {
+                FacpIsolationState.setIsolationCap(Integer.MAX_VALUE);
+                return;
+            }
             if ((++isolationTickCounter % 20) != 0) {
                 return;
             }
@@ -409,7 +423,7 @@ public final class FcrBridge {
             FacpSubmitBuffer.clear();
         }
         updateViewAhead(client);
-        adjustGenerationIsolation();
+        adjustGenerationIsolation(client);
         if (!FcrRuntime.active(OptimizationModule.PROFILING)) {
             return;
         }
