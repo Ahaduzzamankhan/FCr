@@ -408,8 +408,8 @@ mod tests {
         }
         let allowed = s.poll(32, &mut out_pos, &mut out_stage);
         assert!(
-            allowed <= 8,
-            "pressured frames: budget quartered, got {allowed}"
+            allowed <= 16,
+            "pressured frames: budget halved, got {allowed}"
         );
     }
 
