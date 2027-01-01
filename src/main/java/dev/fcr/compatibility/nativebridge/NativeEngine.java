@@ -553,13 +553,25 @@ public final class NativeEngine {
 
     public static void onWorldChanged(Path configDir, boolean enabled, int maxThreads, int profileCode, int batchSize) {
         synchronized (LOCK) {
-            if (!enabled || status == Status.FALLBACK_JAVA) {
-                if (!enabled) {
-                    reconfigure(configDir, false, maxThreads, profileCode, batchSize);
+            if (!enabled) {
+                reconfigure(configDir, false, maxThreads, profileCode, batchSize);
+                return;
+            }
+            if (status == Status.FALLBACK_JAVA) {
+                return;
+            }
+            int threads = Math.max(1, maxThreads);
+            if (available && bindings != null && engine.address() != 0L && configuredThreads == threads) {
+                configuredProfile = Math.max(0, Math.min(2, profileCode));
+                configuredBatch = Math.max(1, batchSize);
+                try {
+                    bindings.setProfile(engine, configuredProfile);
+                } catch (Throwable error) {
+                    markFailedLocked("native world-change profile sync failed: " + error);
                 }
                 return;
             }
-            initialize(configDir, true, maxThreads, profileCode, batchSize);
+            initialize(configDir, true, threads, profileCode, batchSize);
         }
     }
 

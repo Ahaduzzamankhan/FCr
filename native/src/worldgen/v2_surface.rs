@@ -189,6 +189,8 @@ pub struct SurfaceEnv<'a> {
 pub struct ColumnNoiseCache {
     noise2d: Vec<Option<f64>>,
     clay_offset: Option<i32>,
+    biome_hash: u64,
+    biome_marks: Vec<u8>,
     block_x: i32,
     block_z: i32,
 }
@@ -198,17 +200,43 @@ impl ColumnNoiseCache {
         Self {
             noise2d: Vec::new(),
             clay_offset: None,
+            biome_hash: u64::MAX,
+            biome_marks: Vec::new(),
             block_x: 0,
             block_z: 0,
         }
     }
 
-    pub fn reset(&mut self, stack_count: usize, block_x: i32, block_z: i32) {
+    pub fn reset(&mut self, stack_count: usize, op_count: usize, block_x: i32, block_z: i32) {
         self.noise2d.clear();
         self.noise2d.resize(stack_count, None);
         self.clay_offset = None;
+        self.biome_hash = u64::MAX;
+        self.biome_marks.clear();
+        self.biome_marks.resize(op_count, 0);
         self.block_x = block_x;
         self.block_z = block_z;
+    }
+
+    #[inline]
+    fn biome_in(&mut self, op: usize, hash: u64, set: &[u64]) -> bool {
+        if self.biome_hash != hash {
+            self.biome_hash = hash;
+            for m in self.biome_marks.iter_mut() {
+                *m = 0;
+            }
+        }
+        match self.biome_marks.get(op).copied().unwrap_or(0) {
+            1 => false,
+            2 => true,
+            _ => {
+                let ok = set.binary_search(&hash).is_ok();
+                if let Some(m) = self.biome_marks.get_mut(op) {
+                    *m = if ok { 2 } else { 1 };
+                }
+                ok
+            }
+        }
     }
 
     fn noise2d(&mut self, env: &SurfaceEnv, stack: usize) -> f64 {
@@ -290,7 +318,10 @@ impl SurfaceProgram {
                         pc = *t;
                     }
                 }
-                SurfOp::BiomeSet(set) => stack.push(set.contains(&ec.biome.hash)),
+                SurfOp::BiomeSet(set) => {
+                    let ok = cache.biome_in(pc, ec.biome.hash, set);
+                    stack.push(ok);
+                }
                 SurfOp::Y {
                     anchor_y,
                     mult,
@@ -548,6 +579,7 @@ pub fn decode_surface(bytes: &[u8]) -> Result<SurfaceProgram, String> {
                 for _ in 0..n {
                     set.push(r.u64()?);
                 }
+                set.sort_unstable();
                 SurfOp::BiomeSet(set)
             }
             5 => SurfOp::Y {

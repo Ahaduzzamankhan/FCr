@@ -1,6 +1,12 @@
 use super::density::DensityVolume;
 use super::v2_noise::{wrap, NoiseStackV2, PerlinV2, Rng};
 
+thread_local! {
+    static BLENDED_SCRATCH: std::cell::RefCell<(Vec<f32>, Vec<f32>, Vec<f32>)> = const {
+        std::cell::RefCell::new((Vec::new(), Vec::new(), Vec::new()))
+    };
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Node {
     pub op: u8,
@@ -391,8 +397,12 @@ impl DensityProgramV2 {
             if !needed.get(i).copied().unwrap_or(false) {
                 continue;
             }
-            pool[i].clear();
-            pool[i].resize(len, 0.0);
+            if pool[i].len() != len {
+                pool[i].clear();
+                pool[i].resize(len, 0.0);
+            } else if skip_mask.is_some() {
+                pool[i].fill(0.0);
+            }
             let node = self.nodes[i];
             match node.op {
                 OP_CONSTANT => {
@@ -814,22 +824,102 @@ impl DensityProgramV2 {
                     }
                 }
                 OP_BLENDED_NOISE => {
-                    let mut idx = 0usize;
-                    for ix in 0..vol.size_x {
-                        let bx = vol.block_x(ix) as f64;
-                        for iz in 0..vol.size_z {
-                            let bz = vol.block_z(iz) as f64;
-                            for iy in 0..vol.size_y {
-                                if !skip_mask
-                                    .is_some_and(|mask| mask.get(idx).copied().unwrap_or(false))
-                                {
-                                    let by = vol.block_y(iy) as f64;
-                                    pool[i][idx] = self.blended_value(&node, bx, by, bz);
-                                }
-                                idx += 1;
-                            }
+                    let min_s = node.a[0] as usize;
+                    let max_s = node.a[1] as usize;
+                    let main_s = node.a[2] as usize;
+                    let xz = node.a[3];
+                    let y_mul = node.a[4];
+                    let xz_main = node.a[5];
+                    let y_main = node.a[6];
+                    let smear_y = node.a[7];
+                    let y_off_main = if y_mul != 0.0 {
+                        smear_y * (y_main / y_mul)
+                    } else {
+                        0.0
+                    };
+                    BLENDED_SCRATCH.with(|cell| {
+                        let mut scratch = cell.borrow_mut();
+                        let (bmain, bmin, bmax) = &mut *scratch;
+                        if bmain.len() != len {
+                            bmain.resize(len, 0.0);
+                            bmin.resize(len, 0.0);
+                            bmax.resize(len, 0.0);
+                        } else {
+                            bmain.fill(0.0);
+                            bmin.fill(0.0);
+                            bmax.fill(0.0);
                         }
+                    self.noises[main_s].blended_octave_sum_volume(
+                        bmain.as_mut_slice(),
+                        vol.size_x,
+                        vol.size_y,
+                        vol.size_z,
+                        vol.min_block_x,
+                        vol.min_block_y,
+                        vol.min_block_z,
+                        vol.step_x,
+                        vol.step_y,
+                        vol.step_z,
+                        xz_main,
+                        y_main,
+                        y_off_main,
+                        y_main,
+                        8,
+                        skip_mask,
+                    );
+                    self.noises[min_s].blended_octave_sum_volume(
+                        bmin.as_mut_slice(),
+                        vol.size_x,
+                        vol.size_y,
+                        vol.size_z,
+                        vol.min_block_x,
+                        vol.min_block_y,
+                        vol.min_block_z,
+                        vol.step_x,
+                        vol.step_y,
+                        vol.step_z,
+                        xz,
+                        y_mul,
+                        smear_y,
+                        y_mul,
+                        16,
+                        skip_mask,
+                    );
+                    self.noises[max_s].blended_octave_sum_volume(
+                        bmax.as_mut_slice(),
+                        vol.size_x,
+                        vol.size_y,
+                        vol.size_z,
+                        vol.min_block_x,
+                        vol.min_block_y,
+                        vol.min_block_z,
+                        vol.step_x,
+                        vol.step_y,
+                        vol.step_z,
+                        xz,
+                        y_mul,
+                        smear_y,
+                        y_mul,
+                        16,
+                        skip_mask,
+                    );
+                    for idx in 0..len {
+                        if skip_mask.is_some_and(|mask| mask.get(idx).copied().unwrap_or(false)) {
+                            continue;
+                        }
+                        let choice = (bmain[idx] as f64 / 10.0 + 1.0) / 2.0;
+                        let lo = bmin[idx] as f64 / 512.0;
+                        let hi = bmax[idx] as f64 / 512.0;
+                        let v = if choice < 0.0 {
+                            lo
+                        } else if choice > 1.0 {
+                            hi
+                        } else {
+                            lo + choice * (hi - lo)
+                        };
+                        pool[i][idx] = (v / 128.0) as f32;
                     }
+                    });
                 }
                 OP_UPSCALE => {
                     let input = node.a[0] as usize;

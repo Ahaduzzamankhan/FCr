@@ -92,6 +92,7 @@ public final class FullTerrainPlanCompiler {
     private static final java.util.Set<PlanKey> FAILED_PLAN_KEYS = new java.util.HashSet<>();
     private static final LinkedHashMap<PlanKey, NativePlan> PLAN_CACHE =
             new LinkedHashMap<>(16, 0.75f, true);
+    private static long cachedEngineGeneration = -1L;
 
     private static final ThreadLocal<ChunkScratch> CHUNK_SCRATCH =
             ThreadLocal.withInitial(ChunkScratch::new);
@@ -1516,13 +1517,30 @@ public final class FullTerrainPlanCompiler {
         }
     }
 
+    private static void syncCacheGenerationLocked(long generation) {
+        if (cachedEngineGeneration == generation) {
+            return;
+        }
+        for (NativePlan stale : PLAN_CACHE.values()) {
+            try {
+                stale.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        PLAN_CACHE.clear();
+        FAILED_PLAN_KEYS.clear();
+        cachedEngineGeneration = generation;
+    }
+
     public static NativePlan getOrCompile(WorldgenBindings bindings, NoiseGeneratorSettings settings,
             RandomState state, int minY, int height) {
         if (bindings == null || !bindings.supportsFullTerrain() || settings == null || state == null) {
             return null;
         }
+        long generation = dev.fcr.compatibility.nativebridge.NativeEngine.engineGeneration();
         PlanKey key = new PlanKey(settings, state.seed(), minY, height, settings.useLegacyRandomSource(), aquifersEnabled(), customDatapackEnabled());
         synchronized (CACHE_LOCK) {
+            syncCacheGenerationLocked(generation);
             NativePlan cached = PLAN_CACHE.get(key);
             if (cached != null) {
                 cached.retain();
@@ -1539,13 +1557,17 @@ public final class FullTerrainPlanCompiler {
         } catch (Throwable t) {
             System.out.println("[FCR] full terrain plan compile threw: " + t);
             synchronized (CACHE_LOCK) {
-                FAILED_PLAN_KEYS.add(key);
+                if (cachedEngineGeneration == generation) {
+                    FAILED_PLAN_KEYS.add(key);
+                }
             }
             return null;
         }
         if (bytes == null) {
             synchronized (CACHE_LOCK) {
-                FAILED_PLAN_KEYS.add(key);
+                if (cachedEngineGeneration == generation) {
+                    FAILED_PLAN_KEYS.add(key);
+                }
             }
             return null;
         }
@@ -1553,13 +1575,24 @@ public final class FullTerrainPlanCompiler {
         if (handle == 0L) {
             System.out.println("[FCR] full terrain plan native decode failed (handle=0, bytes=" + bytes.length + ")");
             synchronized (CACHE_LOCK) {
-                FAILED_PLAN_KEYS.add(key);
+                if (cachedEngineGeneration == generation) {
+                    FAILED_PLAN_KEYS.add(key);
+                }
             }
             return null;
         }
         System.out.println("[FCR] full terrain plan compiled: bytes=" + bytes.length + " palette=" + palette.size());
         NativePlan plan = new NativePlan(bindings, handle, palette.toArray(new BlockState[0]), minY, height);
         synchronized (CACHE_LOCK) {
+            long currentGeneration = dev.fcr.compatibility.nativebridge.NativeEngine.engineGeneration();
+            syncCacheGenerationLocked(currentGeneration);
+            if (currentGeneration != generation) {
+                try {
+                    plan.release();
+                } catch (Throwable ignored) {
+                }
+                return null;
+            }
             NativePlan existing = PLAN_CACHE.get(key);
             if (existing != null) {
                 plan.release();

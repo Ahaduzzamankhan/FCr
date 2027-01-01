@@ -1,29 +1,31 @@
 {
-  "required": true,
-  "minVersion": "0.8",
-  "package": "dev.fcr.integration.mixin",
-  "compatibilityLevel": "JAVA_25",
-  "plugin": "dev.fcr.integration.mixin.FcrMixinConfigPlugin",
-  "client": [
-    "FcrDebugOverlayLegacy261Mixin",
-    "SectionCopySnapshotMixin",
-    "RenderRegionCacheEpochMixin",
-    "CompileTaskProfileLegacyMixin",
-    "FacpDispatcherCapMixin",
-    "FacpDispatcherStatsMixin",
-    "SodiumChunkBuilderMixin",
-    "SodiumChunkJobProfileMixin",
-    "SodiumRedstoneCoalescerMixin",
-    "SodiumDirectionalVisGraphMixin",
-    "SodiumSortingTaskMixin",
-    "SodiumBitArrayAccessor",
-    "VisibilitySetAccessor",
-    "LevelRendererFrameMixin",
-    "NoiseBasedChunkGeneratorLegacyMixin",
-    "ChunkGeneratorBiomesLegacyMixin",
-    "RandomStateSeedCaptureMixin"
-  ],
-  "injectors": {
-    "defaultRequire": 1
-  }
+    "required":  true,
+    "minVersion":  "0.8",
+    "package":  "dev.fcr.integration.mixin",
+    "compatibilityLevel":  "JAVA_25",
+    "plugin":  "dev.fcr.integration.mixin.FcrMixinConfigPlugin",
+    "client":  [
+                   "FcrDebugOverlayLegacy261Mixin",
+                   "SectionCopySnapshotMixin",
+                   "RenderRegionCacheEpochMixin",
+                   "CompileTaskProfileLegacyMixin",
+                   "SodiumChunkBuilderMixin",
+                   "SodiumChunkJobProfileMixin",
+                   "SodiumRedstoneCoalescerMixin",
+                   "SodiumDirectionalVisGraphMixin",
+                   "SodiumSortingTaskMixin",
+                   "SodiumBitArrayAccessor",
+                   "VisibilitySetAccessor",
+                   "LevelRendererFrameMixin"
+               ],
+    "injectors":  {
+                      "defaultRequire":  1
+                  },
+    "mixins":  [
+                   "NoiseBasedChunkGeneratorLegacyMixin",
+                   "ChunkGeneratorBiomesLegacyMixin",
+                   "RandomStateSeedCaptureMixin",
+                   "FacpDispatcherCapMixin",
+                   "FacpDispatcherStatsMixin"
+               ]
 }

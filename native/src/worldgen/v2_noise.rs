@@ -383,6 +383,18 @@ impl PerlinV2 {
         skip_mask: Option<&[bool]>,
     ) {
         let mask = skip_mask;
+        let mut y_floor_pre = Vec::with_capacity(size_y);
+        let mut y_ry_pre = Vec::with_capacity(size_y);
+        let mut y_smooth_pre = Vec::with_capacity(size_y);
+        for iy in 0..size_y {
+            let original_y = (min_y + iy as i32 * step_y) as f64 * y_scale;
+            let y = wrap(original_y) + self.oy;
+            let floor_y = y.floor() as i32;
+            let relative_y_d = y - floor_y as f64;
+            y_floor_pre.push(floor_y);
+            y_ry_pre.push(self.fudge_rel(original_y, relative_y_d) as f32);
+            y_smooth_pre.push(smoothstep(relative_y_d as f32));
+        }
         let mut d000xz = 0.0_f32;
         let mut d100xz = 0.0_f32;
         let mut d010xz = 0.0_f32;
@@ -420,12 +432,8 @@ impl PerlinV2 {
                         index += 1;
                         continue;
                     }
-                    let original_y = (min_y + iy as i32 * step_y) as f64 * y_scale;
-                    let y = wrap(original_y) + self.oy;
-                    let floor_y = y.floor() as i32;
-                    let relative_y_d = y - floor_y as f64;
-                    let ry_orig = relative_y_d as f32;
-                    let ry = self.fudge_rel(original_y, relative_y_d) as f32;
+                    let floor_y = y_floor_pre[iy];
+                    let ry = y_ry_pre[iy];
                     if last_floor_y != floor_y {
                         let xy00 = self.permute(x0 + floor_y);
                         let xy01 = self.permute(x0 + floor_y + 1);
@@ -463,7 +471,144 @@ impl PerlinV2 {
                     }
                     let val = lerp3(
                         alpha_x,
-                        smoothstep(ry_orig),
+                        y_smooth_pre[iy],
+                        alpha_z,
+                        d000xz + g000y * ry,
+                        d100xz + g100y * ry,
+                        d010xz + g010y * (ry - 1.0),
+                        d110xz + g110y * (ry - 1.0),
+                        d001xz + g001y * ry,
+                        d101xz + g101y * ry,
+                        d011xz + g011y * (ry - 1.0),
+                        d111xz + g111y * (ry - 1.0),
+                    );
+                    out[index] += amplitude * val;
+                    index += 1;
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_blended_to_volume(
+        &self,
+        out: &mut [f32],
+        size_x: usize,
+        size_y: usize,
+        size_z: usize,
+        min_x: i32,
+        min_y: i32,
+        min_z: i32,
+        step_x: i32,
+        step_y: i32,
+        step_z: i32,
+        xz_scale: f64,
+        y_scale: f64,
+        y_offset: f64,
+        y_scale_coord: f64,
+        amplitude: f32,
+        skip_mask: Option<&[bool]>,
+    ) {
+        let mut d000xz = 0.0_f32;
+        let mut d100xz = 0.0_f32;
+        let mut d010xz = 0.0_f32;
+        let mut d110xz = 0.0_f32;
+        let mut d001xz = 0.0_f32;
+        let mut d101xz = 0.0_f32;
+        let mut d011xz = 0.0_f32;
+        let mut d111xz = 0.0_f32;
+        let mut g000y = 0.0_f32;
+        let mut g100y = 0.0_f32;
+        let mut g010y = 0.0_f32;
+        let mut g110y = 0.0_f32;
+        let mut g001y = 0.0_f32;
+        let mut g101y = 0.0_f32;
+        let mut g011y = 0.0_f32;
+        let mut g111y = 0.0_f32;
+        let mut y_floor = Vec::with_capacity(size_y);
+        let mut y_ry = Vec::with_capacity(size_y);
+        let mut y_smooth = Vec::with_capacity(size_y);
+        for iy in 0..size_y {
+            let original_y = (min_y + iy as i32 * step_y) as f64 * y_scale;
+            let y = wrap(original_y) + self.oy;
+            let floor_y = y.floor() as i32;
+            let h = y - floor_y as f64;
+            let ry = if y_offset == 0.0 {
+                h
+            } else {
+                let o = if y_scale_coord >= 0.0 && y_offset < h {
+                    y_offset
+                } else {
+                    h
+                };
+                let m = (o / y_offset + 1.0e-7).floor() * y_offset;
+                h - m
+            } as f32;
+            y_floor.push(floor_y);
+            y_ry.push(ry);
+            y_smooth.push(smoothstep(h as f32));
+        }
+        let mut index = 0usize;
+        for ix in 0..size_x {
+            let bx = (min_x + ix as i32 * step_x) as f64 * xz_scale;
+            let x = wrap(bx) + self.ox;
+            let floor_x = x.floor() as i32;
+            let rx = (x - floor_x as f64) as f32;
+            let x0 = self.permute(floor_x);
+            let x1 = self.permute(floor_x + 1);
+            let alpha_x = smoothstep(rx);
+            for iz in 0..size_z {
+                let bz = (min_z + iz as i32 * step_z) as f64 * xz_scale;
+                let z = wrap(bz) + self.oz;
+                let floor_z = z.floor() as i32;
+                let rz = (z - floor_z as f64) as f32;
+                let alpha_z = smoothstep(rz);
+                let mut last_floor_y = i32::MIN;
+                for iy in 0..size_y {
+                    if skip_mask.is_some_and(|m| m.get(index).copied().unwrap_or(false)) {
+                        index += 1;
+                        continue;
+                    }
+                    let floor_y = y_floor[iy];
+                    let ry = y_ry[iy];
+                    if last_floor_y != floor_y {
+                        let xy00 = self.permute(x0 + floor_y);
+                        let xy01 = self.permute(x0 + floor_y + 1);
+                        let xy10 = self.permute(x1 + floor_y);
+                        let xy11 = self.permute(x1 + floor_y + 1);
+                        let set = |hash: i32| -> (f32, f32) {
+                            let gi = (hash & 0xF) as usize;
+                            (GRAD_XF[gi] * rx + GRAD_ZF[gi] * rz, GRAD_YF[gi])
+                        };
+                        let (v, yv) = set(self.permute(xy00 + floor_z));
+                        d000xz = v;
+                        g000y = yv;
+                        let (v, yv) = set(self.permute(xy10 + floor_z));
+                        d100xz = v;
+                        g100y = yv;
+                        let (v, yv) = set(self.permute(xy01 + floor_z));
+                        d010xz = v;
+                        g010y = yv;
+                        let (v, yv) = set(self.permute(xy11 + floor_z));
+                        d110xz = v;
+                        g110y = yv;
+                        let (v, yv) = set(self.permute(xy00 + floor_z + 1));
+                        d001xz = v;
+                        g001y = yv;
+                        let (v, yv) = set(self.permute(xy10 + floor_z + 1));
+                        d101xz = v;
+                        g101y = yv;
+                        let (v, yv) = set(self.permute(xy01 + floor_z + 1));
+                        d011xz = v;
+                        g011y = yv;
+                        let (v, yv) = set(self.permute(xy11 + floor_z + 1));
+                        d111xz = v;
+                        g111y = yv;
+                        last_floor_y = floor_y;
+                    }
+                    let val = lerp3(
+                        alpha_x,
+                        y_smooth[iy],
                         alpha_z,
                         d000xz + g000y * ry,
                         d100xz + g100y * ry,
@@ -508,7 +653,7 @@ impl NoiseStackV2 {
         if total <= 0.0 {
             return;
         }
-        let threshold = (total * 0.001).max(1.0e-4);
+        let threshold = (total * 0.005).max(1.0e-4);
         let strongest = bounds
             .iter()
             .enumerate()
@@ -552,6 +697,50 @@ impl NoiseStackV2 {
             f /= 2.0;
         }
         sum
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn blended_octave_sum_volume(
+        &self,
+        out: &mut [f32],
+        size_x: usize,
+        size_y: usize,
+        size_z: usize,
+        min_x: i32,
+        min_y: i32,
+        min_z: i32,
+        step_x: i32,
+        step_y: i32,
+        step_z: i32,
+        xc_scale: f64,
+        yc_scale: f64,
+        y_offset_base: f64,
+        y_scale_coord: f64,
+        max_octaves: usize,
+        skip_mask: Option<&[bool]>,
+    ) {
+        let mut f = 1.0_f64;
+        for layer in self.layers.iter().take(max_octaves) {
+            layer.noise.add_blended_to_volume(
+                out,
+                size_x,
+                size_y,
+                size_z,
+                min_x,
+                min_y,
+                min_z,
+                step_x,
+                step_y,
+                step_z,
+                xc_scale * f,
+                yc_scale * f,
+                y_offset_base * f,
+                y_scale_coord * f,
+                (1.0 / f) as f32,
+                skip_mask,
+            );
+            f /= 2.0;
+        }
     }
 
     pub fn get_2d(&self, x: f64, z: f64) -> f32 {

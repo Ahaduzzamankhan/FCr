@@ -15,7 +15,7 @@
   },
   "license": "Apache-2.0",
   "icon": "assets/fcr/icon.png",
-  "environment": "client",
+  "environment": "*",
   "entrypoints": {
     "client": [
       "dev.fcr.integration.fabric.FcrMod"

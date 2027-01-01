@@ -35,6 +35,8 @@ public final class FcrBridge {
     private static boolean autoStarted;
     private static long nextDiagnosticsNanos;
     private static long lastDiagnosticsSubmitted = -1L;
+    private static long lastDiagnosticsProcessed = 0L;
+    private static long lastDiagnosticsCompileNanos = 0L;
 
     private FcrBridge() {
     }
@@ -465,7 +467,13 @@ public final class FcrBridge {
         lastDiagnosticsSubmitted = submitted;
         long processed = FcrRuntime.counters().get(Counter.COMPILE_TASKS);
         long compileNanos = FcrRuntime.counters().get(Counter.COMPILE_NANOS);
-        double averageMs = processed > 0 ? compileNanos / (double) processed / 1_000_000.0 : 0.0;
+        long deltaProcessed = processed - lastDiagnosticsProcessed;
+        long deltaNanos = compileNanos - lastDiagnosticsCompileNanos;
+        double averageMs = deltaProcessed > 0 && deltaNanos >= 0
+                ? deltaNanos / (double) deltaProcessed / 1_000_000.0
+                : (processed > 0 ? compileNanos / (double) processed / 1_000_000.0 : 0.0);
+        lastDiagnosticsProcessed = processed;
+        lastDiagnosticsCompileNanos = compileNanos;
         int pending = NativeEngine.loaded() ? NativeEngine.schedSize() : 0;
         int activeWorkers = NativeEngine.loaded() ? NativeEngine.activeWorkers() : 0;
         long delivered = FcrRuntime.counters().get(Counter.NATIVE_VISIBILITY);
@@ -490,6 +498,8 @@ public final class FcrBridge {
         lastFrameNanos = 0L;
         nextDiagnosticsNanos = 0L;
         lastDiagnosticsSubmitted = -1L;
+        lastDiagnosticsProcessed = 0L;
+        lastDiagnosticsCompileNanos = 0L;
         FrameSnapshotCache<Map<BlockPos, BlockEntity>, ImmutableMap<BlockPos, BlockEntity>> cache = snapshotCache;
         if (cache != null) {
             cache.clear();
@@ -511,13 +521,18 @@ public final class FcrBridge {
         lastFrameNanos = 0L;
         nextDiagnosticsNanos = 0L;
         lastDiagnosticsSubmitted = -1L;
+        lastDiagnosticsProcessed = 0L;
+        lastDiagnosticsCompileNanos = 0L;
+        long genBefore = NativeEngine.engineGeneration();
         FacpSubmitBuffer.clear();
         FcrRuntime.releaseWorldResources();
         FcrRuntime.nextEpoch();
         NativeEngine.pacer().resetCounters();
         NativeEngine.redstoneReset();
         NativeEngine.facpReset();
-        LOGGER.info("[FCR] world changed; native engine: {}", NativeEngine.describe());
+        boolean restarted = NativeEngine.engineGeneration() != genBefore;
+        LOGGER.info("[FCR] world changed ({}); native engine: {}",
+                restarted ? "engine restarted" : "engine kept warm", NativeEngine.describe());
     }
 
     public static void reloadNative() {

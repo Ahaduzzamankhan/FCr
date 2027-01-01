@@ -85,8 +85,6 @@ public final class FcrRuntime {
     private static void startNative(Path directory, FcrConfig loadedConfig, RendererCapabilities detected,
                                     Consumer<String> logger) {
         loggerNoThrow(logger, "[CFR] Starting native engine initialization...");
-        loggerNoThrow(logger, "[CFR] Platform: " + NativeEngine.platformDisplay());
-        loggerNoThrow(logger, "[CFR] Native library: " + NativeEngine.libraryFileName());
         try {
             NativeEngine.initialize(directory, loadedConfig.nativeEnabled(),
                     loadedConfig.effectiveNativeThreads(Runtime.getRuntime().availableProcessors()),
@@ -94,6 +92,8 @@ public final class FcrRuntime {
         } catch (Throwable error) {
             loggerNoThrow(logger, "[CFR] native engine init error, Java fallback stays active: " + error);
         }
+        loggerNoThrow(logger, "[CFR] Platform: " + NativeEngine.platformDisplay());
+        loggerNoThrow(logger, "[CFR] Native library: " + NativeEngine.libraryFileName());
         NativeEngine.setCspEnabled(loadedConfig.getBoolean("worldgen.csp.enabled", false));
         NativeEngine.setLoadingMode(loadedConfig.loadingMode().code());
         NativeEngine.setCellSize(loadedConfig.getInt("worldgen.cellSize", 4));

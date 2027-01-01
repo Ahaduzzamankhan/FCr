@@ -406,6 +406,8 @@ struct AquiferV2<'a> {
     lava_id: u32,
     fluids_enabled: bool,
     should_schedule: bool,
+    last_anchor: (i32, i32, i32),
+    last_cells: [(usize, [i32; 3]); 12],
 }
 
 const SURFACE_SAMPLING_OFFSETS: [(i32, i32); 13] = [
@@ -474,6 +476,8 @@ impl<'a> AquiferV2<'a> {
             lava_id,
             fluids_enabled,
             should_schedule: false,
+            last_anchor: (i32::MIN, i32::MIN, i32::MIN),
+            last_cells: [(0, [0, 0, 0]); 12],
         };
         let max_surface = if let Some((cache, seeded_max)) = surface_seed {
             aq.surface_cache = cache;
@@ -719,6 +723,33 @@ impl<'a> AquiferV2<'a> {
         let x_anchor = (x - 5) >> 4;
         let y_anchor = (y + 1).div_euclid(12);
         let z_anchor = (z - 5) >> 4;
+        if self.last_anchor != (x_anchor, y_anchor, z_anchor) {
+            let mut k = 0usize;
+            for x1 in 0..=1 {
+                for y1 in -1..=1 {
+                    for z1 in 0..=1 {
+                        let sgx = x_anchor + x1;
+                        let sgy = y_anchor + y1;
+                        let sgz = z_anchor + z1;
+                        let index = self.get_index(sgx, sgy, sgz);
+                        let loc = if let Some(l) = self.locations[index] {
+                            l
+                        } else {
+                            let mut rng = self.factory.at(sgx, sgy, sgz);
+                            let lx = rng.next_i32_bounded(10);
+                            let ly = rng.next_i32_bounded(9);
+                            let lz = rng.next_i32_bounded(10);
+                            let l = [(sgx << 4) + lx, sgy * 12 + ly, (sgz << 4) + lz];
+                            self.locations[index] = Some(l);
+                            l
+                        };
+                        self.last_cells[k] = (index, loc);
+                        k += 1;
+                    }
+                }
+            }
+            self.last_anchor = (x_anchor, y_anchor, z_anchor);
+        }
         let mut d1 = i32::MAX;
         let mut d2 = i32::MAX;
         let mut d3 = i32::MAX;
@@ -727,54 +758,35 @@ impl<'a> AquiferV2<'a> {
         let mut c2 = 0usize;
         let mut c3 = 0usize;
         let mut c4 = 0usize;
-        for x1 in 0..=1 {
-            for y1 in -1..=1 {
-                for z1 in 0..=1 {
-                    let sgx = x_anchor + x1;
-                    let sgy = y_anchor + y1;
-                    let sgz = z_anchor + z1;
-                    let index = self.get_index(sgx, sgy, sgz);
-                    let loc = if let Some(l) = self.locations[index] {
-                        l
-                    } else {
-                        let mut rng = self.factory.at(sgx, sgy, sgz);
-                        let lx = rng.next_i32_bounded(10);
-                        let ly = rng.next_i32_bounded(9);
-                        let lz = rng.next_i32_bounded(10);
-                        let l = [(sgx << 4) + lx, sgy * 12 + ly, (sgz << 4) + lz];
-                        self.locations[index] = Some(l);
-                        l
-                    };
-                    let dx = loc[0] - x;
-                    let dy = loc[1] - y;
-                    let dz = loc[2] - z;
-                    let nd = dx * dx + dy * dy + dz * dz;
-                    if d1 >= nd {
-                        c4 = c3;
-                        c3 = c2;
-                        c2 = c1;
-                        c1 = index;
-                        d4 = d3;
-                        d3 = d2;
-                        d2 = d1;
-                        d1 = nd;
-                    } else if d2 >= nd {
-                        c4 = c3;
-                        c3 = c2;
-                        c2 = index;
-                        d4 = d3;
-                        d3 = d2;
-                        d2 = nd;
-                    } else if d3 >= nd {
-                        c4 = c3;
-                        c3 = index;
-                        d4 = d3;
-                        d3 = nd;
-                    } else if d4 >= nd {
-                        c4 = index;
-                        d4 = nd;
-                    }
-                }
+        for &(index, loc) in &self.last_cells {
+            let dx = loc[0] - x;
+            let dy = loc[1] - y;
+            let dz = loc[2] - z;
+            let nd = dx * dx + dy * dy + dz * dz;
+            if d1 >= nd {
+                c4 = c3;
+                c3 = c2;
+                c2 = c1;
+                c1 = index;
+                d4 = d3;
+                d3 = d2;
+                d2 = d1;
+                d1 = nd;
+            } else if d2 >= nd {
+                c4 = c3;
+                c3 = c2;
+                c2 = index;
+                d4 = d3;
+                d3 = d2;
+                d2 = nd;
+            } else if d3 >= nd {
+                c4 = c3;
+                c3 = index;
+                d4 = d3;
+                d3 = nd;
+            } else if d4 >= nd {
+                c4 = index;
+                d4 = nd;
             }
         }
         let status1 = self.get_status(c1);
@@ -935,37 +947,45 @@ fn interpolate_cells(
     cell_xz: usize,
     cell_y: usize,
 ) {
-    out.fill(0.0);
     let corners_xz = 16 / cell_xz + 1;
-    let at =
-        |gx: usize, gy: usize, gz: usize| -> f32 { cells[gy + (gz + gx * corners_xz) * corners_y] };
+    let stride_x = corners_xz * corners_y;
+    let y_cells = corners_y.saturating_sub(1);
+    let inv_xz = 1.0_f32 / cell_xz as f32;
+    let inv_y = 1.0_f32 / cell_y as f32;
     for ix in 0..16usize {
         let gx = (ix / cell_xz).min(corners_xz - 2);
-        let fx = (ix % cell_xz) as f32 / cell_xz as f32;
+        let fx = (ix % cell_xz) as f32 * inv_xz;
         for iz in 0..16usize {
             let gz = (iz / cell_xz).min(corners_xz - 2);
-            let fz = (iz % cell_xz) as f32 / cell_xz as f32;
-            for iy in 0..height {
-                let gy = (iy / cell_y).min(corners_y.saturating_sub(2));
-                let fy = (iy % cell_y) as f32 / cell_y as f32;
-                let c000 = at(gx, gy, gz) as f64;
-                let c100 = at(gx + 1, gy, gz) as f64;
-                let c010 = at(gx, gy + 1, gz) as f64;
-                let c110 = at(gx + 1, gy + 1, gz) as f64;
-                let c001 = at(gx, gy, gz + 1) as f64;
-                let c101 = at(gx + 1, gy, gz + 1) as f64;
-                let c011 = at(gx, gy + 1, gz + 1) as f64;
-                let c111 = at(gx + 1, gy + 1, gz + 1) as f64;
-                let fx = fx as f64;
-                let fy = fy as f64;
-                let fz = fz as f64;
+            let fz = (iz % cell_xz) as f32 * inv_xz;
+            let base = gz + gx * corners_xz;
+            let out_base = (iz + ix * 16) * height;
+            for gy in 0..y_cells {
+                let band_start = gy * cell_y;
+                if band_start >= height {
+                    break;
+                }
+                let i0 = gy + base * corners_y;
+                let i1 = i0 + corners_y;
+                let c000 = cells[i0];
+                let c100 = cells[i0 + stride_x];
+                let c010 = cells[i1];
+                let c110 = cells[i1 + stride_x];
+                let c001 = cells[i0 + 1];
+                let c101 = cells[i0 + 1 + stride_x];
+                let c011 = cells[i1 + 1];
+                let c111 = cells[i1 + 1 + stride_x];
                 let x00 = c000 + fx * (c100 - c000);
                 let x10 = c010 + fx * (c110 - c010);
                 let x01 = c001 + fx * (c101 - c001);
                 let x11 = c011 + fx * (c111 - c011);
-                let y0 = x00 + fy * (x10 - x00);
-                let y1 = x01 + fy * (x11 - x01);
-                out[iy + (iz + ix * 16) * height] = (y0 + fz * (y1 - y0)) as f32;
+                let y0 = x00 + fz * (x10 - x00);
+                let y1 = x01 + fz * (x11 - x01);
+                let band_end = (band_start + cell_y).min(height);
+                for iy in band_start..band_end {
+                    let fy = (iy - band_start) as f32 * inv_y;
+                    out[iy + out_base] = y0 + fy * (y1 - y0);
+                }
             }
         }
     }
@@ -1256,21 +1276,21 @@ impl PlanV2 {
         let surface_level_volume = &levels[..];
         let t_surflevel = t_start.elapsed().as_micros();
         let mut ore_buffers: Vec<Vec<f32>> = Vec::new();
-        let mut ore_roots: Vec<u32> = Vec::new();
+        let mut ore_roots: Vec<usize> = Vec::new();
         for op in &self.surface.ops {
-            let nodes: Vec<u32> = match op {
+            let nodes: Vec<usize> = match op {
                 super::v2_surface::SurfOp::OreVein {
                     density,
                     richness,
                     gap,
                     ..
-                } => vec![*density, *richness, *gap],
+                } => vec![*density as usize, *richness as usize, *gap as usize],
                 super::v2_surface::SurfOp::LegacyOreVein {
                     toggle,
                     ridged,
                     gap,
                     ..
-                } => vec![*toggle, *ridged, *gap],
+                } => vec![*toggle as usize, *ridged as usize, *gap as usize],
                 _ => Vec::new(),
             };
             for n in nodes {
@@ -1280,11 +1300,11 @@ impl PlanV2 {
             }
         }
         if !ore_roots.is_empty() {
-            let max_root = *ore_roots.iter().max().unwrap() as usize;
+            let max_root = *ore_roots.iter().max().unwrap();
             ore_buffers = vec![Vec::new(); max_root + 1];
             EVAL_POOL.with(|cell| {
                 let mut pool = cell.borrow_mut();
-                self.program.eval_volume(&vol_cell, max_root, &mut pool);
+                self.program.eval_volume_roots(&vol_cell, &ore_roots, &mut pool);
                 for &n in &ore_roots {
                     let expanded = &mut ore_buffers[n as usize];
                     expanded.clear();
@@ -1374,6 +1394,8 @@ impl PlanV2 {
             biome_noises,
         };
 
+        let mut t_col_scan = 0u128;
+        let surface_op_count = self.surface.ops.len();
         for z in 0..16usize {
             for x in 0..16usize {
                 let bx = min_x + x as i32;
@@ -1388,6 +1410,7 @@ impl PlanV2 {
                 let surface_gradient_x = gx_right - gx_left;
                 let surface_gradient_z = gz_right - gz_left;
                 let mut top_index_y = -1i32;
+                let col_scan_start = std::time::Instant::now();
                 {
                     for iy in 0..height {
                         let by = min_y + iy as i32;
@@ -1429,6 +1452,7 @@ impl PlanV2 {
                         }
                     }
                 }
+                t_col_scan += col_scan_start.elapsed().as_micros();
                 let initial_height = if top_index_y >= 0 {
                     min_y + top_index_y + 1
                 } else {
@@ -1446,16 +1470,6 @@ impl PlanV2 {
                             temperature: 0.8,
                             modifier: 0,
                         });
-                let surface_z = Zone {
-                    block_x: bx,
-                    block_z: bz,
-                    surface_depth: 0,
-                    surface_secondary: 0.0,
-                    min_surface_level: 0,
-                    gradient_x: surface_gradient_x,
-                    gradient_z: surface_gradient_z,
-                };
-
                 if initial_biome.hash == carry.eroded_hash && top_index_y >= 0 {
                     extend_eroded_badlands(
                         column_blocks.as_mut_slice(),
@@ -1488,21 +1502,19 @@ impl PlanV2 {
                     gradient_x: surface_gradient_x,
                     gradient_z: surface_gradient_z,
                 };
-                let _ = surface_z;
-                column_cache.reset(stack_count, bx, bz);
-                let col_carve = if carve_disabled { None } else { carve };
+                column_cache.reset(stack_count, surface_op_count, bx, bz);
                 let mut solid_above = 0i32;
                 let mut fluid_height = i32::MIN;
                 let mut next_ceiling_y = i32::MAX;
                 let mut carved_top_block = false;
-                let _ = col_carve;
                 for iy in (0..=top_index_y.max(-1)).rev() {
                     if iy < 0 || iy as usize >= height {
                         continue;
                     }
                     let iyu = iy as usize;
                     let by = min_y + iy;
-                    let carved = carve_is_carved(carve, carve_words_per_col, x, iyu, z);
+                    let carved = !carve_disabled
+                        && carve_is_carved(carve, carve_words_per_col, x, iyu, z);
                     let noise_block = column_blocks[iyu];
                     if noise_block == AIR {
                         solid_above = 0;
@@ -1635,7 +1647,7 @@ impl PlanV2 {
         if timing {
             let total = t_start.elapsed().as_micros();
             eprintln!(
-                "[FCR-TIME] chunk {} {} density={}us surflevel={}us ore={}us scan={}us surface={}us total={}us",
+                "[FCR-TIME] chunk {} {} density={}us surflevel={}us ore={}us scan={}us surface={}us colscan={}us total={}us",
                 min_x,
                 min_z,
                 t_density,
@@ -1643,6 +1655,7 @@ impl PlanV2 {
                 t_ore.saturating_sub(t_surflevel),
                 t_scan.saturating_sub(t_ore),
                 total.saturating_sub(t_scan),
+                t_col_scan,
                 total
             );
         }

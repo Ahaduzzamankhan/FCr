@@ -1,7 +1,6 @@
 package dev.fcr.integration.mixin;
 
 import dev.fcr.compatibility.fallback.FcrRuntime;
-import dev.fcr.compatibility.nativebridge.NativeEngine;
 import dev.fcr.core.profiling.Counter;
 import net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkBuilder;
 import net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkJobTyped;
@@ -44,9 +43,6 @@ public abstract class SodiumChunkBuilderMixin {
 
     private static int fcrWorkerBudget(int cores) {
         int budget = FcrRuntime.config().effectiveNativeThreads(cores);
-        if (NativeEngine.loaded() && budget > 1) {
-            budget -= 1;
-        }
         return Math.max(1, budget);
     }
 

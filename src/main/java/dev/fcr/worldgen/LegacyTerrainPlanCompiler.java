@@ -46,6 +46,7 @@ public final class LegacyTerrainPlanCompiler {
     private static final java.util.Set<PlanKey> FAILED_PLAN_KEYS = new java.util.HashSet<>();
     private static final LinkedHashMap<PlanKey, NativePlan> PLAN_CACHE =
             new LinkedHashMap<>(16, 0.75f, true);
+    private static long cachedEngineGeneration = -1L;
     private static final Map<Object, Long> SEEDS =
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<Object, Boolean> NATIVE_TERRAIN =
@@ -1526,13 +1527,30 @@ public final class LegacyTerrainPlanCompiler {
         }
     }
 
+    private static void syncCacheGenerationLocked(long generation) {
+        if (cachedEngineGeneration == generation) {
+            return;
+        }
+        for (NativePlan stale : PLAN_CACHE.values()) {
+            try {
+                stale.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        PLAN_CACHE.clear();
+        FAILED_PLAN_KEYS.clear();
+        cachedEngineGeneration = generation;
+    }
+
     public static NativePlan getOrCompile(WorldgenBindings bindings, NoiseGeneratorSettings settings,
             RandomState state, int minY, int height) {
         if (bindings == null || !bindings.supportsFullTerrain() || settings == null || state == null) {
             return null;
         }
+        long generation = NativeEngine.engineGeneration();
         PlanKey key = new PlanKey(settings, seedOf(state), minY, height, settings.useLegacyRandomSource(), aquifersEnabled(), customDatapackEnabled());
         synchronized (CACHE_LOCK) {
+            syncCacheGenerationLocked(generation);
             NativePlan cached = PLAN_CACHE.get(key);
             if (cached != null) {
                 cached.retain();
@@ -1548,25 +1566,40 @@ public final class LegacyTerrainPlanCompiler {
             bytes = encodePlan(bindings, state, settings, minY, height, palette);
         } catch (Throwable t) {
             synchronized (CACHE_LOCK) {
-                FAILED_PLAN_KEYS.add(key);
+                if (cachedEngineGeneration == generation) {
+                    FAILED_PLAN_KEYS.add(key);
+                }
             }
             return null;
         }
         if (bytes == null) {
             synchronized (CACHE_LOCK) {
-                FAILED_PLAN_KEYS.add(key);
+                if (cachedEngineGeneration == generation) {
+                    FAILED_PLAN_KEYS.add(key);
+                }
             }
             return null;
         }
         long handle = bindings.createTerrainPlan(bytes);
         if (handle == 0L) {
             synchronized (CACHE_LOCK) {
-                FAILED_PLAN_KEYS.add(key);
+                if (cachedEngineGeneration == generation) {
+                    FAILED_PLAN_KEYS.add(key);
+                }
             }
             return null;
         }
         NativePlan plan = new NativePlan(bindings, handle, palette.toArray(new BlockState[0]), minY, height);
         synchronized (CACHE_LOCK) {
+            long currentGeneration = NativeEngine.engineGeneration();
+            syncCacheGenerationLocked(currentGeneration);
+            if (currentGeneration != generation) {
+                try {
+                    plan.release();
+                } catch (Throwable ignored) {
+                }
+                return null;
+            }
             NativePlan existing = PLAN_CACHE.get(key);
             if (existing != null) {
                 plan.release();
@@ -1902,6 +1935,7 @@ public final class LegacyTerrainPlanCompiler {
     }
 
     private static final int MAX_CACHED_BIOME_PLANS = 8;
+    private static long cachedBiomeEngineGeneration = -1L;
     private static final Map<BiomeKey, BiomePalettePlan> BIOME_CACHE =
             new LinkedHashMap<>(16, 0.75f, true) {
                 @Override
@@ -2059,6 +2093,17 @@ public final class LegacyTerrainPlanCompiler {
             Climate.ParameterList<Holder<Biome>> table,
             int minY,
             int height) {
+        long generation = NativeEngine.engineGeneration();
+        if (cachedBiomeEngineGeneration != generation) {
+            for (BiomePalettePlan stale : BIOME_CACHE.values()) {
+                try {
+                    stale.release();
+                } catch (Throwable ignored) {
+                }
+            }
+            BIOME_CACHE.clear();
+            cachedBiomeEngineGeneration = generation;
+        }
         BiomeKey key = new BiomeKey(settings, seedOf(state), table, customDatapackEnabled(), minY, height);
         BiomePalettePlan cached = BIOME_CACHE.get(key);
         if (cached != null) {
@@ -2075,6 +2120,14 @@ public final class LegacyTerrainPlanCompiler {
             return null;
         }
         BiomePalettePlan plan = new BiomePalettePlan(bindings, handle, palette);
+        long currentGeneration = NativeEngine.engineGeneration();
+        if (currentGeneration != generation) {
+            try {
+                plan.release();
+            } catch (Throwable ignored) {
+            }
+            return null;
+        }
         BIOME_CACHE.put(key, plan);
         plan.retain();
         return plan;
