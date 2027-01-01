@@ -1337,6 +1337,7 @@ public final class FullTerrainPlanCompiler {
         int lavaId = registerPalette(palette, paletteIndex, Blocks.LAVA.defaultBlockState());
         int packedIceId = registerPalette(palette, paletteIndex, Blocks.PACKED_ICE.defaultBlockState());
         int snowBlockId = registerPalette(palette, paletteIndex, Blocks.SNOW_BLOCK.defaultBlockState());
+        int defaultId = registerPalette(palette, paletteIndex, Blocks.STONE.defaultBlockState());
 
         SurfaceBuilder surf = new SurfaceBuilder();
         MaterialCompiler mat = new MaterialCompiler(emitter, surf, state, anchorCtx, palette, paletteIndex);
@@ -1413,6 +1414,7 @@ public final class FullTerrainPlanCompiler {
         buf.u64(fnv1a64(Identifier.withDefaultNamespace("deep_frozen_ocean").toString()));
         buf.u32(packedIceId);
         buf.u32(snowBlockId);
+        buf.u32(defaultId);
         buf.u32(palette.size());
         for (BlockState st : palette) {
             int flags = 0;

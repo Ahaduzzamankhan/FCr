@@ -425,29 +425,14 @@ public final class LegacyTerrainPlanCompiler {
             }
         }
 
-        int serializePerlinStack(Object perlin, double valueScale) {
+        int serializePerlinStack(Object perlin) {
             Integer existing = this.stackIds.get(perlin);
             if (existing != null) {
                 return existing;
             }
             try {
-                Object[] levels = (Object[]) getField(perlin, "noiseLevels");
-                double lowestIn = (Double) getField(perlin, "lowestFreqInputFactor");
                 List<NoiseLayerInfo> out = new ArrayList<>();
-                for (int i = 0; i < levels.length; i++) {
-                    Object improved = levels[i];
-                    if (improved == null) {
-                        continue;
-                    }
-                    double freq = lowestIn * Math.pow(2.0, i);
-                    double valueFactor = (1.0 / freq) * valueScale;
-                    byte[] perms = (byte[]) getField(improved, "p");
-                    double ox = (Double) getField(improved, "xo");
-                    double oy = (Double) getField(improved, "yo");
-                    double oz = (Double) getField(improved, "zo");
-                    out.add(new NoiseLayerInfo(2, freq, (float) valueFactor, 0.0, 0.0, false,
-                            0L, 0L, perms, ox, oy, oz));
-                }
+                appendPerlinLayers(out, perlin, 1.0, 1.0);
                 if (out.isEmpty()) {
                     this.unsupported = true;
                     return -1;
@@ -700,9 +685,9 @@ public final class LegacyTerrainPlanCompiler {
                         return this.addNode(15, stack, 0.25, 4.0);
                     }
                     case "BlendedNoise": {
-                        int minStack = this.serializePerlinStack(getField(fn, "minLimitNoise"), 1.0 / 512.0);
-                        int maxStack = this.serializePerlinStack(getField(fn, "maxLimitNoise"), 1.0 / 512.0);
-                        int mainStack = this.serializePerlinStack(getField(fn, "mainNoise"), 1.0 / 20.0);
+                        int minStack = this.serializePerlinStack(getField(fn, "minLimitNoise"));
+                        int maxStack = this.serializePerlinStack(getField(fn, "maxLimitNoise"));
+                        int mainStack = this.serializePerlinStack(getField(fn, "mainNoise"));
                         if (minStack < 0 || maxStack < 0 || mainStack < 0) {
                             return -1;
                         }
@@ -1347,6 +1332,7 @@ public final class LegacyTerrainPlanCompiler {
         int lavaId = registerPalette(palette, paletteIndex, Blocks.LAVA.defaultBlockState());
         int packedIceId = registerPalette(palette, paletteIndex, Blocks.PACKED_ICE.defaultBlockState());
         int snowBlockId = registerPalette(palette, paletteIndex, Blocks.SNOW_BLOCK.defaultBlockState());
+        int defaultId = registerPalette(palette, paletteIndex, settings.defaultBlock());
 
         SurfaceBuilder surf = new SurfaceBuilder();
         MaterialCompiler mat = new MaterialCompiler(emitter, surf, state, anchorCtx, palette, paletteIndex);
@@ -1432,6 +1418,7 @@ public final class LegacyTerrainPlanCompiler {
         buf.u64(fnv1a64(Identifier.withDefaultNamespace("deep_frozen_ocean").toString()));
         buf.u32(packedIceId);
         buf.u32(snowBlockId);
+        buf.u32(defaultId);
         buf.u32(palette.size());
         for (BlockState st : palette) {
             int flags = 0;

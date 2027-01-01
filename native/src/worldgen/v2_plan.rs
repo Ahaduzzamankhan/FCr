@@ -147,6 +147,7 @@ pub struct Carry {
     pub deep_frozen_hash: u64,
     pub packed_ice: u32,
     pub snow_block: u32,
+    pub default_id: u32,
 }
 
 pub struct PlanV2 {
@@ -220,6 +221,7 @@ pub fn decode_plan(bytes: &[u8]) -> Result<PlanV2, String> {
     let deep_frozen_hash = r.u64()?;
     let packed_ice = r.u32()?;
     let snow_block = r.u32()?;
+    let default_id = r.u32()?;
     let palette_len = r.u32()? as usize;
     let mut palette = Vec::with_capacity(palette_len);
     for _ in 0..palette_len {
@@ -341,6 +343,7 @@ pub fn decode_plan(bytes: &[u8]) -> Result<PlanV2, String> {
         deep_frozen_hash,
         packed_ice,
         snow_block,
+        default_id,
     };
     Ok(PlanV2 {
         carry,
@@ -1528,7 +1531,10 @@ impl PlanV2 {
                         biome,
                         sea_level: carry.sea_level,
                     };
-                    let mut block = self.surface.evaluate(&mut ec, &env, column_cache);
+                    let mut block = self
+                        .surface
+                        .evaluate(&mut ec, &env, column_cache)
+                        .or(Some(carry.default_id));
                     if carved
                         && (block.is_none()
                             || !self
@@ -1567,7 +1573,10 @@ impl PlanV2 {
                                 ec.stone_depth_above = 1;
                                 ec.stone_depth_below = solid_below;
                                 ec.water_height = fluid_height;
-                                block = self.surface.evaluate(&mut ec, &env, column_cache);
+                                block = self
+                                    .surface
+                                    .evaluate(&mut ec, &env, column_cache)
+                                    .or(Some(carry.default_id));
                             }
                         }
                         carved_top_block = false;

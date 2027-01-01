@@ -68,6 +68,7 @@ class PlanHandleLifecycleTest {
         buf.putInt(0);
         buf.putInt(0);
         buf.putInt(1);
+        buf.putInt(1);
         buf.put((byte) 0);
         buf.putInt(1);
         buf.putInt(0);
