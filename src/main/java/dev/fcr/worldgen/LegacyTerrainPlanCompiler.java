@@ -43,6 +43,7 @@ import java.util.concurrent.CompletableFuture;
 public final class LegacyTerrainPlanCompiler {
     private static final int MAX_CACHED_PLANS = 8;
     private static final Object CACHE_LOCK = new Object();
+    private static final java.util.Set<PlanKey> FAILED_PLAN_KEYS = new java.util.HashSet<>();
     private static final LinkedHashMap<PlanKey, NativePlan> PLAN_CACHE =
             new LinkedHashMap<>(16, 0.75f, true);
     private static final Map<Object, Long> SEEDS =
@@ -1516,19 +1517,31 @@ public final class LegacyTerrainPlanCompiler {
                 cached.retain();
                 return cached;
             }
+            if (FAILED_PLAN_KEYS.contains(key)) {
+                return null;
+            }
         }
         List<BlockState> palette = new ArrayList<>();
         byte[] bytes;
         try {
             bytes = encodePlan(bindings, state, settings, minY, height, palette);
         } catch (Throwable t) {
+            synchronized (CACHE_LOCK) {
+                FAILED_PLAN_KEYS.add(key);
+            }
             return null;
         }
         if (bytes == null) {
+            synchronized (CACHE_LOCK) {
+                FAILED_PLAN_KEYS.add(key);
+            }
             return null;
         }
         long handle = bindings.createTerrainPlan(bytes);
         if (handle == 0L) {
+            synchronized (CACHE_LOCK) {
+                FAILED_PLAN_KEYS.add(key);
+            }
             return null;
         }
         NativePlan plan = new NativePlan(bindings, handle, palette.toArray(new BlockState[0]), minY, height);

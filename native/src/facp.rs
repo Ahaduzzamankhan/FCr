@@ -113,12 +113,10 @@ impl FacpScheduler {
     pub fn allowed_in_flight(&self) -> u32 {
         let base = self.max_in_flight_cap.max(1);
         let ratio = self.frame_ewma_ms / TARGET_FRAME_MS;
-        if ratio >= 1.15 {
-            (base / 4).max(1)
-        } else if ratio >= 0.85 {
-            (base / 2).max(1)
-        } else if ratio >= 0.65 {
-            (base * 3 / 4).max(1)
+        if ratio >= 2.0 {
+            (base / 2).max(2)
+        } else if ratio >= 1.3 {
+            (base * 3 / 4).max(2)
         } else {
             base
         }

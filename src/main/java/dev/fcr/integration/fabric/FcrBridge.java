@@ -215,12 +215,10 @@ public final class FcrBridge {
             }
             double ratio = NativeEngine.pacer().ewmaFrameMs() / 16.666;
             int cap;
-            if (ratio >= 1.15) {
-                cap = Math.max(1, vanillaCap / 4);
-            } else if (ratio >= 0.85) {
-                cap = Math.max(1, vanillaCap / 2);
-            } else if (ratio >= 0.65) {
-                cap = Math.max(1, (vanillaCap * 3) / 4);
+            if (ratio >= 2.0) {
+                cap = Math.max(2, vanillaCap / 2);
+            } else if (ratio >= 1.3) {
+                cap = Math.max(2, (vanillaCap * 3) / 4);
             } else {
                 cap = vanillaCap;
             }
@@ -251,8 +249,9 @@ public final class FcrBridge {
             if (now < viewAheadReadyAtNanos || now < viewAheadNextScanNanos) {
                 return;
             }
-            viewAheadNextScanNanos = now + 500_000_000L;
-            if (NativeEngine.loaded() && NativeEngine.pacer().ewmaFrameMs() > 26.0) {
+            boolean surroundedMode = mode == dev.fcr.config.GenerationLoadingMode.SURROUNDED;
+            viewAheadNextScanNanos = now + (surroundedMode ? 250_000_000L : 500_000_000L);
+            if (NativeEngine.loaded() && NativeEngine.pacer().ewmaFrameMs() > 100.0) {
                 return;
             }
             facpReportPlayer(client.player);
@@ -287,8 +286,11 @@ public final class FcrBridge {
             }
             int renderDist = Math.max(2, Math.min(32, client.options.getEffectiveRenderDistance()));
             int ahead = Math.max(0, Math.min(16, cfg.getInt("optimization.generation.viewAheadDistance", 6)));
-            int budget = Math.max(1, Math.min(64, cfg.getInt("optimization.generation.viewAheadBudget", 8)));
             boolean surrounded = mode == dev.fcr.config.GenerationLoadingMode.SURROUNDED;
+            int budget = Math.max(1, Math.min(64, cfg.getInt("optimization.generation.viewAheadBudget", 8)));
+            if (surrounded) {
+                budget = Math.max(budget, 16);
+            }
             int playerCx = (int) Math.floor(px) >> 4;
             int playerCz = (int) Math.floor(pz) >> 4;
             int radius = renderDist + ahead;

@@ -10,6 +10,7 @@
     "RenderRegionCacheEpochMixin",
     "CompileTaskProfileMixin",
     "FacpDispatcherCapMixin",
+    "FacpDispatcherStatsMixin",
     "SodiumChunkBuilderMixin",
     "SodiumChunkJobProfileMixin",
     "SodiumRedstoneCoalescerMixin",
@@ -17,7 +18,15 @@
     "SodiumSortingTaskMixin",
     "SodiumBitArrayAccessor",
     "VisibilitySetAccessor",
-    "LevelRendererFrameMixin"
+    "LevelRendererFrameMixin",
+    "RandomStateAccessor",
+    "NormalNoiseAccessor",
+    "NormalNoiseOctaveAccessor",
+    "XoroshiroRandomSourceAccessor",
+    "Xoroshiro128PlusPlusAccessor",
+    "ChunkGeneratorBiomes263Mixin",
+    "NoiseBasedChunkGenerator263Mixin",
+    "NoiseBasedChunkGenerator263Invoker"
   ],
   "injectors": {
     "defaultRequire": 1

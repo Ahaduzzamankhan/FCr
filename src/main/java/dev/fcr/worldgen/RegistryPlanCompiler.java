@@ -601,6 +601,9 @@ public final class RegistryPlanCompiler {
                 if (!FullTerrainPlanCompiler.buildChunk(fullPlan, bindings, chunk, carvingMask)) {
                     return null;
                 }
+            } catch (Throwable t) {
+                System.out.println("[FCR] full terrain buildChunk failed, falling back to vanilla: " + t);
+                return null;
             } finally {
                 fullPlan.release();
             }

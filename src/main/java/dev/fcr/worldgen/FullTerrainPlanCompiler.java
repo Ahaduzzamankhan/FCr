@@ -89,6 +89,7 @@ import java.util.Optional;
 public final class FullTerrainPlanCompiler {
     private static final int MAX_CACHED_PLANS = 8;
     private static final Object CACHE_LOCK = new Object();
+    private static final java.util.Set<PlanKey> FAILED_PLAN_KEYS = new java.util.HashSet<>();
     private static final LinkedHashMap<PlanKey, NativePlan> PLAN_CACHE =
             new LinkedHashMap<>(16, 0.75f, true);
 
@@ -411,6 +412,7 @@ public final class FullTerrainPlanCompiler {
         final IdentityHashMap<DensityFunction, Integer> nodeIds = new IdentityHashMap<>();
         final List<SplineEntry> splines = new ArrayList<>();
         boolean unsupported = false;
+        String unsupportedDetail = "";
 
         Emitter(RandomState state, NoiseGeneratorSettings settings, long seed, WorldgenAnchorContext anchorCtx) {
             this.state = state;
@@ -531,11 +533,27 @@ public final class FullTerrainPlanCompiler {
             int id = this.emitUncached(fn, true);
             if (id >= 0) {
                 this.nodeIds.put(fn, id);
+            } else if (this.unsupportedDetail.isEmpty()) {
+                this.unsupportedDetail = fn.getClass().getSimpleName();
             }
             return id;
         }
 
         private int emitUncached(DensityFunction fn, boolean record) {
+            if (fn.getClass().getSimpleName().equals("HolderHolder")) {
+                try {
+                    Object holder = invokeNoArg(fn, "function");
+                    Object value = invokeNoArg(holder, "value");
+                    int inner = this.emit((DensityFunction) value);
+                    if (inner >= 0 && record) {
+                        this.nodeIds.put(fn, inner);
+                    }
+                    return inner;
+                } catch (Throwable ignored) {
+                    this.unsupported = true;
+                    return -1;
+                }
+            }
             if (fn instanceof CacheFunction c) {
                 int inner = this.emit(c.input());
                 if (inner >= 0 && record) {
@@ -1322,6 +1340,7 @@ public final class FullTerrainPlanCompiler {
             prelimRoot = aquiferRoots[5];
         }
         if (finalRoot < 0 || chunkSurfaceRoot < 0 || (aquiferRoots != null && prelimRoot < 0)) {
+            System.out.println("[FCR] full terrain encode unsupported at density: " + emitter.unsupportedDetail);
             return null;
         }
         for (int r : aquiferRoots == null ? new int[0] : aquiferRoots) {
@@ -1349,6 +1368,7 @@ public final class FullTerrainPlanCompiler {
             mat.unsupported = true;
         }
         if (mat.unsupported || emitter.unsupported) {
+            System.out.println("[FCR] full terrain encode unsupported at material: " + emitter.unsupportedDetail);
             return null;
         }
         surf.returnNone();
@@ -1364,6 +1384,7 @@ public final class FullTerrainPlanCompiler {
         ext[4] = emitter.serializeStack(state.getOrCreateNoise(Noises.ICEBERG_PILLAR_ROOF));
         ext[5] = emitter.serializeStack(state.getOrCreateNoise(Noises.ICEBERG_SURFACE));
         if (surfaceNoise < 0 || surfaceSecondary < 0 || clayOffset < 0 || emitter.unsupported) {
+            System.out.println("[FCR] full terrain encode unsupported at surfaceStacks: " + emitter.unsupportedDetail);
             return null;
         }
         for (int e : ext) {
@@ -1507,21 +1528,36 @@ public final class FullTerrainPlanCompiler {
                 cached.retain();
                 return cached;
             }
+            if (FAILED_PLAN_KEYS.contains(key)) {
+                return null;
+            }
         }
         List<BlockState> palette = new ArrayList<>();
         byte[] bytes;
         try {
             bytes = encodePlan(bindings, state, settings, minY, height, palette);
         } catch (Throwable t) {
+            System.out.println("[FCR] full terrain plan compile threw: " + t);
+            synchronized (CACHE_LOCK) {
+                FAILED_PLAN_KEYS.add(key);
+            }
             return null;
         }
         if (bytes == null) {
+            synchronized (CACHE_LOCK) {
+                FAILED_PLAN_KEYS.add(key);
+            }
             return null;
         }
         long handle = bindings.createTerrainPlan(bytes);
         if (handle == 0L) {
+            System.out.println("[FCR] full terrain plan native decode failed (handle=0, bytes=" + bytes.length + ")");
+            synchronized (CACHE_LOCK) {
+                FAILED_PLAN_KEYS.add(key);
+            }
             return null;
         }
+        System.out.println("[FCR] full terrain plan compiled: bytes=" + bytes.length + " palette=" + palette.size());
         NativePlan plan = new NativePlan(bindings, handle, palette.toArray(new BlockState[0]), minY, height);
         synchronized (CACHE_LOCK) {
             NativePlan existing = PLAN_CACHE.get(key);
@@ -1571,10 +1607,12 @@ public final class FullTerrainPlanCompiler {
             int base = s * 4096;
             for (int ly = 0; ly < 16; ly++) {
                 int yBase = base + (ly << 8);
+                int by = ly >> 2;
                 for (int lz = 0; lz < 16; lz++) {
                     int zBase = yBase + (lz << 4);
+                    int bz = lz >> 2;
                     for (int lx = 0; lx < 16; lx++) {
-                        Holder<Biome> holder = section.getBiomes().get(lx, ly, lz);
+                        Holder<Biome> holder = section.getBiomes().get(lx >> 2, by, bz);
                         short sid;
                         if (holder == lastHolder) {
                             sid = lastSid;
