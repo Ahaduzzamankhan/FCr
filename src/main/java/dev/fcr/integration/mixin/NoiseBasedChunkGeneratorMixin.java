@@ -28,6 +28,9 @@ import java.util.concurrent.CompletableFuture;
 
 @Mixin(NoiseBasedChunkGenerator.class)
 public abstract class NoiseBasedChunkGeneratorMixin {
+    @org.spongepowered.asm.mixin.Unique
+    private static final java.util.concurrent.atomic.AtomicBoolean FCR_CARVE_FAILURE_LOGGED =
+            new java.util.concurrent.atomic.AtomicBoolean();
     @Shadow
     @Final
     private Holder<NoiseGeneratorSettings> settings;
@@ -64,6 +67,9 @@ public abstract class NoiseBasedChunkGeneratorMixin {
                         randomState.verticalAnchors());
             }
         } catch (Throwable ignored) {
+            if (FCR_CARVE_FAILURE_LOGGED.compareAndSet(false, true)) {
+                System.out.println("[FCR] 26.4 native terrain carving mask failed: " + ignored);
+            }
             return;
         }
         CompletableFuture<ChunkAccess> nativeFuture = RegistryPlanCompiler.tryBuildTerrain(

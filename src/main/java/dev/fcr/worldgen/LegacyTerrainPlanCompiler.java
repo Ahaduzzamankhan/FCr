@@ -809,9 +809,14 @@ public final class LegacyTerrainPlanCompiler {
             if (name.equals("Multipoint")) {
                 Object coordinate = invokeNoArg(spline, "coordinate");
                 Object functionHolder = invokeNoArg(coordinate, "function");
-                Object function = functionHolder instanceof Holder<?> holder
-                        ? holder.value()
-                        : invokeNoArg(functionHolder, "value");
+                Object function;
+                if (functionHolder instanceof net.minecraft.world.level.levelgen.DensityFunction densityFunction) {
+                    function = densityFunction;
+                } else if (functionHolder instanceof Holder<?> holder) {
+                    function = holder.value();
+                } else {
+                    function = invokeNoArg(functionHolder, "value");
+                }
                 int coordNode = this.emit(function);
                 if (coordNode < 0) {
                     return -1;
@@ -1115,20 +1120,36 @@ public final class LegacyTerrainPlanCompiler {
             this.out.buf.u32(stack);
             this.out.buf.f64(num(invokeNoArg(condition, "minThreshold")));
             this.out.buf.f64(num(invokeNoArg(condition, "maxThreshold")));
-            this.out.buf.u8(0);
+            boolean is3d = false;
+            try {
+                is3d = (Boolean) invokeNoArg(condition, "is3d");
+            } catch (Throwable ignored) {
+            }
+            this.out.buf.u8(is3d ? 1 : 0);
         }
 
         @SuppressWarnings("unchecked")
         private void emitBiomeCondition(Object condition) throws Exception {
             Object biomesObj = getField(condition, "biomes");
-            if (!(biomesObj instanceof List<?> list) || list.isEmpty()) {
+            List<Long> hashes = new ArrayList<>();
+            if (biomesObj instanceof List<?> list) {
+                for (Object entry : list) {
+                    var key = (net.minecraft.resources.ResourceKey<Biome>) entry;
+                    hashes.add(fnv1a64(key.identifier().toString()));
+                }
+            } else if (biomesObj instanceof Iterable<?> iterable) {
+                for (Object entry : iterable) {
+                    Object keyObj = invokeNoArg(entry, "unwrapKey");
+                    if (keyObj instanceof java.util.Optional<?> optional && optional.isPresent()) {
+                        Object identifier = invokeNoArg(optional.get(), "identifier");
+                        hashes.add(fnv1a64(identifier.toString()));
+                    }
+                }
+            }
+            if (hashes.isEmpty()) {
+                this.emitter.unsupportedDetail = "condition:BiomeConditionSource empty";
                 this.unsupported = true;
                 return;
-            }
-            List<Long> hashes = new ArrayList<>();
-            for (Object entry : list) {
-                var key = (net.minecraft.resources.ResourceKey<Biome>) entry;
-                hashes.add(fnv1a64(key.identifier().toString()));
             }
             this.out.pushOp(SOP_PUSH_BIOME_SET);
             this.out.buf.u32(hashes.size());

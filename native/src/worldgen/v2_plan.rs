@@ -1795,3 +1795,137 @@ fn extend_frozen_ocean(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::v2_density::{DensityProgramV2, Node, OP_BINARY, OP_GRADIENT_FN, OP_NOISE};
+    use super::super::v2_noise::{NoiseLayerV2, NoiseStackV2, PerlinV2};
+    use super::super::v2_surface::SurfOp;
+    use super::*;
+
+    fn synthetic_plan() -> PlanV2 {
+        let mut perms = [0u8; 256];
+        for (i, p) in perms.iter_mut().enumerate() {
+            *p = ((i * 37 + 11) % 256) as u8;
+        }
+        let noises = vec![NoiseStackV2 {
+            layers: vec![NoiseLayerV2 {
+                noise: PerlinV2::raw(perms, 0.5, 1.5, 2.5, None),
+                freq: 1.0,
+                amp: 1.0,
+            }],
+        }];
+        let nodes = vec![
+            Node {
+                op: OP_NOISE,
+                a: [0.0, 0.01, 0.01, 0.4, 0.0, 0.0, 0.0, 0.0],
+            },
+            Node {
+                op: OP_GRADIENT_FN,
+                a: [1.0, 0.0, -64.0, 320.0, 1.0, -1.0, 0.0, 0.0],
+            },
+            Node {
+                op: OP_BINARY,
+                a: [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            },
+        ];
+        let flags = |is_fluid| PaletteFlags {
+            is_fluid,
+            is_uncarvable: false,
+            is_dirt: false,
+        };
+        PlanV2 {
+            carry: Carry {
+                min_y: -64,
+                height: 384,
+                flags: 1,
+                sea_level: 63,
+                lava_level: -54,
+                water_id: 2,
+                lava_id: 3,
+                final_root: 2,
+                prelim_root: 1,
+                chunk_surface_root: 1,
+                aquifer: None,
+                aquifer_factory: PosFactory::Xoro { lo: 1, hi: 2 },
+                surface_noise: 0,
+                surface_secondary: 0,
+                clay_offset: 0,
+                ext_stacks: [0; 6],
+                surface_factory: PosFactory::Xoro { lo: 3, hi: 4 },
+                ore_factory: PosFactory::Xoro { lo: 5, hi: 6 },
+                eroded_hash: 0,
+                frozen_hash: 0,
+                deep_frozen_hash: 0,
+                packed_ice: 1,
+                snow_block: 1,
+                default_id: 1,
+            },
+            clay_bands: vec![1; 192],
+            palette: vec![flags(false), flags(false), flags(true), flags(true)],
+            program: DensityProgramV2 {
+                noises,
+                nodes,
+                splines: Vec::new(),
+            },
+            surface: SurfaceProgram {
+                ops: vec![SurfOp::Block(1), SurfOp::ReturnNone],
+            },
+        }
+    }
+
+    #[test]
+    fn chunk_generation_speed_and_terrain_without_minecraft() {
+        let plan = synthetic_plan();
+        let sections = 24usize;
+        let total = sections * 4096;
+        let biome_ids = vec![0u16; total];
+        let biome_props = vec![BiomeProps {
+            hash: 0,
+            temperature: 0.8,
+            modifier: 0,
+        }];
+        let mut out = vec![0u32; total];
+        let mut post = vec![0u64; total.div_ceil(64)];
+        let chunk_count = 10;
+        let mut tops: Vec<i32> = Vec::new();
+        let start = std::time::Instant::now();
+        for c in 0..chunk_count {
+            plan.build_chunk(
+                c as i32 * 16,
+                0,
+                None,
+                0,
+                &biome_ids,
+                &biome_props,
+                &mut out,
+                &mut post,
+            )
+            .expect("synthetic chunk build");
+            let solids = out.iter().filter(|b| **b == 1).count();
+            assert!(
+                solids > 1000 && solids < total,
+                "chunk {c}: unexpected solid count {solids}"
+            );
+            let mut top = -1i32;
+            for iy in 0..384 {
+                for iz in 0..16 {
+                    for ix in 0..16 {
+                        let idx = (iy >> 4) * 4096 + ((iy & 15) << 8) + (iz << 4) + ix;
+                        if out[idx] != 0 {
+                            top = iy as i32;
+                        }
+                    }
+                }
+            }
+            tops.push(top);
+        }
+        let elapsed = start.elapsed();
+        let per_chunk_ms = elapsed.as_secs_f64() * 1000.0 / chunk_count as f64;
+        eprintln!(
+            "synthetic chunk generation: {chunk_count} chunks in {elapsed:?} ({per_chunk_ms:.2} ms/chunk), surface tops {tops:?}"
+        );
+        let spread = tops.iter().max().unwrap() - tops.iter().min().unwrap();
+        assert!(spread >= 4, "terrain should vary between chunks, tops={tops:?}");
+    }
+}
